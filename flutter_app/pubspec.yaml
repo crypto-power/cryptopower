@@ -34,6 +34,7 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:
@@ -59,6 +60,30 @@ flutter:
 
   assets:
     - assets/appicon.png
+    - assets/ic_multi_wallet.png
+    - assets/ic_cross_platform.png
+    - assets/ic_integrated_exchange.png
+    - assets/ic_info.png
+    - assets/logo_dcr.png
+    - assets/logo_dcr_blue.png
+    - assets/go_bg_dcr.png
+    - assets/go_logo_dcr_slide.png
+    - assets/go_ic_send.png
+    - assets/go_ic_receive.png
+    - assets/go_ic_alert.png
+    - assets/go_logo_btc.png
+    - assets/go_logo_ltc.png
+    - assets/go_bg_btc.png
+    - assets/go_bg_ltc.png
+
+  fonts:
+    - family: Source Sans 3
+      fonts:
+        - asset: assets/source_sans_pro_regular.otf
+        - asset: assets/source_sans_pro_semibold.otf
+          weight: 600
+        - asset: assets/source_sans_pro_bold.otf
+          weight: 700
   #   - images/a_dot_ham.jpeg
 
   # An image asset can refer to one or more resolution-specific "variants", see

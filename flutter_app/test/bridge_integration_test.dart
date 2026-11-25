@@ -32,10 +32,32 @@ void main() {
           'walletId': wallet['id'],
           'passphrase': 'integration-only passphrase',
         });
+        final overview = await backend.call('walletOverview', {
+          'walletId': wallet['id'],
+        });
+        final transactions = await backend.call('transactions', {
+          'walletId': wallet['id'],
+          'offset': 0,
+          'limit': 50,
+        });
+        final accounts = await backend.call('accounts', {
+          'walletId': wallet['id'],
+        });
+        final receiveAddress = await backend.call('receiveAddress', {
+          'walletId': wallet['id'],
+          'accountNumber': 0,
+        });
         expect(
           (seed['value'] as String).trim().split(RegExp(r'\s+')),
           hasLength(12),
         );
+        expect(overview['name'], 'flutter-integration-test');
+        expect(overview['asset'], 'DCR');
+        expect(overview['opened'], isTrue);
+        expect(overview['total'], isNotEmpty);
+        expect(transactions['transactions'], isA<List<dynamic>>());
+        expect(accounts['accounts'], isNotEmpty);
+        expect(receiveAddress['address'], isNotEmpty);
       } finally {
         await backend.close();
         await dataDirectory.delete(recursive: true);

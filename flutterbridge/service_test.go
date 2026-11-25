@@ -83,8 +83,97 @@ func TestWalletLifecycleProtocol(t *testing.T) {
 	if len(status.Wallets) != 1 || status.Wallets[0].Name != created.Name {
 		t.Fatalf("created wallet missing from status: %+v", status)
 	}
-
+	overview := callForResult[walletOverview](t, service, "6", "walletOverview", `{
+		"walletId":`+jsonNumber(created.ID)+`
+	}`)
+	if overview.ID != created.ID || overview.Name != created.Name || overview.Asset != "DCR" {
+		t.Fatalf("unexpected wallet overview: %+v", overview)
+	}
+	if !overview.Opened || overview.Total == "" || overview.Spendable == "" {
+		t.Fatalf("wallet overview is missing balance data: %+v", overview)
+	}
+	if !overview.BackupNeeded {
+		t.Fatalf("new wallet should require a recovery phrase backup: %+v", overview)
+	}
+	autoSyncOff := callForResult[walletOverview](t, service, "19", "setWalletAutoSync", `{
+		"walletId":`+jsonNumber(created.ID)+`,
+		"enabled":false
+	}`)
+	if autoSyncOff.AutoSync {
+		t.Fatalf("auto-sync setting did not update: %+v", autoSyncOff)
+	}
 	wallet := service.manager.WalletWithID(created.ID)
+	wallet.LockWallet()
+	lockedOverview := callForResult[walletOverview](t, service, "13", "walletOverview", `{
+		"walletId":`+jsonNumber(created.ID)+`
+	}`)
+	if !lockedOverview.Locked || lockedOverview.Total == "" {
+		t.Fatalf("locked wallet overview is missing public balance data: %+v", lockedOverview)
+	}
+	unlocked := callForResult[walletOverview](t, service, "14", "unlockWallet", `{
+		"walletId":`+jsonNumber(created.ID)+`,
+		"passphrase":"test-only wallet passphrase"
+	}`)
+	if !unlocked.Opened || unlocked.Locked || unlocked.Total == "" {
+		t.Fatalf("wallet did not unlock correctly: %+v", unlocked)
+	}
+	accounts := callForResult[struct {
+		Accounts []accountInfo `json:"accounts"`
+	}](t, service, "15", "accounts", `{
+		"walletId":`+jsonNumber(created.ID)+`
+	}`)
+	if len(accounts.Accounts) == 0 || accounts.Accounts[0].Name == "" {
+		t.Fatalf("wallet accounts are missing: %+v", accounts)
+	}
+	address := callForResult[map[string]string](t, service, "16", "receiveAddress", `{
+		"walletId":`+jsonNumber(created.ID)+`,
+		"accountNumber":0
+	}`)
+	if address["address"] == "" {
+		t.Fatal("wallet receive address is empty")
+	}
+	newAccount := callForResult[accountInfo](t, service, "17", "createAccount", `{
+		"walletId":`+jsonNumber(created.ID)+`,
+		"name":"savings",
+		"passphrase":"test-only wallet passphrase"
+	}`)
+	if newAccount.Name != "savings" || newAccount.Number == 0 {
+		t.Fatalf("wallet account creation failed: %+v", newAccount)
+	}
+	renamed := callForResult[walletResult](t, service, "19", "renameWallet", `{
+		"walletId":`+jsonNumber(created.ID)+`,
+		"name":"renamed-bridge-test-wallet"
+	}`)
+	if renamed.Name != "renamed-bridge-test-wallet" {
+		t.Fatalf("wallet rename failed: %+v", renamed)
+	}
+	lockedOverview = callForResult[walletOverview](t, service, "18", "lockWallet", `{
+		"walletId":`+jsonNumber(created.ID)+`
+	}`)
+	if !lockedOverview.Locked {
+		t.Fatalf("wallet did not lock: %+v", lockedOverview)
+	}
+
+	transactions := callForResult[struct {
+		Transactions []transactionInfo `json:"transactions"`
+		HasMore      bool              `json:"hasMore"`
+	}](t, service, "11", "transactions", `{
+		"walletId":`+jsonNumber(created.ID)+`,
+		"offset":0,
+		"limit":50
+	}`)
+	if transactions.Transactions == nil || transactions.HasMore {
+		t.Fatalf("unexpected transaction page: %+v", transactions)
+	}
+	invalidPage := decodeResponse(t, service.Call(`{"version":1,"id":"12","method":"transactions","params":{
+		"walletId":`+jsonNumber(created.ID)+`,
+		"offset":0,
+		"limit":101
+	}}`))
+	if invalidPage.Error == "" {
+		t.Fatal("expected invalid transaction page size to be rejected")
+	}
+
 	if wallet == nil {
 		t.Fatal("created wallet is not available")
 	}
@@ -92,7 +181,7 @@ func TestWalletLifecycleProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get account extended public key: %v", err)
 	}
-	watchOnly := callForResult[walletResult](t, service, "6", "importWatchOnly", `{
+	watchOnly := callForResult[walletResult](t, service, "7", "importWatchOnly", `{
 		"asset":"DCR",
 		"name":"bridge-test-watch-only",
 		"extendedPublicKey":"`+xpub+`"
@@ -104,11 +193,11 @@ func TestWalletLifecycleProtocol(t *testing.T) {
 		t.Fatal("imported wallet is not watch-only")
 	}
 
-	closeResponse := callForResult[map[string]bool](t, service, "7", "close", `{}`)
+	closeResponse := callForResult[map[string]bool](t, service, "8", "close", `{}`)
 	if !closeResponse["closed"] {
 		t.Fatal("expected service to report closed")
 	}
-	if response := decodeResponse(t, service.Call(`{"version":1,"id":"8","method":"status","params":{}}`)); response.Error == "" {
+	if response := decodeResponse(t, service.Call(`{"version":1,"id":"9","method":"status","params":{}}`)); response.Error == "" {
 		t.Fatal("expected closed service to reject further requests")
 	}
 
@@ -119,9 +208,16 @@ func TestWalletLifecycleProtocol(t *testing.T) {
 	defer reopened.Close()
 	reopenedStatus := callForResult[struct {
 		Wallets []walletInfo `json:"wallets"`
-	}](t, reopened, "9", "status", `{}`)
+	}](t, reopened, "10", "status", `{}`)
 	if len(reopenedStatus.Wallets) != 2 {
 		t.Fatalf("wallet data did not survive service restart: %+v", reopenedStatus)
+	}
+	reopenedWallet := callForResult[walletOverview](t, reopened, "20", "unlockWallet", `{
+		"walletId":`+jsonNumber(created.ID)+`,
+		"passphrase":"test-only wallet passphrase"
+	}`)
+	if !reopenedWallet.Opened || reopenedWallet.Locked || reopenedWallet.Name != renamed.Name {
+		t.Fatalf("reopened wallet did not unlock correctly: %+v", reopenedWallet)
 	}
 }
 
