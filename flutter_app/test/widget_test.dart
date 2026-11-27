@@ -191,6 +191,16 @@ void main() {
     expect(find.textContaining('Received'), findsOneWidget);
     expect(find.textContaining('+0.25000000 DCR'), findsOneWidget);
     expect(backend.calls, ['transactions']);
+
+    await tester.tap(
+      find.byKey(const ValueKey('transaction-abcdef0123456789')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Transaction details'), findsOneWidget);
+    expect(find.text('Transaction ID'), findsOneWidget);
+    expect(find.text('0.00001000 DCR'), findsOneWidget);
+    expect(find.text('Inputs'), findsOneWidget);
+    expect(find.text('Outputs'), findsOneWidget);
   });
 
   testWidgets('an existing wallet can be unlocked from the welcome screen', (
@@ -283,6 +293,75 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('send action unlocks a locked wallet before opening send', (
+    tester,
+  ) async {
+    final backend = _FakeWalletBackend()..locked = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WalletHomeScreen(
+          backend: backend,
+          walletId: 42,
+          name: 'Locked DCR',
+          asset: 'DCR',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('unlock-passphrase')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('unlock-passphrase')),
+      'test passphrase',
+    );
+    await tester.pump();
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Unlock wallet'),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Unlock wallet'));
+    await tester.pumpAndSettle();
+
+    expect(
+      backend.calls,
+      containsAllInOrder(['unlockWallet', 'walletOverview', 'accounts']),
+    );
+    expect(find.byKey(const ValueKey('send-address')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('wallet dashboard hides send for watch-only wallets', (
+    tester,
+  ) async {
+    final backend = _FakeWalletBackend();
+    await backend.call('importWatchOnly', {
+      'name': 'Watch-only DCR',
+      'asset': 'DCR',
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WalletHomeScreen(
+          backend: backend,
+          walletId: 42,
+          name: 'Watch-only DCR',
+          asset: 'DCR',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Send'), findsNothing);
+    expect(find.text('Receive'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('accounts screen creates and refreshes wallet accounts', (
     tester,
   ) async {
@@ -318,6 +397,136 @@ void main() {
     expect(backend.calls.where((call) => call == 'accounts'), hasLength(2));
   });
 
+  testWidgets('account details displays balances and renames an account', (
+    tester,
+  ) async {
+    final backend = _FakeWalletBackend();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AccountDetailsScreen(
+          backend: backend,
+          walletId: 42,
+          account: const {
+            'number': 0,
+            'name': 'Default',
+            'total': '1.00000000',
+            'spendable': '0.75000000',
+            'locked': '0.25000000',
+          },
+          asset: 'DCR',
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.text('Account balance'), findsOneWidget);
+    expect(find.textContaining("44' / 0'"), findsOneWidget);
+    expect(find.text('••••••••'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('toggle-extended-key')));
+    await tester.pumpAndSettle();
+    expect(find.text('public-key-value'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('rename-account')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Primary');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Primary'), findsWidgets);
+    expect(backend.calls, contains('renameAccount'));
+  });
+
+  testWidgets('send screen prepares and broadcasts a transaction', (
+    tester,
+  ) async {
+    final backend = _FakeWalletBackend();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SendScreen(backend: backend, walletId: 42, asset: 'DCR'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('send-address')),
+      'DsDestinationAddress',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('send-amount')),
+      '0.25000000',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('send-passphrase')),
+      'test passphrase',
+    );
+    await tester.tap(find.text('Review fee'));
+    await tester.pumpAndSettle();
+    expect(find.text('0.00001000 DCR'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('send-confirm')));
+    await tester.tap(find.byKey(const ValueKey('send-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.text('Review transaction'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('confirm-send-transaction')));
+    await tester.pumpAndSettle();
+    expect(find.text('Transaction sent'), findsOneWidget);
+    expect(backend.calls, contains('sendPrepare'));
+    expect(backend.calls, contains('sendBroadcast'));
+  });
+
+  testWidgets('wallet deletion requires matching name and passphrase', (
+    tester,
+  ) async {
+    final backend = _FakeWalletBackend();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context)
+                  .push<WalletSettingsResult>(
+                    MaterialPageRoute<WalletSettingsResult>(
+                      builder: (_) => WalletSettingsScreen(
+                        backend: backend,
+                        walletId: 42,
+                        name: 'Test DCR',
+                        asset: 'DCR',
+                        watchOnly: false,
+                      ),
+                    ),
+                  ),
+              child: const Text('Open settings'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('delete-wallet')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('delete-wallet-name')),
+      'Wrong name',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('delete-wallet-passphrase')),
+      'test passphrase',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Wallet name does not match.'), findsOneWidget);
+    expect(backend.calls, isNot(contains('deleteWallet')));
+
+    await tester.enterText(
+      find.byKey(const ValueKey('delete-wallet-name')),
+      'Test DCR',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(backend.calls, contains('deleteWallet'));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('receive screen displays and rotates wallet addresses', (
     tester,
   ) async {
@@ -339,6 +548,25 @@ void main() {
       backend.calls.where((call) => call == 'receiveAddress'),
       hasLength(2),
     );
+  });
+
+  testWidgets('receive screen offers sync when the wallet is not synced', (
+    tester,
+  ) async {
+    final backend = _FakeWalletBackend()..synced = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReceiveScreen(backend: backend, walletId: 42, asset: 'DCR'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Function unavailable'), findsOneWidget);
+    await tester.tap(find.text('Start sync'));
+    await tester.pumpAndSettle();
+
+    expect(backend.calls, contains('setWalletAutoSync'));
+    expect(find.text('Wallet syncing at block 123.'), findsOneWidget);
   });
 
   testWidgets('wallet settings rename and lock a wallet', (tester) async {
@@ -424,8 +652,10 @@ class _FakeWalletBackend implements WalletBackend {
   final Map<int, String> _walletNames = {};
   List<Map<String, Object?>> existingWallets = [];
   bool _watchOnly = false;
-  bool _locked = false;
+  bool locked = false;
   bool _autoSync = false;
+  bool synced = true;
+  bool syncing = false;
   bool _nextAddress = false;
   bool _accountCreated = false;
 
@@ -447,10 +677,11 @@ class _FakeWalletBackend implements WalletBackend {
       _walletNames[42] = params['name'] as String;
       _watchOnly = method == 'importWatchOnly';
     }
-    if (method == 'unlockWallet') _locked = false;
-    if (method == 'lockWallet') _locked = true;
+    if (method == 'unlockWallet') locked = false;
+    if (method == 'lockWallet') locked = true;
     if (method == 'setWalletAutoSync') {
       _autoSync = params['enabled'] as bool;
+      syncing = _autoSync && !synced;
     }
     if (method == 'receiveAddress') _nextAddress = params['next'] as bool;
     if (method == 'createAccount') _accountCreated = true;
@@ -468,10 +699,10 @@ class _FakeWalletBackend implements WalletBackend {
         'watchOnly': _watchOnly,
         'backupNeeded': true,
         'opened': true,
-        'locked': _locked,
+        'locked': locked,
         'autoSync': _autoSync,
-        'synced': true,
-        'syncing': false,
+        'synced': synced,
+        'syncing': syncing,
         'peers': 4,
         'blockHeight': 123,
         'total': '1.00000000',
@@ -485,10 +716,10 @@ class _FakeWalletBackend implements WalletBackend {
         'watchOnly': _watchOnly,
         'backupNeeded': true,
         'opened': true,
-        'locked': _locked,
+        'locked': locked,
         'autoSync': _autoSync,
-        'synced': true,
-        'syncing': false,
+        'synced': synced,
+        'syncing': syncing,
         'peers': 4,
         'blockHeight': 123,
         'total': '1.00000000',
@@ -502,10 +733,10 @@ class _FakeWalletBackend implements WalletBackend {
         'watchOnly': _watchOnly,
         'backupNeeded': true,
         'opened': true,
-        'locked': _locked,
+        'locked': locked,
         'autoSync': _autoSync,
-        'synced': true,
-        'syncing': false,
+        'synced': synced,
+        'syncing': syncing,
         'peers': 4,
         'blockHeight': 123,
         'total': '1.00000000',
@@ -538,6 +769,23 @@ class _FakeWalletBackend implements WalletBackend {
         'spendable': '0.00000000',
         'locked': '0.00000000',
       },
+      'renameAccount' => {
+        'number': params['accountNumber'],
+        'name': params['name'],
+        'total': '1.00000000',
+        'spendable': '0.75000000',
+        'locked': '0.25000000',
+      },
+      'sendPrepare' => {
+        'amount': params['sendMax'] as bool
+            ? '0.75000000'
+            : params['amount'] as String,
+        'fee': '0.00001000',
+        'estimatedSize': 250,
+      },
+      'sendBroadcast' => {'hash': 'deadbeef01234567'},
+      'changeWalletPassphrase' => {'network': 'mainnet', 'wallets': <Object>[]},
+      'deleteWallet' => {'network': 'mainnet', 'wallets': <Object>[]},
       'receiveAddress' => {
         'address': _nextAddress ? 'DCR-next-address' : 'DCR-receive-address',
       },
@@ -560,6 +808,50 @@ class _FakeWalletBackend implements WalletBackend {
           },
         ],
         'hasMore': false,
+      },
+      'transactionDetails' => {
+        'hash': params['hash'],
+        'type': 'Regular',
+        'timestamp': 1730000000,
+        'blockHeight': 123,
+        'direction': 1,
+        'amount': '0.25000000',
+        'fee': '0.00001000',
+        'label': 'History deposit',
+        'version': 1,
+        'lockTime': 0,
+        'size': 250,
+        'feeRate': 10,
+        'inputs': [
+          {
+            'previousOutpoint': 'previous:0',
+            'amount': '0.30000000',
+            'accountNumber': 0,
+          },
+        ],
+        'outputs': [
+          {
+            'index': 0,
+            'amount': '0.25000000',
+            'scriptType': 'pubkeyhash',
+            'address': 'DsTestAddress',
+            'internal': false,
+            'accountNumber': 0,
+          },
+        ],
+      },
+      'accountDetails' => {
+        'number': params['accountNumber'],
+        'name': 'Default',
+        'total': '1.00000000',
+        'spendable': '0.75000000',
+        'locked': '0.25000000',
+        'immatureReward': '0.00000000',
+        'immatureStakeGeneration': '0.00000000',
+        'lockedByTickets': '0.00000000',
+        'votingAuthority': '0.00000000',
+        'hdPath': "m / 44' / 42' / 0'",
+        'extendedPublicKey': 'public-key-value',
       },
       'status' => {'network': 'mainnet', 'wallets': <Object>[]},
       _ => throw WalletBackendException('Unexpected method: $method'),

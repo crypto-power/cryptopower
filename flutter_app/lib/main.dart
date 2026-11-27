@@ -103,7 +103,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   void _skip() {
     Navigator.of(context).pushReplacement(
       MaterialPageRoute<void>(
-        builder: (_) => WelcomeScreen(backend: widget.backend),
+        builder: (_) => SetupTypeScreen(backend: widget.backend),
       ),
     );
   }
@@ -1270,7 +1270,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
 
   Future<void> _refresh() async {
     final overview = _loadOverview();
-    setState(() => _overview = overview);
+    setState(() {
+      _overview = overview;
+    });
     try {
       await overview;
     } on Object catch (error) {
@@ -1302,16 +1304,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     }
   }
 
-  void _showSendNotAvailable() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Send is not available in Flutter yet.')),
-    );
-  }
-
   void _openSettings(String name, bool watchOnly) {
     Navigator.of(context)
-        .push<bool>(
-          MaterialPageRoute<bool>(
+        .push<WalletSettingsResult>(
+          MaterialPageRoute<WalletSettingsResult>(
             builder: (_) => WalletSettingsScreen(
               backend: widget.backend,
               walletId: widget.walletId,
@@ -1321,8 +1317,13 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
             ),
           ),
         )
-        .then((updated) {
-          if (updated == true && mounted) _refresh();
+        .then((result) {
+          if (!mounted) return;
+          if (result == WalletSettingsResult.deleted) {
+            Navigator.of(context).pop();
+          } else if (result == WalletSettingsResult.updated) {
+            _refresh();
+          }
         });
   }
 
@@ -1395,12 +1396,45 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                     children: [
                       Row(
                         children: [
-                          _DashboardAction(
-                            asset: 'assets/go_ic_send.png',
-                            label: 'Send',
-                            onTap: _showSendNotAvailable,
-                          ),
-                          const SizedBox(width: 8),
+                          if (!watchOnly) ...[
+                            _DashboardAction(
+                              asset: 'assets/go_ic_send.png',
+                              label: 'Send',
+                              onTap: !canUseWallet
+                                  ? null
+                                  : () async {
+                                    if (lockedWallet) {
+                                      final unlocked = await Navigator.of(
+                                        context,
+                                      ).push<bool>(
+                                        MaterialPageRoute<bool>(
+                                          builder: (_) => WalletUnlockScreen(
+                                            backend: widget.backend,
+                                            walletId: widget.walletId,
+                                            name: walletName,
+                                            asset: widget.asset,
+                                            watchOnly: watchOnly,
+                                            requiresPassphrase: true,
+                                          ),
+                                        ),
+                                      );
+                                      if (!mounted || unlocked != true) return;
+                                      await _refresh();
+                                    }
+                                    if (!mounted) return;
+                                    await Navigator.of(context).push<void>(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => SendScreen(
+                                          backend: widget.backend,
+                                          walletId: widget.walletId,
+                                          asset: widget.asset,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                            ),
+                            const SizedBox(width: 8),
+                          ],
                           _DashboardAction(
                             asset: 'assets/go_ic_receive.png',
                             label: 'Receive',
@@ -1727,9 +1761,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                           subtitle: const Text('Rename or lock this wallet'),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () async {
-                            final updated = await Navigator.of(context)
-                                .push<bool>(
-                                  MaterialPageRoute<bool>(
+                            final result = await Navigator.of(context)
+                                .push<WalletSettingsResult>(
+                                  MaterialPageRoute<WalletSettingsResult>(
                                     builder: (_) => WalletSettingsScreen(
                                       backend: widget.backend,
                                       walletId: widget.walletId,
@@ -1741,7 +1775,13 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                                     ),
                                   ),
                                 );
-                            if (updated == true) _refresh();
+                            if (!mounted) return;
+                            if (result == WalletSettingsResult.deleted) {
+                              Navigator.of(context).pop();
+                            } else if (result ==
+                                WalletSettingsResult.updated) {
+                              _refresh();
+                            }
                           },
                         ),
                       ),
@@ -1897,6 +1937,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                         _TransactionTile(
                           transaction: transaction,
                           asset: widget.asset,
+                          backend: widget.backend,
+                          walletId: widget.walletId,
                         ),
                       if (_error != null)
                         Padding(
@@ -1956,10 +1998,17 @@ class _TransactionLoadError extends StatelessWidget {
 }
 
 class _TransactionTile extends StatelessWidget {
-  const _TransactionTile({required this.transaction, required this.asset});
+  const _TransactionTile({
+    required this.transaction,
+    required this.asset,
+    required this.backend,
+    required this.walletId,
+  });
 
   final Map<String, dynamic> transaction;
   final String asset;
+  final WalletBackend backend;
+  final int walletId;
 
   @override
   Widget build(BuildContext context) {
@@ -1988,6 +2037,7 @@ class _TransactionTile extends StatelessWidget {
 
     return Card(
       child: ListTile(
+        key: ValueKey('transaction-${transaction['hash']}'),
         leading: Icon(
           direction == 1 ? Icons.south_west : Icons.north_east,
           color: direction == 1 ? Colors.green : _primary,
@@ -1999,6 +2049,16 @@ class _TransactionTile extends StatelessWidget {
         ),
         isThreeLine: true,
         trailing: Text('$sign${formatWalletAmount(amount, asset)}'),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => TransactionDetailsScreen(
+              transaction: transaction,
+              asset: asset,
+              backend: backend,
+              walletId: walletId,
+            ),
+          ),
+        ),
       ),
     );
   }

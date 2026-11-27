@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,12 +91,87 @@ type transactionInfo struct {
 	Label       string `json:"label"`
 }
 
+type transactionInputInfo struct {
+	PreviousOutpoint string `json:"previousOutpoint"`
+	Amount           string `json:"amount"`
+	AccountNumber    int32  `json:"accountNumber"`
+}
+
+type transactionOutputInfo struct {
+	Index         int32  `json:"index"`
+	Amount        string `json:"amount"`
+	ScriptType    string `json:"scriptType"`
+	Address       string `json:"address"`
+	Internal      bool   `json:"internal"`
+	AccountNumber int32  `json:"accountNumber"`
+}
+
+type transactionDetailsInfo struct {
+	transactionInfo
+	Version  int32                   `json:"version"`
+	LockTime int32                   `json:"lockTime"`
+	Size     int                     `json:"size"`
+	FeeRate  int64                   `json:"feeRate"`
+	Inputs   []transactionInputInfo  `json:"inputs"`
+	Outputs  []transactionOutputInfo `json:"outputs"`
+}
+
 type accountInfo struct {
-	Number    int32  `json:"number"`
-	Name      string `json:"name"`
-	Total     string `json:"total"`
-	Spendable string `json:"spendable"`
-	Locked    string `json:"locked"`
+	Number                  int32  `json:"number"`
+	Name                    string `json:"name"`
+	Total                   string `json:"total"`
+	Spendable               string `json:"spendable"`
+	Locked                  string `json:"locked"`
+	ImmatureReward          string `json:"immatureReward"`
+	ImmatureStakeGeneration string `json:"immatureStakeGeneration"`
+	LockedByTickets         string `json:"lockedByTickets"`
+	VotingAuthority         string `json:"votingAuthority"`
+	ExternalKeyCount        int32  `json:"externalKeyCount"`
+	InternalKeyCount        int32  `json:"internalKeyCount"`
+	ImportedKeyCount        int32  `json:"importedKeyCount"`
+	CanSendReceive          bool   `json:"canSendReceive"`
+}
+
+type accountDetailsResult struct {
+	accountInfo
+	HDPath            string `json:"hdPath"`
+	ExtendedPublicKey string `json:"extendedPublicKey"`
+}
+
+func summarizeAccount(wallet sharedwallet.Asset, account *sharedwallet.Account) accountInfo {
+	balance := account.Balance
+	return accountInfo{
+		Number:                  account.Number,
+		Name:                    account.AccountName,
+		Total:                   assetAmountString(balance.Total),
+		Spendable:               assetAmountString(balance.Spendable),
+		Locked:                  assetAmountString(balance.Locked),
+		ImmatureReward:          assetAmountString(balance.ImmatureReward),
+		ImmatureStakeGeneration: assetAmountString(balance.ImmatureStakeGeneration),
+		LockedByTickets:         assetAmountString(balance.LockedByTickets),
+		VotingAuthority:         assetAmountString(balance.VotingAuthority),
+		ExternalKeyCount:        account.ExternalKeyCount,
+		InternalKeyCount:        account.InternalKeyCount,
+		ImportedKeyCount:       account.ImportedKeyCount,
+		CanSendReceive:          accountCanSendReceive(wallet, account.Number),
+	}
+}
+
+func accountCanSendReceive(wallet sharedwallet.Asset, accountNumber int32) bool {
+	if accountNumber == int32(^uint32(0)>>1) {
+		return false
+	}
+	dcrWallet, ok := wallet.(interface {
+		MixedAccountNumber() int32
+	})
+	return !ok || accountNumber != dcrWallet.MixedAccountNumber()
+}
+
+func assetAmountString(amount sharedwallet.AssetAmount) string {
+	if amount == nil {
+		return "0"
+	}
+	return amount.String()
 }
 
 // NewService opens the existing wallet database in rootDir for network.
@@ -158,18 +234,38 @@ func (s *Service) Call(payload string) string {
 		result, err = s.setWalletAutoSync(req.Params)
 	case "transactions":
 		result, err = s.transactions(req.Params)
+	case "transactionDetails":
+		result, err = s.transactionDetails(req.Params)
 	case "unlockWallet":
 		result, err = s.unlockWallet(req.Params)
 	case "accounts":
 		result, err = s.accounts(req.Params)
 	case "createAccount":
 		result, err = s.createAccount(req.Params)
+	case "renameAccount":
+		result, err = s.renameAccount(req.Params)
+	case "accountDetails":
+		result, err = s.accountDetails(req.Params)
 	case "receiveAddress":
 		result, err = s.receiveAddress(req.Params)
 	case "renameWallet":
 		result, err = s.renameWallet(req.Params)
+	case "changeWalletPassphrase":
+		err = s.changeWalletPassphrase(req.Params)
+		if err == nil {
+			result, err = s.status()
+		}
+	case "deleteWallet":
+		err = s.deleteWallet(req.Params)
+		if err == nil {
+			result, err = s.status()
+		}
 	case "lockWallet":
 		result, err = s.lockWallet(req.Params)
+	case "sendPrepare":
+		result, err = s.sendPrepare(req.Params)
+	case "sendBroadcast":
+		result, err = s.sendBroadcast(req.Params)
 	case "openWallets":
 		err = s.openWallets(req.Params)
 		if err == nil {
@@ -244,13 +340,7 @@ func (s *Service) accounts(params json.RawMessage) (map[string]any, error) {
 	}
 	result := make([]accountInfo, 0, len(accounts.Accounts))
 	for _, account := range accounts.Accounts {
-		result = append(result, accountInfo{
-			Number:    account.Number,
-			Name:      account.AccountName,
-			Total:     account.Balance.Total.String(),
-			Spendable: account.Balance.Spendable.String(),
-			Locked:    account.Balance.Locked.String(),
-		})
+		result = append(result, summarizeAccount(wallet, account))
 	}
 	return map[string]any{"accounts": result}, nil
 }
@@ -289,13 +379,211 @@ func (s *Service) createAccount(params json.RawMessage) (accountInfo, error) {
 	if err != nil {
 		return accountInfo{}, fmt.Errorf("get created wallet account: %w", err)
 	}
-	return accountInfo{
-		Number:    account.Number,
-		Name:      account.AccountName,
-		Total:     account.Balance.Total.String(),
-		Spendable: account.Balance.Spendable.String(),
-		Locked:    account.Balance.Locked.String(),
+	return summarizeAccount(wallet, account), nil
+}
+
+func (s *Service) renameAccount(params json.RawMessage) (accountInfo, error) {
+	var input struct {
+		WalletID      *int   `json:"walletId"`
+		AccountNumber *int32 `json:"accountNumber"`
+		Name          string `json:"name"`
+	}
+	if err := json.Unmarshal(params, &input); err != nil {
+		return accountInfo{}, errors.New("invalid renameAccount parameters")
+	}
+	wallet, err := s.getLoadedWallet(input.WalletID)
+	if err != nil {
+		return accountInfo{}, err
+	}
+	if input.AccountNumber == nil {
+		return accountInfo{}, errors.New("account number is required")
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return accountInfo{}, errors.New("account name is required")
+	}
+	if err := wallet.RenameAccount(*input.AccountNumber, name); err != nil {
+		return accountInfo{}, fmt.Errorf("rename wallet account: %w", err)
+	}
+	account, err := wallet.GetAccount(*input.AccountNumber)
+	if err != nil {
+		return accountInfo{}, fmt.Errorf("get renamed wallet account: %w", err)
+	}
+	return summarizeAccount(wallet, account), nil
+}
+
+func (s *Service) accountDetails(params json.RawMessage) (accountDetailsResult, error) {
+	var input struct {
+		WalletID      *int   `json:"walletId"`
+		AccountNumber *int32 `json:"accountNumber"`
+	}
+	if err := json.Unmarshal(params, &input); err != nil {
+		return accountDetailsResult{}, errors.New("invalid accountDetails parameters")
+	}
+	wallet, err := s.getLoadedWallet(input.WalletID)
+	if err != nil {
+		return accountDetailsResult{}, err
+	}
+	if input.AccountNumber == nil || *input.AccountNumber < 0 {
+		return accountDetailsResult{}, errors.New("account number is required")
+	}
+	account, err := wallet.GetAccount(*input.AccountNumber)
+	if err != nil {
+		return accountDetailsResult{}, fmt.Errorf("get wallet account: %w", err)
+	}
+	var hdPath, extendedPublicKey string
+	if *input.AccountNumber != int32(^uint32(0)>>1) {
+		hdPathWallet, ok := wallet.(interface {
+			HDPathForAccount(int32) (string, error)
+		})
+		if !ok {
+			return accountDetailsResult{}, errors.New("wallet does not expose account paths")
+		}
+		hdPath, err = hdPathWallet.HDPathForAccount(*input.AccountNumber)
+		if err != nil {
+			return accountDetailsResult{}, fmt.Errorf("get account derivation path: %w", err)
+		}
+		extendedPublicKey, err = wallet.GetExtendedPubKey(*input.AccountNumber)
+		if err != nil {
+			return accountDetailsResult{}, fmt.Errorf("get account extended public key: %w", err)
+		}
+	}
+	return accountDetailsResult{
+		accountInfo:       summarizeAccount(wallet, account),
+		HDPath:            hdPath,
+		ExtendedPublicKey: extendedPublicKey,
 	}, nil
+}
+
+func parseCoinAmount(amount string) (int64, error) {
+	amount = strings.TrimSpace(amount)
+	rat, ok := new(big.Rat).SetString(amount)
+	if !ok || rat.Sign() <= 0 {
+		return 0, errors.New("amount must be a positive coin value")
+	}
+	rat.Mul(rat, big.NewRat(100000000, 1))
+	if !rat.IsInt() {
+		return 0, errors.New("amount has more than 8 decimal places")
+	}
+	value := rat.Num()
+	if !value.IsInt64() {
+		return 0, errors.New("amount is too large")
+	}
+	return value.Int64(), nil
+}
+
+func (s *Service) sendPrepare(params json.RawMessage) (map[string]any, error) {
+	var input struct {
+		WalletID      *int   `json:"walletId"`
+		AccountNumber *int32 `json:"accountNumber"`
+		Address       string `json:"address"`
+		Amount        string `json:"amount"`
+		SendMax       bool   `json:"sendMax"`
+	}
+	if err := json.Unmarshal(params, &input); err != nil {
+		return nil, errors.New("invalid sendPrepare parameters")
+	}
+	wallet, err := s.getLoadedWallet(input.WalletID)
+	if err != nil {
+		return nil, err
+	}
+	if wallet.IsWatchingOnlyWallet() {
+		return nil, errors.New("cannot send from a watch-only wallet")
+	}
+	if input.AccountNumber == nil {
+		return nil, errors.New("source account is required")
+	}
+	address := strings.TrimSpace(input.Address)
+	if address == "" {
+		return nil, errors.New("destination address is required")
+	}
+	unitAmount := int64(0)
+	if !input.SendMax {
+		unitAmount, err = parseCoinAmount(input.Amount)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := wallet.NewUnsignedTx(*input.AccountNumber, nil); err != nil {
+		return nil, fmt.Errorf("initialize transaction: %w", err)
+	}
+	if err := wallet.AddSendDestination(0, address, unitAmount, input.SendMax); err != nil {
+		return nil, fmt.Errorf("add send destination: %w", err)
+	}
+	fee, err := wallet.EstimateFeeAndSize()
+	if err != nil {
+		return nil, fmt.Errorf("estimate transaction: %w", err)
+	}
+	if input.SendMax {
+		account, err := wallet.GetAccount(*input.AccountNumber)
+		if err != nil {
+			return nil, fmt.Errorf("get source account: %w", err)
+		}
+		maxUnitAmount := account.Balance.Spendable.ToInt() - fee.Fee.UnitValue
+		if maxUnitAmount < 0 {
+			maxUnitAmount = 0
+		}
+		return map[string]any{
+			"amount":        wallet.ToAmount(maxUnitAmount).String(),
+			"fee":           wallet.ToAmount(fee.Fee.UnitValue).String(),
+			"estimatedSize": fee.EstimatedSignedSize,
+		}, nil
+	}
+	return map[string]any{
+		"amount":        wallet.ToAmount(unitAmount).String(),
+		"fee":           wallet.ToAmount(fee.Fee.UnitValue).String(),
+		"estimatedSize": fee.EstimatedSignedSize,
+	}, nil
+}
+
+func (s *Service) sendBroadcast(params json.RawMessage) (map[string]string, error) {
+	var input struct {
+		WalletID      *int   `json:"walletId"`
+		AccountNumber *int32 `json:"accountNumber"`
+		Address       string `json:"address"`
+		Amount        string `json:"amount"`
+		SendMax       bool   `json:"sendMax"`
+		Passphrase    string `json:"passphrase"`
+		Label         string `json:"label"`
+	}
+	if err := json.Unmarshal(params, &input); err != nil {
+		return nil, errors.New("invalid sendBroadcast parameters")
+	}
+	wallet, err := s.getLoadedWallet(input.WalletID)
+	if err != nil {
+		return nil, err
+	}
+	if wallet.IsWatchingOnlyWallet() {
+		return nil, errors.New("cannot send from a watch-only wallet")
+	}
+	if input.AccountNumber == nil {
+		return nil, errors.New("source account is required")
+	}
+	address := strings.TrimSpace(input.Address)
+	if address == "" {
+		return nil, errors.New("destination address is required")
+	}
+	if input.Passphrase == "" {
+		return nil, errors.New("wallet passphrase is required")
+	}
+	unitAmount := int64(0)
+	if !input.SendMax {
+		unitAmount, err = parseCoinAmount(input.Amount)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := wallet.NewUnsignedTx(*input.AccountNumber, nil); err != nil {
+		return nil, fmt.Errorf("initialize transaction: %w", err)
+	}
+	if err := wallet.AddSendDestination(0, address, unitAmount, input.SendMax); err != nil {
+		return nil, fmt.Errorf("add send destination: %w", err)
+	}
+	hash, err := wallet.Broadcast(input.Passphrase, strings.TrimSpace(input.Label))
+	if err != nil {
+		return nil, fmt.Errorf("broadcast transaction: %w", err)
+	}
+	return map[string]string{"hash": hash}, nil
 }
 
 func (s *Service) receiveAddress(params json.RawMessage) (map[string]string, error) {
@@ -349,6 +637,52 @@ func (s *Service) renameWallet(params json.RawMessage) (walletResult, error) {
 		return walletResult{}, fmt.Errorf("rename wallet: %w", err)
 	}
 	return summarizeWallet(wallet), nil
+}
+
+func (s *Service) changeWalletPassphrase(params json.RawMessage) error {
+	var input struct {
+		WalletID    *int   `json:"walletId"`
+		OldPassword string `json:"oldPassphrase"`
+		NewPassword string `json:"newPassphrase"`
+	}
+	if err := json.Unmarshal(params, &input); err != nil {
+		return errors.New("invalid changeWalletPassphrase parameters")
+	}
+	wallet, err := s.getLoadedWallet(input.WalletID)
+	if err != nil {
+		return err
+	}
+	if wallet.IsWatchingOnlyWallet() {
+		return errors.New("watch-only wallets do not have private passphrases")
+	}
+	if input.OldPassword == "" || input.NewPassword == "" {
+		return errors.New("old and new wallet passphrases are required")
+	}
+	if err := wallet.ChangePrivatePassphraseForWallet(
+		input.OldPassword,
+		input.NewPassword,
+		sharedwallet.PassphraseTypePass,
+	); err != nil {
+		return fmt.Errorf("change wallet passphrase: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) deleteWallet(params json.RawMessage) error {
+	var input struct {
+		WalletID   *int   `json:"walletId"`
+		Passphrase string `json:"passphrase"`
+	}
+	if err := json.Unmarshal(params, &input); err != nil {
+		return errors.New("invalid deleteWallet parameters")
+	}
+	if input.WalletID == nil || *input.WalletID < 0 {
+		return errors.New("wallet id is required")
+	}
+	if err := s.manager.DeleteWallet(*input.WalletID, input.Passphrase); err != nil {
+		return fmt.Errorf("delete wallet: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) lockWallet(params json.RawMessage) (walletOverview, error) {
@@ -439,6 +773,71 @@ func (s *Service) transactions(params json.RawMessage) (map[string]any, error) {
 	return map[string]any{
 		"transactions": items,
 		"hasMore":      int32(len(items)) == input.Limit,
+	}, nil
+}
+
+func (s *Service) transactionDetails(params json.RawMessage) (transactionDetailsInfo, error) {
+	var input struct {
+		WalletID *int   `json:"walletId"`
+		Hash     string `json:"hash"`
+	}
+	if err := json.Unmarshal(params, &input); err != nil {
+		return transactionDetailsInfo{}, errors.New("invalid transactionDetails parameters")
+	}
+	wallet, err := s.getLoadedWallet(input.WalletID)
+	if err != nil {
+		return transactionDetailsInfo{}, err
+	}
+	hash := strings.TrimSpace(input.Hash)
+	if hash == "" {
+		return transactionDetailsInfo{}, errors.New("transaction hash is required")
+	}
+	tx, err := wallet.GetTransactionRaw(hash)
+	if err != nil {
+		return transactionDetailsInfo{}, fmt.Errorf("get wallet transaction: %w", err)
+	}
+	inputs := make([]transactionInputInfo, 0, len(tx.Inputs))
+	for _, txInput := range tx.Inputs {
+		if txInput == nil {
+			return transactionDetailsInfo{}, errors.New("wallet transaction contains an invalid input")
+		}
+		inputs = append(inputs, transactionInputInfo{
+			PreviousOutpoint: txInput.PreviousOutpoint,
+			Amount:           wallet.ToAmount(txInput.Amount).String(),
+			AccountNumber:    txInput.AccountNumber,
+		})
+	}
+	outputs := make([]transactionOutputInfo, 0, len(tx.Outputs))
+	for _, txOutput := range tx.Outputs {
+		if txOutput == nil {
+			return transactionDetailsInfo{}, errors.New("wallet transaction contains an invalid output")
+		}
+		outputs = append(outputs, transactionOutputInfo{
+			Index:         txOutput.Index,
+			Amount:        wallet.ToAmount(txOutput.Amount).String(),
+			ScriptType:    txOutput.ScriptType,
+			Address:       txOutput.Address,
+			Internal:      txOutput.Internal,
+			AccountNumber: txOutput.AccountNumber,
+		})
+	}
+	return transactionDetailsInfo{
+		transactionInfo: transactionInfo{
+			Hash:        tx.Hash,
+			Type:        tx.Type,
+			Timestamp:   tx.Timestamp,
+			BlockHeight: tx.BlockHeight,
+			Direction:   tx.Direction,
+			Amount:      wallet.ToAmount(tx.Amount).String(),
+			Fee:         wallet.ToAmount(tx.Fee).String(),
+			Label:       tx.Label,
+		},
+		Version:  tx.Version,
+		LockTime: tx.LockTime,
+		Size:     tx.Size,
+		FeeRate:  tx.FeeRate,
+		Inputs:   inputs,
+		Outputs:  outputs,
 	}, nil
 }
 

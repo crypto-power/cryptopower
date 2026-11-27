@@ -88,8 +88,8 @@ SDK licenses with `flutter doctor --android-licenses` when prompted by Flutter.
   lifecycle, persistence, and watch-only import.
 - Android host-channel wiring exists, but gomobile AAR/APK builds are not yet
   verified. iOS, macOS, and Linux transports still need their own integrations.
-- The wallet overview, transaction list, account list, receive screen, and
-  basic wallet settings are initial migration slices; sending, detailed account
-  views, and broader settings remain to be migrated.
+- The wallet overview, transaction list, account list and receive screen are
+  migrated. Sending, account details, wallet passphrase changes, and wallet
+  deletion are also available in the Flutter slice.
 - Release deployment must retain the existing app identifiers, signing, and
   data locations to preserve access to installed wallet data.

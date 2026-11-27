@@ -125,6 +125,13 @@ func TestWalletLifecycleProtocol(t *testing.T) {
 	if len(accounts.Accounts) == 0 || accounts.Accounts[0].Name == "" {
 		t.Fatalf("wallet accounts are missing: %+v", accounts)
 	}
+	accountDetails := callForResult[accountDetailsResult](t, service, "21", "accountDetails", `{
+		"walletId":`+jsonNumber(created.ID)+`,
+		"accountNumber":0
+	}`)
+	if accountDetails.Name == "" || accountDetails.HDPath == "" || accountDetails.ExtendedPublicKey == "" {
+		t.Fatalf("account details are incomplete: %+v", accountDetails)
+	}
 	address := callForResult[map[string]string](t, service, "16", "receiveAddress", `{
 		"walletId":`+jsonNumber(created.ID)+`,
 		"accountNumber":0
