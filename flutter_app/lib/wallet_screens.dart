@@ -260,15 +260,26 @@ class _AccountsScreenState extends State<AccountsScreen> {
                           title: Text(account['name'] as String? ?? 'Account'),
                           subtitle: Text(
                             'Spendable ${formatWalletAmount(account['spendable'] as String? ?? '0', widget.asset)}'
-                            '\nLocked ${formatWalletAmount(account['locked'] as String? ?? '0', widget.asset)}',
+                            '\nLocked ${formatWalletAmount(account['locked'] as String? ?? '0', widget.asset)}'
+                            '${widget.asset.toUpperCase() == 'DCR' ? '\nImmature ${formatWalletAmount(account['immatureReward'] as String? ?? '0', widget.asset)}' : ''}',
                           ),
-                          isThreeLine: true,
+                          isThreeLine: widget.asset.toUpperCase() == 'DCR',
                           trailing: Text(
                             formatWalletAmount(
                               account['total'] as String? ?? '0',
                               widget.asset,
                             ),
                             textAlign: TextAlign.end,
+                          ),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => AccountDetailsScreen(
+                                backend: widget.backend,
+                                walletId: widget.walletId,
+                                account: account,
+                                asset: widget.asset,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -348,6 +359,821 @@ class _NewAccountDialogState extends State<_NewAccountDialog> {
   }
 }
 
+class AccountDetailsScreen extends StatefulWidget {
+  const AccountDetailsScreen({
+    super.key,
+    required this.backend,
+    required this.walletId,
+    required this.account,
+    required this.asset,
+  });
+
+  final WalletBackend backend;
+  final int walletId;
+  final Map<String, dynamic> account;
+  final String asset;
+
+  @override
+  State<AccountDetailsScreen> createState() => _AccountDetailsScreenState();
+}
+
+class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
+  late Map<String, dynamic> _account = Map<String, dynamic>.from(
+    widget.account,
+  );
+  Map<String, dynamic> _details = const {};
+  bool _isLoadingDetails = true;
+  bool _showExtendedKey = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDetails();
+  }
+
+  Future<void> _loadDetails() async {
+    try {
+      final details = await widget.backend.call('accountDetails', {
+        'walletId': widget.walletId,
+        'accountNumber': _account['number'],
+      });
+      if (!mounted) return;
+      setState(() {
+        _details = details;
+        _account = {..._account, ...details};
+        _error = null;
+      });
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _isLoadingDetails = false);
+    }
+  }
+
+  Future<void> _rename() async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => _RenameWalletDialog(
+        initialName: _account['name'] as String? ?? '',
+        title: 'Rename account',
+      ),
+    );
+    if (name == null || name.isEmpty) return;
+    try {
+      final result = await widget.backend.call('renameAccount', {
+        'walletId': widget.walletId,
+        'accountNumber': _account['number'],
+        'name': name,
+      });
+      if (!mounted) return;
+      setState(() {
+        _account = {..._account, ...result};
+        _error = null;
+      });
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = _account['name'] as String? ?? 'Account';
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(name),
+        actions: [
+          IconButton(
+            key: const ValueKey('rename-account'),
+            tooltip: 'Rename account',
+            onPressed: _rename,
+            icon: const Icon(Icons.edit_outlined),
+          ),
+        ],
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Account balance',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 16),
+                      _DetailBalanceRow(
+                        label: 'Total',
+                        amount: formatWalletAmount(
+                          _account['total'] as String? ?? '0',
+                          widget.asset,
+                        ),
+                      ),
+                      _DetailBalanceRow(
+                        label: 'Spendable',
+                        amount: formatWalletAmount(
+                          _account['spendable'] as String? ?? '0',
+                          widget.asset,
+                        ),
+                      ),
+                      _DetailBalanceRow(
+                        label: 'Locked',
+                        amount: formatWalletAmount(
+                          _account['locked'] as String? ?? '0',
+                          widget.asset,
+                        ),
+                      ),
+                      if (widget.asset.toUpperCase() == 'DCR') ...[
+                        _DetailBalanceRow(
+                          label: 'Immature reward',
+                          amount: formatWalletAmount(
+                            _account['immatureReward'] as String? ?? '0',
+                            widget.asset,
+                          ),
+                        ),
+                        _DetailBalanceRow(
+                          label: 'Immature stake generation',
+                          amount: formatWalletAmount(
+                            _account['immatureStakeGeneration'] as String? ??
+                                '0',
+                            widget.asset,
+                          ),
+                        ),
+                        _DetailBalanceRow(
+                          label: 'Locked by tickets',
+                          amount: formatWalletAmount(
+                            _account['lockedByTickets'] as String? ?? '0',
+                            widget.asset,
+                          ),
+                        ),
+                        _DetailBalanceRow(
+                          label: 'Voting authority',
+                          amount: formatWalletAmount(
+                            _account['votingAuthority'] as String? ?? '0',
+                            widget.asset,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              if (_isLoadingDetails) ...[
+                const SizedBox(height: 12),
+                const Center(child: CircularProgressIndicator()),
+              ],
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  title: const Text('Account number'),
+                  trailing: Text('${_account['number']}'),
+                ),
+              ),
+              if (_details['hdPath'] is String) ...[
+                Card(
+                  child: ListTile(
+                    title: const Text('Derivation path'),
+                    subtitle: SelectableText(_details['hdPath'] as String),
+                  ),
+                ),
+                Card(
+                  child: Column(
+                    children: [
+                      _DetailBalanceRow(
+                        label: 'External keys',
+                        amount: '${_details['externalKeyCount'] ?? 0}',
+                      ),
+                      _DetailBalanceRow(
+                        label: 'Internal keys',
+                        amount: '${_details['internalKeyCount'] ?? 0}',
+                      ),
+                      _DetailBalanceRow(
+                        label: 'Imported keys',
+                        amount: '${_details['importedKeyCount'] ?? 0}',
+                      ),
+                    ],
+                  ),
+                ),
+                Card(
+                  child: ListTile(
+                    title: const Text('Extended public key'),
+                    subtitle: SelectableText(
+                      _showExtendedKey
+                          ? _details['extendedPublicKey'] as String? ?? ''
+                          : '••••••••',
+                    ),
+                    trailing: Wrap(
+                      children: [
+                        IconButton(
+                          key: const ValueKey('toggle-extended-key'),
+                          tooltip: _showExtendedKey
+                              ? 'Hide extended public key'
+                              : 'Show extended public key',
+                          onPressed: () => setState(
+                            () => _showExtendedKey = !_showExtendedKey,
+                          ),
+                          icon: Icon(
+                            _showExtendedKey
+                                ? Icons.visibility_off
+                                : Icons.visibility,
+                          ),
+                        ),
+                        if (_showExtendedKey)
+                          IconButton(
+                            key: const ValueKey('copy-extended-key'),
+                            tooltip: 'Copy extended public key',
+                            onPressed: () async {
+                              final key =
+                                  _details['extendedPublicKey'] as String?;
+                              if (key == null || key.isEmpty) return;
+                              await Clipboard.setData(
+                                ClipboardData(text: key),
+                              );
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Extended public key copied.'),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.copy),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DetailBalanceRow extends StatelessWidget {
+  const _DetailBalanceRow({required this.label, required this.amount});
+
+  final String label;
+  final String amount;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(child: Text(label)),
+          Text(amount, style: const TextStyle(fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
+  }
+}
+
+class TransactionDetailsScreen extends StatefulWidget {
+  const TransactionDetailsScreen({
+    super.key,
+    required this.transaction,
+    required this.asset,
+    required this.backend,
+    required this.walletId,
+  });
+
+  final Map<String, dynamic> transaction;
+  final String asset;
+  final WalletBackend backend;
+  final int walletId;
+
+  @override
+  State<TransactionDetailsScreen> createState() =>
+      _TransactionDetailsScreenState();
+}
+
+class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
+  late Future<Map<String, dynamic>> _details = _loadDetails();
+
+  Future<Map<String, dynamic>> _loadDetails() {
+    return widget.backend.call('transactionDetails', {
+      'walletId': widget.walletId,
+      'hash': widget.transaction['hash'],
+    });
+  }
+
+  Future<void> _copyHash(BuildContext context, String hash) async {
+    await Clipboard.setData(ClipboardData(text: hash));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Transaction ID copied.')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Transaction details'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh transaction details',
+            onPressed: () => setState(() => _details = _loadDetails()),
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: FutureBuilder<Map<String, dynamic>>(
+        future: _details,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return _ScreenError(
+              message: 'Could not load transaction details: ${snapshot.error}',
+              onRetry: () => setState(() => _details = _loadDetails()),
+            );
+          }
+          final transaction = {
+            ...widget.transaction,
+            ...snapshot.data!,
+          };
+          final hash = transaction['hash'] as String? ?? '';
+    final timestamp = transaction['timestamp'] as int? ?? 0;
+    final blockHeight = transaction['blockHeight'] as int? ?? 0;
+    final direction = switch (transaction['direction'] as int? ?? -1) {
+      0 => 'Sent',
+      1 => 'Received',
+      2 => 'Transferred',
+      _ => transaction['type'] as String? ?? 'Transaction',
+    };
+    final date = timestamp > 0
+        ? DateTime.fromMillisecondsSinceEpoch(
+            timestamp * 1000,
+          ).toLocal().toString()
+        : 'Pending';
+          final inputs = transaction['inputs'] as List? ?? const [];
+          final outputs = transaction['outputs'] as List? ?? const [];
+          return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Card(
+                child: Column(
+                  children: [
+                    _DetailBalanceRow(
+                      label: 'Amount',
+                      amount: formatWalletAmount(
+                        transaction['amount'] as String? ?? '0',
+                        widget.asset,
+                      ),
+                    ),
+                    _DetailBalanceRow(
+                      label: 'Direction',
+                      amount: direction,
+                    ),
+                    _DetailBalanceRow(
+                      label: 'Type',
+                      amount: transaction['type'] as String? ?? '—',
+                    ),
+                    _DetailBalanceRow(
+                      label: 'Status',
+                      amount: blockHeight > 0
+                          ? 'Confirmed · Block $blockHeight'
+                          : 'Pending',
+                    ),
+                    _DetailBalanceRow(label: 'Date', amount: date),
+                    _DetailBalanceRow(
+                      label: 'Size',
+                      amount: '${transaction['size'] ?? '—'} bytes',
+                    ),
+                    _DetailBalanceRow(
+                      label: 'Version',
+                      amount: '${transaction['version'] ?? '—'}',
+                    ),
+                    _DetailBalanceRow(
+                      label: 'Lock time',
+                      amount: '${transaction['lockTime'] ?? '—'}',
+                    ),
+                    _DetailBalanceRow(
+                      label: 'Fee',
+                      amount: formatWalletAmount(
+                        transaction['fee'] as String? ?? '0',
+                        widget.asset,
+                      ),
+                    ),
+                    if ((transaction['label'] as String? ?? '').isNotEmpty)
+                      _DetailBalanceRow(
+                        label: 'Label',
+                        amount: transaction['label'] as String,
+                      ),
+                  ],
+                ),
+              ),
+              if (inputs.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Card(
+                  child: Column(
+                    children: [
+                      const ListTile(title: Text('Inputs')),
+                      for (final item in inputs)
+                        ListTile(
+                          title: Text(
+                            item['previousOutpoint'] as String? ?? '',
+                          ),
+                          subtitle: Text(
+                            'Account ${item['accountNumber'] ?? '—'}',
+                          ),
+                          trailing: Text(
+                            formatWalletAmount(
+                              item['amount'] as String? ?? '0',
+                              widget.asset,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              if (outputs.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Card(
+                  child: Column(
+                    children: [
+                      const ListTile(title: Text('Outputs')),
+                      for (final item in outputs)
+                        ListTile(
+                          title: Text(item['address'] as String? ?? ''),
+                          subtitle: Text(
+                            'Output ${item['index'] ?? '—'}'
+                            '${item['internal'] == true ? ' · Change' : ''}'
+                            ' · ${item['scriptType'] ?? ''}',
+                          ),
+                          trailing: Text(
+                            formatWalletAmount(
+                              item['amount'] as String? ?? '0',
+                              widget.asset,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  title: const Text('Transaction ID'),
+                  subtitle: SelectableText(hash),
+                  trailing: IconButton(
+                    key: const ValueKey('copy-transaction-id'),
+                    tooltip: 'Copy transaction ID',
+                    onPressed: hash.isEmpty
+                        ? null
+                        : () => _copyHash(context, hash),
+                    icon: const Icon(Icons.copy),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class SendScreen extends StatefulWidget {
+  const SendScreen({
+    super.key,
+    required this.backend,
+    required this.walletId,
+    required this.asset,
+  });
+
+  final WalletBackend backend;
+  final int walletId;
+  final String asset;
+
+  @override
+  State<SendScreen> createState() => _SendScreenState();
+}
+
+class _SendScreenState extends State<SendScreen> {
+  final _addressController = TextEditingController();
+  final _amountController = TextEditingController();
+  final _labelController = TextEditingController();
+  final _passphraseController = TextEditingController();
+  List<Map<String, dynamic>> _accounts = [];
+  int? _accountNumber;
+  bool _sendMax = false;
+  bool _isLoading = true;
+  bool _isSubmitting = false;
+  String? _estimatedFee;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAccounts();
+  }
+
+  @override
+  void dispose() {
+    _addressController.dispose();
+    _amountController.dispose();
+    _labelController.dispose();
+    _passphraseController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadAccounts() async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+    try {
+      final response = await widget.backend.call('accounts', {
+        'walletId': widget.walletId,
+      });
+      final items = response['accounts'];
+      if (items is! List || items.isEmpty) {
+        throw const WalletBackendException('This wallet has no send accounts.');
+      }
+      final accounts = items
+          .map((item) => Map<String, dynamic>.from(item as Map))
+          .where((account) => account['canSendReceive'] != false)
+          .toList(growable: false);
+      if (!mounted) return;
+      setState(() {
+        _accounts = accounts;
+        _accountNumber ??= accounts.first['number'] as int;
+      });
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _prepare() async {
+    final accountNumber = _accountNumber;
+    final address = _addressController.text.trim();
+    final amount = _amountController.text.trim();
+    if (accountNumber == null ||
+        address.isEmpty ||
+        (!_sendMax && amount.isEmpty)) {
+      setState(() => _error = 'Address and amount are required.');
+      return;
+    }
+    setState(() {
+      _isSubmitting = true;
+      _error = null;
+      _estimatedFee = null;
+    });
+    try {
+      final result = await widget.backend.call('sendPrepare', {
+        'walletId': widget.walletId,
+        'accountNumber': accountNumber,
+        'address': address,
+        'amount': amount,
+        'sendMax': _sendMax,
+      });
+      if (!mounted) return;
+      setState(() {
+        _estimatedFee = result['fee'] as String?;
+        if (_sendMax) {
+          _amountController.text = result['amount'] as String? ?? '';
+        }
+      });
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  Future<void> _send() async {
+    if (_estimatedFee == null) {
+      await _prepare();
+      if (!mounted || _estimatedFee == null) return;
+    }
+    if (_passphraseController.text.isEmpty) {
+      setState(() => _error = 'Wallet passphrase is required.');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Review transaction'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Destination'),
+            SelectableText(_addressController.text.trim()),
+            const SizedBox(height: 12),
+            Text('Amount: ${_amountController.text.trim()} ${widget.asset}'),
+            Text(
+              'Estimated fee: '
+              '${formatWalletAmount(_estimatedFee!, widget.asset)}',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-send-transaction'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Confirm and send'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _isSubmitting = true;
+      _error = null;
+    });
+    try {
+      final result = await widget.backend.call('sendBroadcast', {
+        'walletId': widget.walletId,
+        'accountNumber': _accountNumber,
+        'address': _addressController.text.trim(),
+        'amount': _amountController.text.trim(),
+        'sendMax': _sendMax,
+        'passphrase': _passphraseController.text,
+        'label': _labelController.text.trim(),
+      });
+      if (!mounted) return;
+      final hash = result['hash'] as String? ?? '';
+      await showDialog<void>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('Transaction sent'),
+          content: SelectableText(hash),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+      if (mounted) Navigator.of(context).pop();
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Send')),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null && _accounts.isEmpty
+                ? _ScreenError(message: _error!, onRetry: _loadAccounts)
+                : ListView(
+                    padding: const EdgeInsets.all(24),
+                    children: [
+                      DropdownButtonFormField<int>(
+                        key: const ValueKey('send-account'),
+                        initialValue: _accountNumber,
+                        decoration: const InputDecoration(
+                          labelText: 'From account',
+                        ),
+                        items: [
+                          for (final account in _accounts)
+                            DropdownMenuItem(
+                              value: account['number'] as int,
+                              child: Text(
+                                account['name'] as String? ?? 'Account',
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) => setState(() {
+                          _accountNumber = value;
+                          _estimatedFee = null;
+                        }),
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        key: const ValueKey('send-address'),
+                        controller: _addressController,
+                        decoration: const InputDecoration(
+                          labelText: 'Destination address',
+                        ),
+                        onChanged: (_) => setState(() => _estimatedFee = null),
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        key: const ValueKey('send-amount'),
+                        controller: _amountController,
+                        enabled: !_sendMax,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: 'Amount (${widget.asset})',
+                        ),
+                        onChanged: (_) => setState(() => _estimatedFee = null),
+                      ),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: _sendMax,
+                        title: const Text('Send maximum amount'),
+                        onChanged: (value) => setState(() {
+                          _sendMax = value ?? false;
+                          _estimatedFee = null;
+                          if (!_sendMax) _amountController.clear();
+                        }),
+                      ),
+                      TextField(
+                        controller: _labelController,
+                        decoration: const InputDecoration(
+                          labelText: 'Transaction label (optional)',
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        key: const ValueKey('send-passphrase'),
+                        controller: _passphraseController,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Wallet passphrase',
+                        ),
+                      ),
+                      if (_estimatedFee != null) ...[
+                        const SizedBox(height: 16),
+                        Card(
+                          child: ListTile(
+                            title: const Text('Estimated network fee'),
+                            trailing: Text('$_estimatedFee ${widget.asset}'),
+                          ),
+                        ),
+                      ],
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          _error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 20),
+                      OutlinedButton(
+                        onPressed: _isSubmitting ? null : _prepare,
+                        child: const Text('Review fee'),
+                      ),
+                      const SizedBox(height: 8),
+                      FilledButton(
+                        key: const ValueKey('send-confirm'),
+                        onPressed: _isSubmitting ? null : _send,
+                        child: _isSubmitting
+                            ? const SizedBox.square(
+                                dimension: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Send'),
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class ReceiveScreen extends StatefulWidget {
   const ReceiveScreen({
     super.key,
@@ -371,6 +1197,10 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
   String? _error;
   bool _isLoading = true;
   bool _isGenerating = false;
+  bool _isSynced = false;
+  bool _isSyncing = false;
+  bool _isStartingSync = false;
+  int _blockHeight = 0;
 
   @override
   void initState() {
@@ -384,6 +1214,18 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       _error = null;
     });
     try {
+      final overview = await widget.backend.call('walletOverview', {
+        'walletId': widget.walletId,
+      });
+      if (overview['synced'] != true) {
+        if (!mounted) return;
+        setState(() {
+          _isSynced = false;
+          _isSyncing = overview['syncing'] == true;
+          _blockHeight = overview['blockHeight'] as int? ?? 0;
+        });
+        return;
+      }
       final response = await widget.backend.call('accounts', {
         'walletId': widget.walletId,
       });
@@ -395,6 +1237,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       }
       final accounts = items
           .map((item) => Map<String, dynamic>.from(item as Map))
+          .where((account) => account['canSendReceive'] != false)
           .toList(growable: false);
       final selected =
           accounts.any((account) => account['number'] == _accountNumber)
@@ -407,6 +1250,9 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       });
       if (!mounted) return;
       setState(() {
+        _isSynced = true;
+        _isSyncing = false;
+        _blockHeight = overview['blockHeight'] as int? ?? 0;
         _accounts = accounts;
         _accountNumber = selected;
         _address = addressResponse['address'] as String?;
@@ -416,6 +1262,30 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       setState(() => _error = error.toString());
     } finally {
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _startSync() async {
+    setState(() {
+      _isStartingSync = true;
+      _error = null;
+    });
+    try {
+      final overview = await widget.backend.call('setWalletAutoSync', {
+        'walletId': widget.walletId,
+        'enabled': true,
+      });
+      if (!mounted) return;
+      setState(() {
+        _isSynced = overview['synced'] == true;
+        _isSyncing = overview['syncing'] == true;
+        _blockHeight = overview['blockHeight'] as int? ?? 0;
+      });
+      if (_isSynced) await _loadAccounts();
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _isStartingSync = false);
     }
   }
 
@@ -493,6 +1363,36 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null && _accounts.isEmpty
                 ? _ScreenError(message: _error!, onRetry: _loadAccounts)
+                : !_isSynced
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'Function unavailable',
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 16),
+                          if (_isSyncing)
+                            Text('Wallet syncing at block $_blockHeight.')
+                          else
+                            FilledButton(
+                              onPressed: _isStartingSync ? null : _startSync,
+                              child: _isStartingSync
+                                  ? const SizedBox.square(
+                                      dimension: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Text('Start sync'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  )
                 : ListView(
                     padding: const EdgeInsets.all(24),
                     children: [
@@ -603,10 +1503,16 @@ class WalletSettingsScreen extends StatefulWidget {
   State<WalletSettingsScreen> createState() => _WalletSettingsScreenState();
 }
 
+enum WalletSettingsResult { updated, deleted }
+
 class _RenameWalletDialog extends StatefulWidget {
-  const _RenameWalletDialog({required this.initialName});
+  const _RenameWalletDialog({
+    required this.initialName,
+    this.title = 'Rename wallet',
+  });
 
   final String initialName;
+  final String title;
 
   @override
   State<_RenameWalletDialog> createState() => _RenameWalletDialogState();
@@ -626,7 +1532,7 @@ class _RenameWalletDialogState extends State<_RenameWalletDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Rename wallet'),
+      title: Text(widget.title),
       content: TextField(
         controller: _controller,
         autofocus: true,
@@ -640,6 +1546,192 @@ class _RenameWalletDialogState extends State<_RenameWalletDialog> {
         FilledButton(
           onPressed: () => Navigator.pop(context, _controller.text.trim()),
           child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ChangePassphraseInput {
+  const _ChangePassphraseInput(this.oldPassphrase, this.newPassphrase);
+
+  final String oldPassphrase;
+  final String newPassphrase;
+}
+
+class _ChangePassphraseDialog extends StatefulWidget {
+  const _ChangePassphraseDialog();
+
+  @override
+  State<_ChangePassphraseDialog> createState() =>
+      _ChangePassphraseDialogState();
+}
+
+class _ChangePassphraseDialogState extends State<_ChangePassphraseDialog> {
+  final _oldController = TextEditingController();
+  final _newController = TextEditingController();
+  final _confirmController = TextEditingController();
+
+  @override
+  void dispose() {
+    _oldController.dispose();
+    _newController.dispose();
+    _confirmController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Change wallet passphrase'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _oldController,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'Current passphrase'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _newController,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'New passphrase'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _confirmController,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'Confirm new passphrase',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final oldPassword = _oldController.text;
+            final newPassword = _newController.text;
+            if (oldPassword.isEmpty ||
+                newPassword.isEmpty ||
+                newPassword != _confirmController.text) {
+              return;
+            }
+            Navigator.pop(
+              context,
+              _ChangePassphraseInput(oldPassword, newPassword),
+            );
+          },
+          child: const Text('Change'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DeleteWalletInput {
+  const _DeleteWalletInput(this.name, this.passphrase);
+
+  final String name;
+  final String passphrase;
+}
+
+class _DeleteWalletDialog extends StatefulWidget {
+  const _DeleteWalletDialog({
+    required this.walletName,
+    required this.requiresPassphrase,
+  });
+
+  final String walletName;
+  final bool requiresPassphrase;
+
+  @override
+  State<_DeleteWalletDialog> createState() => _DeleteWalletDialogState();
+}
+
+class _DeleteWalletDialogState extends State<_DeleteWalletDialog> {
+  final _nameController = TextEditingController();
+  final _controller = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Delete wallet'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'This removes the wallet and its data from this app. This cannot be undone.',
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            key: const ValueKey('delete-wallet-name'),
+            controller: _nameController,
+            decoration: const InputDecoration(
+              labelText: 'Type the wallet name to confirm',
+            ),
+          ),
+          if (widget.requiresPassphrase) ...[
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('delete-wallet-passphrase'),
+              controller: _controller,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Wallet passphrase',
+              ),
+            ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (_nameController.text != widget.walletName) {
+              setState(() => _error = 'Wallet name does not match.');
+              return;
+            }
+            if (widget.requiresPassphrase && _controller.text.isEmpty) {
+              setState(() => _error = 'Wallet passphrase is required.');
+              return;
+            }
+            Navigator.pop(
+              context,
+              _DeleteWalletInput(
+                _nameController.text,
+                widget.requiresPassphrase ? _controller.text : '',
+              ),
+            );
+          },
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+          child: const Text('Delete'),
         ),
       ],
     );
@@ -668,7 +1760,7 @@ class _WalletSettingsScreenState extends State<WalletSettingsScreen> {
       });
       if (mounted) {
         setState(() => _name = result['name'] as String);
-        Navigator.of(context).pop(true);
+        Navigator.of(context).pop(WalletSettingsResult.updated);
       }
     } on Object catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -684,7 +1776,71 @@ class _WalletSettingsScreenState extends State<WalletSettingsScreen> {
     });
     try {
       await widget.backend.call('lockWallet', {'walletId': widget.walletId});
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) {
+        Navigator.of(context).pop(WalletSettingsResult.updated);
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error.toString();
+          _isWorking = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _changePassphrase() async {
+    final result = await showDialog<_ChangePassphraseInput>(
+      context: context,
+      builder: (_) => const _ChangePassphraseDialog(),
+    );
+    if (result == null) return;
+    setState(() {
+      _isWorking = true;
+      _error = null;
+    });
+    try {
+      await widget.backend.call('changeWalletPassphrase', {
+        'walletId': widget.walletId,
+        'oldPassphrase': result.oldPassphrase,
+        'newPassphrase': result.newPassphrase,
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Wallet passphrase changed.')),
+      );
+      setState(() => _isWorking = false);
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error.toString();
+          _isWorking = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _deleteWallet() async {
+    final confirmation = await showDialog<_DeleteWalletInput>(
+      context: context,
+      builder: (_) => _DeleteWalletDialog(
+        walletName: _name,
+        requiresPassphrase: !widget.watchOnly,
+      ),
+    );
+    if (confirmation == null) return;
+    setState(() {
+      _isWorking = true;
+      _error = null;
+    });
+    try {
+      await widget.backend.call('deleteWallet', {
+        'walletId': widget.walletId,
+        'passphrase': confirmation.passphrase,
+      });
+      if (mounted) {
+        Navigator.of(context).pop(WalletSettingsResult.deleted);
+      }
     } on Object catch (error) {
       if (mounted) {
         setState(() {
@@ -726,9 +1882,25 @@ class _WalletSettingsScreenState extends State<WalletSettingsScreen> {
               if (!widget.watchOnly) ...[
                 const SizedBox(height: 24),
                 OutlinedButton.icon(
+                  onPressed: _isWorking ? null : _changePassphrase,
+                  icon: const Icon(Icons.password_outlined),
+                  label: const Text('Change wallet passphrase'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
                   onPressed: _isWorking ? null : _lockWallet,
                   icon: const Icon(Icons.lock_outline),
                   label: const Text('Lock wallet'),
+                ),
+                const SizedBox(height: 24),
+                OutlinedButton.icon(
+                  key: const ValueKey('delete-wallet'),
+                  onPressed: _isWorking ? null : _deleteWallet,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                  ),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Delete wallet'),
                 ),
               ],
             ],
