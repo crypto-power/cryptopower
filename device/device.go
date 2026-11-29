@@ -11,6 +11,7 @@ var ErrNotAvailable = errors.New("current OS not supported")
 
 type Device struct {
 	*device
+	walletSync walletSyncMonitor
 }
 
 func NewDevice(w *app.Window) *Device {

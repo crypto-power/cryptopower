@@ -348,6 +348,8 @@ const (
 	StrExternal                              = "external"
 	StrFailed                                = "failed"
 	StrFee                                   = "fee"
+	StrNetworkFee                            = "networkFee"
+	StrServiceFee                            = "serviceFee"
 	StrFeeRateAPI                            = "feeRateAPI"
 	StrFeeRates                              = "feerates"
 	StrFetchingAgenda                        = "fetchingAgenda"

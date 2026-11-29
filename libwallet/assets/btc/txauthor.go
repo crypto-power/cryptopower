@@ -31,7 +31,6 @@ type TxAuthor struct {
 	changeAddress     string
 	inputs            []*wire.TxIn
 	inputValues       []btcutil.Amount
-	txSpendAmount     btcutil.Amount // Equal to fee + send amount
 	changeDestination *sharedW.TransactionDestination
 
 	unsignedTx     *txauthor.AuthoredTx
@@ -209,9 +208,6 @@ func (asset *Asset) TotalSendAmount() *sharedW.Amount {
 
 // EstimateFeeAndSize estimates the fee and size of the transaction.
 func (asset *Asset) EstimateFeeAndSize() (*sharedW.TxFeeAndSize, error) {
-	// compute the amount to be sent in the current tx.
-	sendAmount := btcutil.Amount(asset.TotalSendAmount().UnitValue)
-
 	asset.TxAuthoredInfo.mu.Lock()
 	defer asset.TxAuthoredInfo.mu.Unlock()
 
@@ -220,9 +216,7 @@ func (asset *Asset) EstimateFeeAndSize() (*sharedW.TxFeeAndSize, error) {
 		return nil, utils.TranslateError(err)
 	}
 
-	// Since the fee is already calculated when computing the change source out
-	// or single destination to send max amount, no need to repeat calculations again.
-	feeToSpend := asset.TxAuthoredInfo.txSpendAmount - sendAmount
+	feeToSpend := unsignedTx.TotalInput - txauthor.SumOutputValues(unsignedTx.Tx.TxOut)
 	feeAmount := &sharedW.Amount{
 		UnitValue: int64(feeToSpend),
 		CoinValue: feeToSpend.ToBTC(),
@@ -239,7 +233,7 @@ func (asset *Asset) EstimateFeeAndSize() (*sharedW.TxFeeAndSize, error) {
 
 	// TODO: confirm if the size on UI needs to be in vB to B.
 	// This estimation returns size in Bytes (B).
-	estimatedSize := txsizes.EstimateSerializeSize(len(unsignedTx.Tx.TxIn), unsignedTx.Tx.TxOut, true)
+	estimatedSize := txsizes.EstimateSerializeSize(len(unsignedTx.Tx.TxIn), unsignedTx.Tx.TxOut, false)
 	// This estimation returns size in virtualBytes (vB).
 	// estimatedSize := feeToSpend.ToBTC() / fallBackFeeRate.ToBTC()
 
@@ -419,8 +413,7 @@ func (asset *Asset) constructTransaction() (*txauthor.AuthoredTx, error) {
 				return nil, fmt.Errorf("make tx output error: %v", err)
 			}
 
-			// confirm that the txout will not be rejected on hitting the mempool.
-			if err = txrules.CheckOutput(output, setFeeRate); err != nil {
+			if err = txrules.CheckOutput(output, txrules.DefaultRelayFeePerKb); err != nil {
 				return nil, fmt.Errorf("main txOut validation failed %v", err)
 			}
 			outputs = append(outputs, output)
@@ -457,14 +450,11 @@ func (asset *Asset) constructTransaction() (*txauthor.AuthoredTx, error) {
 		return nil, fmt.Errorf("creating unsigned tx failed: %v", err)
 	}
 
-	if unsignedTx.ChangeIndex == -1 {
-		// The change amount is zero or the Txout is likely to be considered as dust
-		// if sent to the mempool the whole tx will be rejected.
-		return nil, errors.New("adding the change txOut or sendMax tx failed")
-	}
-
-	// Confirm that the change output is valid too.
-	if err = txrules.CheckOutput(unsignedTx.Tx.TxOut[unsignedTx.ChangeIndex], setFeeRate); err != nil {
+	if unsignedTx.ChangeIndex < 0 {
+		if sendMax || len(outputs) == 0 {
+			return nil, errors.New("insufficient funds for the Send Max recipient")
+		}
+	} else if err = txrules.CheckOutput(unsignedTx.Tx.TxOut[unsignedTx.ChangeIndex], txrules.DefaultRelayFeePerKb); err != nil {
 		return nil, fmt.Errorf("change txOut validation failed %v", err)
 	}
 
@@ -578,10 +568,6 @@ func (asset *Asset) makeInputSource(outputs []*sharedW.UnspentOutput, sendMax bo
 		if sourceErr != nil {
 			return 0, nil, nil, nil, sourceErr
 		}
-
-		// This sets the amount the tx will spend if utxos to balance it exists.
-		// This spend amount will be crucial in calculating the projected tx fee.
-		asset.TxAuthoredInfo.txSpendAmount = target
 
 		// All utxos are to be spent with no change amount expected.
 		if sendMax {

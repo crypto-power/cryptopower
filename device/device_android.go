@@ -8,8 +8,7 @@ import (
 	"git.wow.st/gmp/jni"
 )
 
-//go:generate javac -source 8 -target 8 -bootclasspath $ANDROID_HOME/platforms/android-30/android.jar -d $TEMP/x_device/classes device_android.java
-//go:generate jar cf device_android.jar -C $TEMP/x_device/classes .
+//go:generate sh ../mobile/build-android-java.sh
 
 var (
 	_Lib = "org/gioui/x/device/device_android"
@@ -30,6 +29,42 @@ func newDevice(w *app.Window) *device {
 func (d *Device) listenEvents(evt event.Event) {
 	if evt, ok := evt.(app.AndroidViewEvent); ok {
 		d.view = evt.View
+		callAndroidSync("bindActivity", "(Landroid/view/View;)V", jni.Value(evt.View))
+	}
+}
+
+const supportsBackgroundSync = true
+
+func (d *Device) setNativeWalletSync(progress int32, userInitiated bool) {
+	interactive := jni.FALSE
+	if userInitiated {
+		interactive = jni.TRUE
+	}
+	callAndroidSync("update", "(Landroid/content/Context;IZ)V",
+		jni.Value(app.AppContext()), jni.Value(uint32(progress)), jni.Value(interactive))
+}
+
+func (d *Device) finishNativeWalletSync(_ bool) {
+	callAndroidSync("finish", "()V")
+}
+
+func callAndroidSync(method, signature string, args ...jni.Value) {
+	if app.AppContext() == 0 {
+		return
+	}
+	err := jni.Do(jni.JVMFor(app.JavaVM()), func(env jni.Env) error {
+		loader := jni.ClassLoaderFor(env, jni.Object(app.AppContext()))
+		defer jni.DeleteLocalRef(env, loader)
+		class, err := jni.LoadClass(env, loader, "org/gioui/x/device/WalletSyncService")
+		if err != nil {
+			return err
+		}
+		defer jni.DeleteLocalRef(env, jni.Object(class))
+		id := jni.GetStaticMethodID(env, class, method, signature)
+		return jni.CallStaticVoidMethod(env, class, id, args...)
+	})
+	if err != nil {
+		fmt.Printf("Android wallet sync: %v\n", err)
 	}
 }
 

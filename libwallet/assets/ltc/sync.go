@@ -88,6 +88,8 @@ func (asset *Asset) initSyncProgressData() {
 }
 
 func (asset *Asset) resetSyncProgressData() {
+	asset.syncData.mu.Lock()
+	defer asset.syncData.mu.Unlock()
 	asset.syncData.syncing = false
 	asset.syncData.synced = false
 	asset.syncData.isRescan = false
@@ -112,6 +114,16 @@ func (asset *Asset) RemoveSyncProgressListener(uniqueIdentifier string) {
 	defer asset.syncData.mu.Unlock()
 
 	delete(asset.syncData.syncProgressListeners, uniqueIdentifier)
+}
+
+func (asset *Asset) syncProgressListeners() []*sharedW.SyncProgressListener {
+	asset.syncData.mu.RLock()
+	defer asset.syncData.mu.RUnlock()
+	listeners := make([]*sharedW.SyncProgressListener, 0, len(asset.syncData.syncProgressListeners))
+	for _, listener := range asset.syncData.syncProgressListeners {
+		listeners = append(listeners, listener)
+	}
+	return listeners
 }
 
 // bestServerPeerBlockHeight accesses the connected peers and requests for the
@@ -184,7 +196,7 @@ func (asset *Asset) updateSyncProgress(rawBlockHeight int32) {
 
 	// publish the sync progress results to all listeners.
 	asset.syncData.mu.RLock()
-	for _, listener := range asset.syncData.syncProgressListeners {
+	for _, listener := range asset.syncProgressListeners() {
 		if listener.OnHeadersFetchProgress != nil {
 			listener.OnHeadersFetchProgress(headersFetchProgress)
 		}
@@ -207,9 +219,7 @@ func (asset *Asset) publishHeadersFetchComplete() {
 }
 
 func (asset *Asset) handleSyncUIUpdate() {
-	asset.syncData.mu.RLock()
-	defer asset.syncData.mu.RUnlock()
-	for _, listener := range asset.syncData.syncProgressListeners {
+	for _, listener := range asset.syncProgressListeners() {
 		if listener.OnSyncCompleted != nil {
 			listener.OnSyncCompleted()
 		}
@@ -541,7 +551,7 @@ func (asset *Asset) waitForSyncCompletion() {
 
 // SpvSync initiates the full chain sync starting protocols. It attempts to
 // restart the chain service if it hasn't been initialized.
-func (asset *Asset) SpvSync() (err error) {
+func (asset *Asset) SpvSync() error {
 	if !asset.WalletOpened() {
 		return utils.ErrLTCNotInitialized
 	}
@@ -569,20 +579,26 @@ func (asset *Asset) SpvSync() (err error) {
 	// as synced with the network.
 	go asset.waitForSyncCompletion()
 
-	for _, listener := range asset.syncData.syncProgressListeners {
+	for _, listener := range asset.syncProgressListeners() {
 		if listener.OnSyncStarted != nil {
 			listener.OnSyncStarted()
 		}
 	}
 
 	go func() {
-		err = asset.startWallet()
-		if err != nil {
+		if err := asset.startWallet(); err != nil {
 			log.Warn("error occurred when starting LTC sync: ", err)
+			cancel()
+			asset.resetSyncProgressData()
+			for _, listener := range asset.syncProgressListeners() {
+				if listener.OnSyncEndedWithError != nil {
+					listener.OnSyncEndedWithError(err)
+				}
+			}
 		}
 	}()
 
-	return err
+	return nil
 }
 
 // reloadChainService loads a new instance of chain service to be used

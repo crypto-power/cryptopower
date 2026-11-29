@@ -324,6 +324,15 @@ func (pg *Page) balanceSection(gtx C) D {
 				return inset.Layout(gtx, func(gtx C) D {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx C) D {
+							address, fee := sendServiceFee(pg.selectedWallet)
+							if address == "" {
+								return D{}
+							}
+							return layout.Inset{Bottom: values.MarginPadding12}.Layout(gtx, func(gtx C) D {
+								return pg.contentRow(gtx, values.String(values.StrServiceFee), pg.selectedWallet.ToAmount(fee).String())
+							})
+						}),
+						layout.Rigid(func(gtx C) D {
 							totalCostText := pg.totalCost
 							if pg.exchangeRate != -1 && pg.usdExchangeSet {
 								totalCostText = fmt.Sprintf("%s (%s)", pg.totalCost, pg.totalCostUSD)

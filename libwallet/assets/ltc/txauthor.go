@@ -32,7 +32,6 @@ type TxAuthor struct {
 	changeAddress     string
 	inputs            []*wire.TxIn
 	inputValues       []ltcutil.Amount
-	txSpendAmount     ltcutil.Amount // Equal to fee + send amount
 	changeDestination *sharedW.TransactionDestination
 
 	unsignedTx     *txauthor.AuthoredTx
@@ -185,9 +184,6 @@ func (asset *Asset) TotalSendAmount() *sharedW.Amount {
 
 // EstimateFeeAndSize estimates the fee and size of the transaction.
 func (asset *Asset) EstimateFeeAndSize() (*sharedW.TxFeeAndSize, error) {
-	// compute the amount to be sent in the current tx.
-	sendAmount := ltcutil.Amount(asset.TotalSendAmount().UnitValue)
-
 	asset.TxAuthoredInfo.mu.Lock()
 	defer asset.TxAuthoredInfo.mu.Unlock()
 
@@ -196,9 +192,7 @@ func (asset *Asset) EstimateFeeAndSize() (*sharedW.TxFeeAndSize, error) {
 		return nil, utils.TranslateError(err)
 	}
 
-	// Since the fee is already calculated when computing the change source out
-	// or single destination to send max amount, no need to repeat calculations again.
-	feeToSpend := asset.TxAuthoredInfo.txSpendAmount - sendAmount
+	feeToSpend := unsignedTx.TotalInput - txauthor.SumOutputValues(unsignedTx.Tx.TxOut)
 	feeAmount := &sharedW.Amount{
 		UnitValue: int64(feeToSpend),
 		CoinValue: feeToSpend.ToBTC(),
@@ -579,10 +573,6 @@ func (asset *Asset) makeInputSource(outputs []*sharedW.UnspentOutput, sendMax bo
 		if sourceErr != nil {
 			return 0, nil, nil, nil, sourceErr
 		}
-
-		// This sets the amount the tx will spend if utxos to balance it exists.
-		// This spend amount will be crucial in calculating the projected tx fee.
-		asset.TxAuthoredInfo.txSpendAmount = target
 
 		// All utxos are to be spent with no change amount expected.
 		if sendMax {

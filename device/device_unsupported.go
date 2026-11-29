@@ -18,3 +18,8 @@ func (d *Device) setScreenAwake(_ bool) error {
 }
 
 func (d *Device) listenEvents(_ event.Event) {}
+
+const supportsBackgroundSync = false
+
+func (d *Device) setNativeWalletSync(_ int32, _ bool) {}
+func (d *Device) finishNativeWalletSync(_ bool)       {}

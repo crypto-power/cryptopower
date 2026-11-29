@@ -110,7 +110,7 @@ func NewHomePage(l *load.Load) *HomePage {
 				hp.showLowStorageNotice(estimatedHeadersSize, freeInternalMemory)
 				return
 			}
-			hp.startSyncing(wallet, unlock)
+			hp.startSyncing(wallet, unlock, true)
 		}
 	}
 	l.ToggleSync = toggleSync
@@ -200,7 +200,7 @@ func (hp *HomePage) OnNavigatedTo() {
 			return
 		}
 		if wallet.ReadBoolConfigValueForKey(sharedW.AutoSyncConfigKey, false) {
-			hp.startSyncing(wallet, func(_ bool) {})
+			hp.startSyncing(wallet, func(_ bool) {}, false)
 		}
 	}
 
@@ -364,7 +364,7 @@ func (hp *HomePage) initDEX() {
 					hp.Toast.NotifyError(values.String(values.StrNotConnected))
 				} else {
 					for _, w := range walletsToSync {
-						err := w.SpvSync()
+						err := hp.Device.SyncWallet(w, true)
 						if err != nil {
 							log.Error(err)
 						}
@@ -1003,7 +1003,7 @@ func (hp *HomePage) notificationSettingsLayout(gtx C) D {
 	)
 }
 
-func (hp *HomePage) startSyncing(wallet sharedW.Asset, unlock load.NeedUnlockRestore) {
+func (hp *HomePage) startSyncing(wallet sharedW.Asset, unlock load.NeedUnlockRestore, userInitiated bool) {
 	// Watchonly wallets do not have any password neither need one.
 	if !wallet.ContainsDiscoveredAccounts() && wallet.IsLocked() && !wallet.IsWatchingOnlyWallet() {
 		hp.unlockWalletForSyncing(wallet, unlock)
@@ -1014,9 +1014,10 @@ func (hp *HomePage) startSyncing(wallet sharedW.Asset, unlock load.NeedUnlockRes
 	if hp.isConnected.Load() {
 		// once network connection has been established proceed to
 		// start the wallet sync.
-		if err := wallet.SpvSync(); err != nil {
+		if err := hp.Device.SyncWallet(wallet, userInitiated); err != nil {
 			log.Debugf("Error starting sync: %v", err)
 		}
+		return
 	}
 
 	if !atomic.CompareAndSwapUint32(&hp.startSpvSync, 0, 1) {
@@ -1041,7 +1042,7 @@ func (hp *HomePage) startSyncing(wallet sharedW.Asset, unlock load.NeedUnlockRes
 					log.Info("Internet connection has been established")
 					// once network connection has been established proceed to
 					// start the wallet sync.
-					if err := wallet.SpvSync(); err != nil {
+					if err := hp.Device.SyncWallet(wallet, userInitiated); err != nil {
 						log.Debugf("Error starting sync: %v", err)
 					}
 
@@ -1086,7 +1087,7 @@ func (hp *HomePage) unlockWalletForSyncing(wal sharedW.Asset, unlock load.NeedUn
 			}
 			unlock(true)
 			pm.Dismiss()
-			hp.startSyncing(wal, unlock)
+			hp.startSyncing(wal, unlock, true)
 			return true
 		})
 	hp.ParentWindow().ShowModal(spendingPasswordModal)
