@@ -25,6 +25,9 @@ const (
 
 	// MaxTxLabelSize defines the maximum number of characters to be allowed on
 	MaxTxLabelSize = 100
+
+	// User-entered recipient IDs start at zero.
+	serviceFeeDestinationID = -1
 )
 
 var (
@@ -61,6 +64,7 @@ type Page struct {
 	addRecipientBtn *cryptomaterial.Clickable
 
 	isFetchingExchangeRate bool
+	exchangeRateResults    chan exchangeRateResult
 
 	exchangeRate   float64
 	usdExchangeSet bool
@@ -76,9 +80,15 @@ type Page struct {
 	selectedUTXOs      selectedUTXOsInfo
 	navigateToSyncBtn  cryptomaterial.Button
 	currentIDRecipient int
+	transactionReady   bool
 }
 
 type getPageFields func() pageFields
+
+type exchangeRateResult struct {
+	assetType libUtil.AssetType
+	price     float64
+}
 
 type pageFields struct {
 	exchangeRate           float64
@@ -92,6 +102,8 @@ type authoredTxData struct {
 	sourceAccount       *sharedW.Account
 	txFee               string
 	txFeeUSD            string
+	serviceFee          string
+	serviceFeeAddress   string
 	totalCost           string
 	totalCostUSD        string
 	balanceAfterSend    string
@@ -108,12 +120,13 @@ type selectedUTXOsInfo struct {
 
 func NewSendPage(l *load.Load, wallet sharedW.Asset) *Page {
 	pg := &Page{
-		Load:              l,
-		authoredTxData:    &authoredTxData{},
-		exchangeRate:      -1,
-		navigateToSyncBtn: l.Theme.Button(values.String(values.StrStartSync)),
-		addRecipientBtn:   l.Theme.NewClickable(false),
-		recipients:        make([]*recipient, 0),
+		Load:                l,
+		authoredTxData:      &authoredTxData{},
+		exchangeRate:        -1,
+		exchangeRateResults: make(chan exchangeRateResult, 1),
+		navigateToSyncBtn:   l.Theme.Button(values.String(values.StrStartSync)),
+		addRecipientBtn:     l.Theme.NewClickable(false),
+		recipients:          make([]*recipient, 0),
 	}
 
 	if wallet == nil {
@@ -177,7 +190,7 @@ func (pg *Page) removeRecipient(id int) {
 		}
 	}
 
-	pg.selectedWallet.RemoveSendDestination(id)
+	pg.validateAndConstructTx()
 }
 
 func (pg *Page) pageFields() pageFields {
@@ -192,11 +205,24 @@ func (pg *Page) pageFields() pageFields {
 func (pg *Page) initModalWalletSelector(wallet sharedW.Asset) {
 	pg.walletDropdown = components.NewWalletDropdown(pg.Load).
 		SetChangedCallback(func(w sharedW.Asset) {
+			pg.transactionReady = false
+			previousWallet := pg.selectedWallet
 			pg.selectedWallet = w
-			if pg.accountDropdown != nil {
-				pg.accountDropdown.Setup(w, pg.sourceAccount)
-				go pg.feeRateSelector.UpdatedFeeRate(pg.selectedWallet)
+			if pg.accountDropdown != nil && w != nil {
+				if previousWallet != nil && previousWallet.GetAssetType() != w.GetAssetType() {
+					pg.exchangeRate = -1
+					pg.updateRecipientExchangeRate()
+				}
 				pg.setAssetTypeForRecipients()
+				account := pg.sourceAccount
+				if account != nil && account.WalletID != w.GetWalletID() {
+					account = nil
+				}
+				pg.accountDropdown.Setup(w, account)
+				go pg.feeRateSelector.UpdatedFeeRate(w)
+				if pg.AssetsManager.ExchangeRateFetchingEnabled() {
+					pg.fetchExchangeRate()
+				}
 			}
 
 		}).
@@ -263,6 +289,9 @@ func (pg *Page) UpdateSelectedUTXOs(utxos []*sharedW.UnspentOutput) {
 			pg.selectedUTXOs.totalUTXOsAmount += elem.Amount.ToInt()
 		}
 	}
+	if pg.modalLayout != nil {
+		pg.validateAndConstructTx()
+	}
 }
 
 // OnNavigatedTo is called when the page is about to be displayed and
@@ -285,11 +314,9 @@ func (pg *Page) OnNavigatedTo() {
 	pg.usdExchangeSet = false
 	if pg.AssetsManager.ExchangeRateFetchingEnabled() {
 		pg.usdExchangeSet = pg.AssetsManager.RateSource.Ready()
-		go pg.fetchExchangeRate()
-	} else {
-		// If exchange rate is not supported, validate and construct the TX.
-		pg.validateAndConstructTx()
+		pg.fetchExchangeRate()
 	}
+	pg.validateAndConstructTx()
 
 	if pg.selectedWallet.GetAssetType() == libUtil.BTCWalletAsset && pg.isFeerateAPIApproved() {
 		// This API call may take sometime to return. Call this before and cache
@@ -311,33 +338,53 @@ func (pg *Page) fetchExchangeRate() {
 	if pg.isFetchingExchangeRate {
 		return
 	}
-	pg.isFetchingExchangeRate = true
-	market, err := utils.USDMarketFromAsset(pg.selectedWallet.GetAssetType())
+	assetType := pg.selectedWallet.GetAssetType()
+	market, err := utils.USDMarketFromAsset(assetType)
 	if err != nil {
-		log.Errorf("Unsupported asset type: %s", pg.selectedWallet.GetAssetType())
-		pg.isFetchingExchangeRate = false
+		log.Errorf("Unsupported asset type: %s", assetType)
 		return
 	}
 
-	rate := pg.AssetsManager.RateSource.GetTicker(market, false) // okay to fetch latest rate, this is a goroutine
-	if rate == nil || rate.LastTradePrice <= 0 {
+	pg.isFetchingExchangeRate = true
+	rates, window := pg.AssetsManager.RateSource, pg.ParentWindow()
+	go func() {
+		result := exchangeRateResult{assetType: assetType}
+		if rate := rates.GetTicker(market, false); rate != nil {
+			result.price = rate.LastTradePrice
+		}
+		pg.exchangeRateResults <- result
+		window.Reload()
+	}()
+}
+
+func (pg *Page) applyExchangeRate() {
+	select {
+	case result := <-pg.exchangeRateResults:
 		pg.isFetchingExchangeRate = false
-		return
+		if pg.selectedWallet == nil || !pg.AssetsManager.ExchangeRateFetchingEnabled() {
+			return
+		}
+		if result.assetType != pg.selectedWallet.GetAssetType() {
+			pg.fetchExchangeRate()
+			return
+		}
+		if result.price > 0 {
+			pg.exchangeRate = result.price
+			pg.updateRecipientExchangeRate()
+			pg.validateAndConstructTx()
+		}
+	default:
 	}
-
-	pg.exchangeRate = rate.LastTradePrice
-	pg.updateRecipientExchangeRate()
-	pg.validateAndConstructTx() // convert estimates to usd
-
-	pg.isFetchingExchangeRate = false
-	pg.ParentWindow().Reload()
 }
 
 func (pg *Page) validateAndConstructTx() {
+	if pg.selectedWallet == nil || (pg.confirmTxModal != nil && pg.ParentWindow().TopModal() == pg.confirmTxModal) {
+		return
+	}
 	// delete all the previous errors set earlier.
 	pg.cleanAllRecipientErrors()
 
-	if pg.isAllRecipientValidated() {
+	if len(pg.recipients) > 0 && pg.isAllRecipientValidated() {
 		pg.constructTx()
 	} else {
 		pg.clearEstimates()
@@ -346,11 +393,12 @@ func (pg *Page) validateAndConstructTx() {
 }
 
 func (pg *Page) constructTx() {
+	pg.transactionReady = false
 	if pg.accountDropdown == nil {
 		return
 	}
 	sourceAccount := pg.accountDropdown.SelectedAccount()
-	if sourceAccount == nil {
+	if sourceAccount == nil || sourceAccount.WalletID != pg.selectedWallet.GetWalletID() {
 		return
 	}
 	selectedUTXOs := make([]*sharedW.UnspentOutput, 0)
@@ -361,27 +409,69 @@ func (pg *Page) constructTx() {
 	err := pg.selectedWallet.NewUnsignedTx(sourceAccount.Number, selectedUTXOs)
 	if err != nil {
 		pg.setRecipientsAmountErr(err)
-		pg.clearEstimates()
 		return
 	}
 
-	totalCost, balanceAfterSend, totalAmount, err := pg.addSendDestination()
-	if err != nil {
-		return
+	wal := pg.selectedWallet
+	var totalAmount int64
+	var maxRecipient *recipient
+	for _, recipient := range pg.recipients {
+		amount, sendMax := recipient.validAmount()
+		err := wal.AddSendDestination(recipient.id, recipient.destinationAddress(), amount, sendMax)
+		if err != nil {
+			if strings.Contains(err.Error(), "amount") {
+				recipient.amountValidationError(err.Error())
+			} else {
+				recipient.addressValidationError(err.Error())
+			}
+			pg.clearEstimates()
+			return
+		}
+		if sendMax {
+			maxRecipient = recipient
+		} else {
+			totalAmount += amount
+		}
 	}
 
-	feeAndSize, err := pg.selectedWallet.EstimateFeeAndSize()
+	feeAddress, serviceFee := sendServiceFee(wal)
+	if feeAddress != "" {
+		if err := wal.AddSendDestination(serviceFeeDestinationID, feeAddress, serviceFee, false); err != nil {
+			pg.setRecipientsAmountErr(fmt.Errorf("adding the service fee: %w", err))
+			return
+		}
+	}
+
+	feeAndSize, err := wal.EstimateFeeAndSize()
 	if err != nil {
 		pg.setRecipientsAmountErr(err)
-		pg.clearEstimates()
 		return
 	}
 
+	if maxRecipient != nil {
+		// The wallet author uses the change output to pay the Send Max recipient.
+		if feeAndSize.Change == nil {
+			pg.setRecipientsAmountErr(fmt.Errorf("insufficient funds for the Send Max recipient"))
+			return
+		}
+		maxRecipient.setAmount(feeAndSize.Change.UnitValue)
+		totalAmount += feeAndSize.Change.UnitValue
+	}
 	feeAtom := feeAndSize.Fee.UnitValue
-	wal := pg.selectedWallet
+	totalCost := wal.ToAmount(totalAmount + serviceFee + feeAtom)
+	spendableAmount := sourceAccount.Balance.Spendable.ToInt()
+	if len(selectedUTXOs) > 0 {
+		spendableAmount = pg.selectedUTXOs.totalUTXOsAmount
+	}
+	balanceAfterSend := wal.ToAmount(spendableAmount - totalCost.ToInt())
 
 	// populate display data
 	pg.txFee = wal.ToAmount(feeAtom).String()
+	pg.serviceFeeAddress = feeAddress
+	pg.serviceFee = ""
+	if feeAddress != "" {
+		pg.serviceFee = wal.ToAmount(serviceFee).String()
+	}
 
 	pg.feeRateSelector.EstSignedSize = fmt.Sprintf("%d Bytes", feeAndSize.EstimatedSignedSize)
 	pg.feeRateSelector.TxFee = pg.txFee
@@ -403,55 +493,19 @@ func (pg *Page) constructTx() {
 		usdAmount := utils.CryptoToUSD(pg.exchangeRate, wal.ToAmount(totalAmount).ToCoin())
 		pg.sendAmountUSD = utils.FormatAsUSDString(pg.Printer, usdAmount)
 	}
+	pg.transactionReady = true
 }
 
-func (pg *Page) addSendDestination() (sharedW.AssetAmount, sharedW.AssetAmount, int64, error) {
-	var totalCost int64
-
-	sourceAccount := pg.accountDropdown.SelectedAccount()
-	selectedUTXOs := make([]*sharedW.UnspentOutput, 0)
-	if sourceAccount == pg.selectedUTXOs.sourceAccount {
-		selectedUTXOs = pg.selectedUTXOs.selectedUTXOs
-	}
-
-	feeAndSize, err := pg.selectedWallet.EstimateFeeAndSize()
-	if err != nil {
-		pg.setRecipientsAmountErr(err)
-		return nil, nil, 0, err
-	}
-	feeAtom := feeAndSize.Fee.UnitValue
-	spendableAmount := sourceAccount.Balance.Spendable.ToInt()
-	if len(selectedUTXOs) > 0 {
-		spendableAmount = pg.selectedUTXOs.totalUTXOsAmount
-	}
-
-	wal := pg.selectedWallet
-	var totalSendAmount int64
-	for _, recipient := range pg.recipients {
-		destinationAddress := recipient.destinationAddress()
-		amountAtom, SendMax := recipient.validAmount()
-		err := pg.selectedWallet.AddSendDestination(recipient.id, destinationAddress, amountAtom, SendMax)
-		if err != nil {
-			if strings.Contains(err.Error(), "amount") {
-				recipient.amountValidationError(err.Error())
-			} else {
-				recipient.addressValidationError(err.Error())
-			}
-
-			pg.clearEstimates()
+func sendServiceFee(asset sharedW.Asset) (address string, amount int64) {
+	if asset != nil && asset.NetType() == libUtil.Mainnet {
+		switch asset.GetAssetType() {
+		case libUtil.BTCWalletAsset:
+			return "bc1q98kfmrdkc8pp889tsdl8ylqj4cr09rhhd7up89", 1_000
+		case libUtil.DCRWalletAsset:
+			return "DsbyQ6vNipT5dRqYV1x6J7VXMWebbEYpDJP", 10_000
 		}
-
-		if SendMax {
-			amountAtom = spendableAmount - feeAtom
-			recipient.setAmount(amountAtom)
-		}
-		totalSendAmount += amountAtom
-		cost := amountAtom + feeAtom
-		totalCost += cost
 	}
-	balanceAfterSend := wal.ToAmount(spendableAmount - totalCost)
-	return wal.ToAmount(totalCost), balanceAfterSend, totalSendAmount, nil
-
+	return "", 0
 }
 
 func (pg *Page) isAllRecipientValidated() bool {
@@ -561,6 +615,7 @@ func (pg *Page) showBalanceAfterSend() {
 }
 
 func (pg *Page) clearEstimates() {
+	pg.transactionReady = false
 	pg.txFee = " - " + string(pg.selectedWallet.GetAssetType())
 	pg.feeRateSelector.TxFee = pg.txFee
 	pg.txFeeUSD = " - "
@@ -580,13 +635,18 @@ func (pg *Page) clearEstimates() {
 // displayed.
 // Part of the load.Page interface.
 func (pg *Page) HandleUserInteractions(gtx C) {
+	if pg.confirmTxModal != nil && pg.ParentWindow().TopModal() == pg.confirmTxModal {
+		return
+	}
+	pg.applyExchangeRate()
 	pg.walletDropdown.Handle(gtx)
 	pg.accountDropdown.Handle(gtx)
 	if pg.feeRateSelector.SaveRate.Clicked(gtx) {
 		pg.feeRateSelector.OnEditRateClicked(pg.selectedWallet)
+		pg.validateAndConstructTx()
 	}
 
-	pg.nextButton.SetEnabled(pg.allRecipientsIsValid())
+	pg.nextButton.SetEnabled(pg.transactionReady && pg.allRecipientsIsValid())
 
 	if pg.infoButton.Button.Clicked(gtx) {
 		textWithUnit := values.String(values.StrSend) + " " + string(pg.selectedWallet.GetAssetType())
@@ -609,8 +669,9 @@ func (pg *Page) HandleUserInteractions(gtx C) {
 	}
 
 	if pg.nextButton.Clicked(gtx) {
-		if pg.selectedWallet.IsUnsignedTxExist() {
-			pg.confirmTxModal = newSendConfirmModal(pg.Load, pg.authoredTxData, pg.selectedWallet, func(txHash string) {
+		if pg.transactionReady && pg.selectedWallet.IsUnsignedTxExist() {
+			data := *pg.authoredTxData
+			pg.confirmTxModal = newSendConfirmModal(pg.Load, &data, pg.selectedWallet, func(txHash string) {
 				if pg.modalLayout == nil {
 					transaction, err := pg.selectedWallet.GetTransactionRaw(txHash)
 					if err != nil {

@@ -1,0 +1,34 @@
+--- a/gogio/androidbuild.go
++++ b/gogio/androidbuild.go
+@@ -457,8 +457,14 @@
+ 	android:versionName="{{.Version}}">
+ 	<uses-sdk android:minSdkVersion="{{.MinSDK}}" android:targetSdkVersion="{{.TargetSDK}}" />
++	<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
++	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
++	<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
++	<uses-permission android:name="android.permission.WAKE_LOCK"/>
+ {{range .Permissions}}	<uses-permission android:name="{{.}}"/>
+ {{end}}{{range .Features}}	<uses-feature android:{{.}} android:required="false"/>
+ {{end}}	<application {{.IconSnip}} android:label="{{.AppName}}">
++		<service android:name="org.gioui.x.device.WalletSyncService"
++			android:exported="false" android:foregroundServiceType="dataSync" />
+ 		<activity android:name="org.gioui.GioActivity"
+ 			android:label="{{.AppName}}"
+ 			android:theme="@style/Theme.GioApp"
+--- a/gogio/iosbuild.go
++++ b/gogio/iosbuild.go
+@@ -204,6 +204,14 @@
+ 		return err
+ 	}
+ 	infoPlist := buildInfoPlist(bi)
++	if target == "ios" {
++		infoPlist = strings.Replace(infoPlist, "</dict>", fmt.Sprintf(`
++	<key>BGTaskSchedulerPermittedIdentifiers</key>
++	<array><string>%s.wallet-sync.*</string></array>
++	<key>UIBackgroundModes</key>
++	<array><string>processing</string></array>
++</dict>`, bi.appID), 1)
++	}
+ 	plistFile := filepath.Join(app, "Info.plist")
+ 	if err := os.WriteFile(plistFile, []byte(infoPlist), 0660); err != nil {
+ 		return err

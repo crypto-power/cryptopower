@@ -237,7 +237,20 @@ func (scm *sendConfirmModal) Layout(gtx C) D {
 							if scm.exchangeRateSet {
 								txFeeText = fmt.Sprintf("%s (%s)", scm.txFee, scm.txFeeUSD)
 							}
-							return scm.contentRow(gtx, values.String(values.StrFee), txFeeText, "")
+							return scm.contentRow(gtx, values.String(values.StrNetworkFee), txFeeText, "")
+						})
+					}),
+					layout.Rigid(func(gtx C) D {
+						if scm.serviceFeeAddress == "" {
+							return D{}
+						}
+						return layout.Inset{Bottom: values.MarginPadding8}.Layout(gtx, func(gtx C) D {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(func(gtx C) D {
+									return scm.contentRow(gtx, values.String(values.StrServiceFee), scm.serviceFee, "")
+								}),
+								layout.Rigid(scm.Theme.Caption(scm.serviceFeeAddress).Layout),
+							)
 						})
 					}),
 					layout.Rigid(func(gtx C) D {
