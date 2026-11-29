@@ -1,0 +1,2173 @@
+import 'package:flutter/material.dart';
+
+import 'backend/wallet_backend.dart';
+import 'wallet_screens.dart';
+
+const _pageBackground = Color(0xFFF4F6F9);
+const _navy = Color(0xFF091440);
+const _primary = Color(0xFF2970FF);
+
+void main() {
+  runApp(CryptopowerApp());
+}
+
+class CryptopowerApp extends StatelessWidget {
+  CryptopowerApp({super.key, WalletBackend? backend})
+    : backend = backend ?? WalletBackend.platform();
+
+  final WalletBackend backend;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Cryptopower',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        fontFamily: 'Source Sans 3',
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: _primary,
+          surface: _pageBackground,
+        ),
+        scaffoldBackgroundColor: _pageBackground,
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          hintStyle: const TextStyle(color: Color(0xFF9AA3B2)),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFFE1E5EC)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFFE1E5EC)),
+          ),
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: _pageBackground,
+          foregroundColor: _navy,
+          elevation: 0,
+        ),
+        useMaterial3: true,
+      ),
+      home: OnboardingScreen(backend: backend),
+    );
+  }
+}
+
+class OnboardingScreen extends StatefulWidget {
+  const OnboardingScreen({super.key, required this.backend});
+
+  final WalletBackend backend;
+
+  @override
+  State<OnboardingScreen> createState() => _OnboardingScreenState();
+}
+
+class _OnboardingScreenState extends State<OnboardingScreen> {
+  final _controller = PageController();
+  int _page = 0;
+
+  static const _pages = [
+    (
+      asset: 'assets/ic_multi_wallet.png',
+      title: 'Multi-wallet support',
+      subtitle: 'Send, receive and exchange Decred, Bitcoin and Litecoin.',
+    ),
+    (
+      asset: 'assets/ic_cross_platform.png',
+      title: 'Cross platform',
+      subtitle: 'Cryptopower has cross platform apps for desktop and mobile.',
+    ),
+    (
+      asset: 'assets/ic_integrated_exchange.png',
+      title: 'Integrated Exchange',
+      subtitle: 'Easily exchange coins within the app.',
+    ),
+  ];
+
+  void _next() {
+    if (_page < _pages.length - 1) {
+      _controller.nextPage(
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOut,
+      );
+    } else {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => SetupTypeScreen(backend: widget.backend),
+        ),
+      );
+    }
+  }
+
+  void _skip() {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (_) => SetupTypeScreen(backend: widget.backend),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final wide = size.width > 700;
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: PageView.builder(
+                controller: _controller,
+                onPageChanged: (index) => setState(() => _page = index),
+                itemCount: _pages.length,
+                itemBuilder: (context, index) {
+                  final page = _pages[index];
+                  return Padding(
+                    padding: EdgeInsets.symmetric(horizontal: wide ? 80 : 24),
+                    child: Column(
+                      children: [
+                        const Spacer(),
+                        SizedBox(
+                          height: wide ? 330 : 290,
+                          child: Center(
+                            child: Image.asset(
+                              page.asset,
+                              height: wide ? 300 : 255,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                        Text(
+                          page.title,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(
+                                color: _navy,
+                                fontWeight: FontWeight.w700,
+                              ),
+                        ),
+                        const SizedBox(height: 14),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 520),
+                          child: Text(
+                            page.subtitle,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(
+                              context,
+                            ).textTheme.titleMedium?.copyWith(color: _navy),
+                          ),
+                        ),
+                        const Spacer(),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: List.generate(
+                            _pages.length,
+                            (dot) => AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              margin: const EdgeInsets.symmetric(horizontal: 5),
+                              width: 12,
+                              height: 12,
+                              decoration: BoxDecoration(
+                                color: dot == _page
+                                    ? _primary
+                                    : const Color(0xFFD1D6E3),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+              child: _page == _pages.length - 1
+                  ? SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: FilledButton(
+                        onPressed: _next,
+                        child: const Text('Get Started'),
+                      ),
+                    )
+                  : Row(
+                      children: [
+                        TextButton(onPressed: _skip, child: const Text('Skip')),
+                        const Spacer(),
+                        SizedBox(
+                          width: 120,
+                          height: 48,
+                          child: FilledButton(
+                            onPressed: _next,
+                            child: const Text('Next'),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class SetupTypeScreen extends StatefulWidget {
+  const SetupTypeScreen({super.key, required this.backend});
+
+  final WalletBackend backend;
+
+  @override
+  State<SetupTypeScreen> createState() => _SetupTypeScreenState();
+}
+
+class _SetupTypeScreenState extends State<SetupTypeScreen> {
+  bool _recommended = true;
+
+  void _continue() {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (_) => WelcomeScreen(backend: widget.backend),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back',
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const Icon(Icons.arrow_back),
+        ),
+        titleSpacing: 0,
+        title: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            const Text(
+              'Language',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(width: 12),
+            Container(
+              margin: const EdgeInsets.only(right: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('English'),
+                  SizedBox(width: 6),
+                  Icon(Icons.keyboard_arrow_down, size: 20),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      body: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Choose a setup type',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: _navy,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 28),
+              _SetupChoice(
+                title: 'Recommended',
+                description:
+                    'Use the most common settings. Recommended for most users.',
+                selected: _recommended,
+                onTap: () => setState(() => _recommended = true),
+              ),
+              const SizedBox(height: 18),
+              _SetupChoice(
+                title: 'Advanced',
+                description:
+                    'Allow to customize all settings. Recommended for advanced users.',
+                selected: !_recommended,
+                onTap: () => setState(() => _recommended = false),
+              ),
+              const Spacer(),
+              SizedBox(
+                height: 52,
+                child: FilledButton(
+                  onPressed: _continue,
+                  child: const Text('Next'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SetupChoice extends StatelessWidget {
+  const _SetupChoice({
+    required this.title,
+    required this.description,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String title;
+  final String description;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 132),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? _primary : Colors.transparent,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: _navy,
+                    fontSize: 21,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (title == 'Advanced')
+                  const Padding(
+                    padding: EdgeInsets.only(left: 8),
+                    child: Icon(Icons.info, color: _primary, size: 20),
+                  )
+                else
+                  const Padding(
+                    padding: EdgeInsets.only(left: 8),
+                    child: Icon(Icons.info, color: _primary, size: 20),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              description,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: _navy, fontSize: 16),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class WelcomeScreen extends StatefulWidget {
+  const WelcomeScreen({super.key, required this.backend});
+
+  final WalletBackend backend;
+
+  @override
+  State<WelcomeScreen> createState() => _WelcomeScreenState();
+}
+
+class _WelcomeScreenState extends State<WelcomeScreen> {
+  String _network = 'Connecting…';
+  String? _backendError;
+  List<Map<String, dynamic>> _wallets = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeBackend();
+  }
+
+  @override
+  void dispose() {
+    widget.backend.close();
+    super.dispose();
+  }
+
+  Future<void> _initializeBackend() async {
+    try {
+      final status = await widget.backend.initialize('mainnet');
+      if (!mounted) return;
+      setState(() {
+        final network = status['network'] as String?;
+        _network = network == null || network.isEmpty
+            ? 'Mainnet'
+            : '${network[0].toUpperCase()}${network.substring(1)}';
+        final wallets = status['wallets'];
+        _wallets = wallets is List
+            ? wallets
+                  .map((wallet) => Map<String, dynamic>.from(wallet as Map))
+                  .toList()
+            : [];
+        _backendError = null;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _network = 'Mainnet';
+        _backendError = error.toString();
+      });
+    }
+  }
+
+  Future<void> _openExistingWallet(Map<String, dynamic> wallet) async {
+    final opened = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => WalletUnlockScreen(
+          backend: widget.backend,
+          walletId: wallet['id'] as int,
+          name: wallet['name'] as String? ?? 'Wallet',
+          asset: wallet['asset'] as String? ?? '',
+          watchOnly: wallet['watchOnly'] as bool? ?? false,
+          requiresPassphrase:
+              wallet['watchOnly'] != true &&
+              (wallet['opened'] != true || wallet['locked'] == true),
+        ),
+      ),
+    );
+    if (!mounted || opened != true) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => WalletHomeScreen(
+          backend: widget.backend,
+          walletId: wallet['id'] as int,
+          name: wallet['name'] as String? ?? 'Wallet',
+          asset: wallet['asset'] as String? ?? '',
+        ),
+      ),
+    );
+    if (mounted) _refreshWallets();
+  }
+
+  Future<void> _refreshWallets() async {
+    try {
+      final status = await widget.backend.call('status');
+      if (!mounted) return;
+      final wallets = status['wallets'];
+      setState(() {
+        _wallets = wallets is List
+            ? wallets
+                  .map((wallet) => Map<String, dynamic>.from(wallet as Map))
+                  .toList()
+            : [];
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _backendError = error.toString());
+    }
+  }
+
+  Future<void> _showWalletOptions(BuildContext context) {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => WalletSelectionScreen(backend: widget.backend),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back',
+          onPressed: () => Navigator.maybePop(context),
+          icon: const Icon(Icons.arrow_back),
+        ),
+      ),
+      body: SafeArea(
+        top: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: constraints.maxHeight - 36,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 120,
+                          height: 120,
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x26000000),
+                                blurRadius: 4,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.asset(
+                              'assets/appicon.png',
+                              semanticLabel: 'Cryptopower logo',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 36),
+                        Text(
+                          'CRYPTOPOWER',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(
+                                color: _navy,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.2,
+                              ),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          _network,
+                          style: Theme.of(context).textTheme.titleLarge
+                              ?.copyWith(
+                                color: _navy,
+                                fontWeight: FontWeight.w500,
+                              ),
+                        ),
+                        if (_backendError != null) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            'Wallet backend unavailable: $_backendError',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 24),
+                        Text(
+                          'Welcome to Cryptopower Wallet.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(
+                            context,
+                          ).textTheme.titleMedium?.copyWith(color: _navy),
+                        ),
+                        if (_wallets.isNotEmpty) ...[
+                          const SizedBox(height: 24),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              'Your wallets',
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(
+                                    color: _navy,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          for (final wallet in _wallets)
+                            Card(
+                              child: ListTile(
+                                title: Text(
+                                  wallet['name'] as String? ?? 'Wallet',
+                                ),
+                                subtitle: Text(
+                                  '${wallet['asset'] as String? ?? ''}'
+                                  '${wallet['watchOnly'] == true ? ' · Watch-only' : ''}',
+                                ),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () => _openExistingWallet(wallet),
+                              ),
+                            ),
+                        ],
+                        const SizedBox(height: 36),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 52,
+                          child: FilledButton(
+                            onPressed: () => _showWalletOptions(context),
+                            child: const Text('Add wallet'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class WalletSelectionScreen extends StatelessWidget {
+  const WalletSelectionScreen({super.key, required this.backend});
+
+  final WalletBackend backend;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back',
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const Icon(Icons.arrow_back),
+        ),
+        title: const Text(
+          'Create wallet',
+          style: TextStyle(color: _navy, fontWeight: FontWeight.w700),
+        ),
+      ),
+      body: SafeArea(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(24, 56, 24, 24),
+            children: [
+              const Text(
+                'Select Asset Type',
+                style: TextStyle(
+                  color: _navy,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                height: 56,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFE1E5EC)),
+                ),
+                child: const Row(
+                  children: [
+                    Image(
+                      image: AssetImage('assets/logo_dcr_blue.png'),
+                      width: 28,
+                      height: 28,
+                    ),
+                    SizedBox(width: 10),
+                    Text(
+                      'DCR',
+                      style: TextStyle(
+                        color: _navy,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Spacer(),
+                    Icon(Icons.keyboard_arrow_down),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 24),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => WalletSetupScreen(backend: backend),
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _primary,
+                        side: const BorderSide(color: _primary),
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                      ),
+                      child: const Text('New wallet'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => WalletSetupScreen(
+                            backend: backend,
+                            restore: true,
+                          ),
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF4B5568),
+                        side: BorderSide.none,
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                      ),
+                      child: const Text('Restore existing wallet'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        WalletSetupScreen(backend: backend, watchOnly: true),
+                  ),
+                ),
+                child: const Text('Import a watch-only wallet'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class WalletSetupScreen extends StatefulWidget {
+  const WalletSetupScreen({
+    super.key,
+    required this.backend,
+    this.restore = false,
+    this.watchOnly = false,
+  });
+
+  final WalletBackend backend;
+  final bool restore;
+  final bool watchOnly;
+
+  @override
+  State<WalletSetupScreen> createState() => _WalletSetupScreenState();
+}
+
+class _WalletSetupScreenState extends State<WalletSetupScreen> {
+  final _nameController = TextEditingController();
+  final _passphraseController = TextEditingController();
+  final _confirmationController = TextEditingController();
+  final _seedController = TextEditingController();
+  final _xpubController = TextEditingController();
+  final _formKey = GlobalKey<FormState>();
+
+  String _asset = 'DCR';
+  int _seedWordCount = 12;
+  bool _submitting = false;
+  Map<String, dynamic>? _createdWallet;
+  String? _error;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _passphraseController.dispose();
+    _confirmationController.dispose();
+    _seedController.dispose();
+    _xpubController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+
+    try {
+      final params = <String, Object?>{
+        'asset': _asset,
+        'name': _nameController.text.trim(),
+      };
+      if (widget.watchOnly) {
+        params['extendedPublicKey'] = _xpubController.text.trim();
+      } else {
+        params['passphrase'] = _passphraseController.text;
+        params['seedWordCount'] = widget.restore
+            ? _seedController.text.trim().split(RegExp(r'\s+')).length
+            : _seedWordCount;
+      }
+      final wallet = await widget.backend.call(
+        widget.watchOnly
+            ? 'importWatchOnly'
+            : widget.restore
+            ? 'restoreWallet'
+            : 'createWallet',
+        widget.restore
+            ? {...params, 'seed': _seedController.text.trim()}
+            : params,
+      );
+      if (!mounted) return;
+
+      if (widget.restore || widget.watchOnly) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute<void>(
+            builder: (_) => WalletHomeScreen(
+              backend: widget.backend,
+              walletId: wallet['id'] as int,
+              name: wallet['name'] as String? ?? _nameController.text.trim(),
+              asset: wallet['asset'] as String? ?? _asset,
+            ),
+          ),
+        );
+        return;
+      }
+
+      _createdWallet = wallet;
+      await _showRecoveryPhrase();
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _submitting = false;
+      });
+    }
+  }
+
+  Future<void> _showRecoveryPhrase() async {
+    final wallet = _createdWallet;
+    if (wallet == null) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      final seedResponse = await widget.backend.call('getSeed', {
+        'walletId': wallet['id'],
+        'passphrase': _passphraseController.text,
+      });
+      if (!mounted) return;
+      final seed = seedResponse['value'] as String?;
+      if (seed == null || seed.trim().isEmpty) {
+        throw const WalletBackendException(
+          'Wallet was created but the recovery phrase could not be retrieved.',
+        );
+      }
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => SeedBackupScreen(
+            backend: widget.backend,
+            walletId: wallet['id'] as int,
+            name: wallet['name'] as String? ?? _nameController.text.trim(),
+            asset: wallet['asset'] as String? ?? _asset,
+            seed: seed,
+          ),
+        ),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _submitting = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.watchOnly
+        ? 'Import watch-only wallet'
+        : widget.restore
+        ? 'Restore wallet'
+        : 'Create wallet';
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back',
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const Icon(Icons.arrow_back),
+        ),
+        title: Text(
+          title,
+          style: const TextStyle(color: _navy, fontWeight: FontWeight.w700),
+        ),
+      ),
+      body: SafeArea(
+        child: _createdWallet == null
+            ? Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: Form(
+                    key: _formKey,
+                    child: ListView(
+                      padding: const EdgeInsets.all(24),
+                      children: [
+                        DropdownButtonFormField<String>(
+                          key: const ValueKey('wallet-asset'),
+                          initialValue: _asset,
+                          decoration: const InputDecoration(
+                            labelText: 'Select Asset Type',
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'DCR',
+                              child: Text('Decred (DCR)'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'BTC',
+                              child: Text('Bitcoin (BTC)'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'LTC',
+                              child: Text('Litecoin (LTC)'),
+                            ),
+                          ],
+                          onChanged: _submitting
+                              ? null
+                              : (value) {
+                                  if (value != null) {
+                                    setState(() => _asset = value);
+                                  }
+                                },
+                        ),
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          key: const ValueKey('wallet-name'),
+                          controller: _nameController,
+                          textCapitalization: TextCapitalization.words,
+                          decoration: const InputDecoration(
+                            hintText: 'Enter wallet name',
+                          ),
+                          validator: (value) =>
+                              value == null || value.trim().isEmpty
+                              ? 'Enter a wallet name.'
+                              : null,
+                        ),
+                        if (widget.restore) ...[
+                          const SizedBox(height: 16),
+                          TextFormField(
+                            key: const ValueKey('wallet-seed'),
+                            controller: _seedController,
+                            minLines: 3,
+                            maxLines: 5,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            decoration: const InputDecoration(
+                              labelText: 'Recovery phrase',
+                              alignLabelWithHint: true,
+                            ),
+                            validator: (value) =>
+                                value == null ||
+                                    !const {12, 24, 33}.contains(
+                                      value.trim().split(RegExp(r'\s+')).length,
+                                    )
+                                ? 'Enter the recovery phrase.'
+                                : null,
+                          ),
+                        ],
+                        if (widget.watchOnly) ...[
+                          const SizedBox(height: 16),
+                          TextFormField(
+                            key: const ValueKey('wallet-xpub'),
+                            controller: _xpubController,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            decoration: const InputDecoration(
+                              labelText: 'Extended public key',
+                            ),
+                            validator: (value) =>
+                                value == null || value.trim().isEmpty
+                                ? 'Enter an extended public key.'
+                                : null,
+                          ),
+                        ],
+                        if (!widget.restore && !widget.watchOnly) ...[
+                          const SizedBox(height: 16),
+                          DropdownButtonFormField<int>(
+                            key: const ValueKey('wallet-seed-length'),
+                            initialValue: _seedWordCount,
+                            decoration: const InputDecoration(
+                              labelText: 'Recovery phrase length',
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 12,
+                                child: Text('12 words'),
+                              ),
+                              DropdownMenuItem(
+                                value: 24,
+                                child: Text('24 words'),
+                              ),
+                              DropdownMenuItem(
+                                value: 33,
+                                child: Text('33 words'),
+                              ),
+                            ],
+                            onChanged: _submitting
+                                ? null
+                                : (value) {
+                                    if (value != null) {
+                                      setState(() => _seedWordCount = value);
+                                    }
+                                  },
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        if (!widget.watchOnly) ...[
+                          TextFormField(
+                            key: const ValueKey('wallet-passphrase'),
+                            controller: _passphraseController,
+                            obscureText: true,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            decoration: const InputDecoration(
+                              hintText: 'Spending passphrase',
+                            ),
+                            validator: (value) => value == null || value.isEmpty
+                                ? 'Enter a spending passphrase.'
+                                : null,
+                          ),
+                        ],
+                        if (!widget.restore && !widget.watchOnly) ...[
+                          const SizedBox(height: 16),
+                          TextFormField(
+                            key: const ValueKey('wallet-passphrase-confirm'),
+                            controller: _confirmationController,
+                            obscureText: true,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            decoration: const InputDecoration(
+                              hintText: 'Confirm spending passphrase',
+                            ),
+                            validator: (value) =>
+                                value != _passphraseController.text
+                                ? 'Passphrases do not match.'
+                                : null,
+                          ),
+                        ],
+                        if (_error != null) ...[
+                          const SizedBox(height: 16),
+                          Text(
+                            _error!,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 24),
+                        FilledButton(
+                          onPressed: _submitting ? null : _submit,
+                          child: _submitting
+                              ? const SizedBox.square(
+                                  dimension: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : Text(
+                                  widget.watchOnly
+                                      ? 'Import wallet'
+                                      : widget.restore
+                                      ? 'Restore wallet'
+                                      : 'Continue',
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            : Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: ListView(
+                    padding: const EdgeInsets.all(24),
+                    shrinkWrap: true,
+                    children: [
+                      Text(
+                        'Wallet created',
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'The wallet was created. Retrieve and back up its '
+                        'recovery phrase before continuing.',
+                      ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          _error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 24),
+                      FilledButton(
+                        onPressed: _submitting ? null : _showRecoveryPhrase,
+                        child: _submitting
+                            ? const SizedBox.square(
+                                dimension: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Show recovery phrase'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+class SeedBackupScreen extends StatefulWidget {
+  const SeedBackupScreen({
+    super.key,
+    required this.backend,
+    required this.walletId,
+    required this.name,
+    required this.asset,
+    required this.seed,
+  });
+
+  final WalletBackend backend;
+  final int walletId;
+  final String name;
+  final String asset;
+  final String seed;
+
+  @override
+  State<SeedBackupScreen> createState() => _SeedBackupScreenState();
+}
+
+class _SeedBackupScreenState extends State<SeedBackupScreen> {
+  bool _backedUp = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Back up recovery phrase')),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: ListView(
+              padding: const EdgeInsets.all(24),
+              children: [
+                Text(
+                  'Write down these words and keep them somewhere safe. '
+                  'Anyone with this phrase can access your wallet.',
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 24),
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFD8DEE8)),
+                  ),
+                  child: SelectableText(
+                    widget.seed,
+                    key: const ValueKey('recovery-phrase'),
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: _navy,
+                      height: 1.8,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _backedUp,
+                  onChanged: (value) =>
+                      setState(() => _backedUp = value ?? false),
+                  title: const Text('I have written down my recovery phrase.'),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _backedUp
+                      ? () => Navigator.of(context).pushReplacement(
+                          MaterialPageRoute<void>(
+                            builder: (_) => WalletHomeScreen(
+                              backend: widget.backend,
+                              walletId: widget.walletId,
+                              name: widget.name,
+                              asset: widget.asset,
+                            ),
+                          ),
+                        )
+                      : null,
+                  child: const Text('Continue to wallet'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class WalletHomeScreen extends StatefulWidget {
+  const WalletHomeScreen({
+    super.key,
+    required this.backend,
+    required this.walletId,
+    required this.name,
+    required this.asset,
+  });
+
+  final WalletBackend backend;
+  final int walletId;
+  final String name;
+  final String asset;
+
+  @override
+  State<WalletHomeScreen> createState() => _WalletHomeScreenState();
+}
+
+class _WalletHomeScreenState extends State<WalletHomeScreen> {
+  late Future<Map<String, dynamic>> _overview;
+  bool _updatingAutoSync = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _overview = _loadOverview();
+  }
+
+  Future<Map<String, dynamic>> _loadOverview() {
+    return widget.backend.call('walletOverview', {'walletId': widget.walletId});
+  }
+
+  Future<void> _refresh() async {
+    final overview = _loadOverview();
+    setState(() {
+      _overview = overview;
+    });
+    try {
+      await overview;
+    } on Object catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not refresh wallet: $error')),
+      );
+    }
+  }
+
+  Future<void> _setAutoSync(bool enabled) async {
+    setState(() => _updatingAutoSync = true);
+    try {
+      final overview = await widget.backend.call('setWalletAutoSync', {
+        'walletId': widget.walletId,
+        'enabled': enabled,
+      });
+      if (!mounted) return;
+      setState(() {
+        _overview = Future.value(overview);
+        _updatingAutoSync = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _updatingAutoSync = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not update sync setting: $error')),
+      );
+    }
+  }
+
+  void _openSettings(String name, bool watchOnly) {
+    final navigator = Navigator.of(context);
+    navigator
+        .push<WalletSettingsResult>(
+          MaterialPageRoute<WalletSettingsResult>(
+            builder: (_) => WalletSettingsScreen(
+              backend: widget.backend,
+              walletId: widget.walletId,
+              name: name,
+              asset: widget.asset,
+              watchOnly: watchOnly,
+            ),
+          ),
+        )
+        .then((result) {
+          if (!mounted) return;
+          if (result == WalletSettingsResult.deleted) {
+            navigator.pop();
+          } else if (result == WalletSettingsResult.updated) {
+            _refresh();
+          }
+        });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: FutureBuilder<Map<String, dynamic>>(
+          future: _overview,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Could not load wallet overview: ${snapshot.error}',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: _refresh,
+                        child: const Text('Try again'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            final overview = snapshot.data!;
+            final opened = overview['opened'] as bool? ?? false;
+            final lockedWallet = overview['locked'] as bool? ?? !opened;
+            final canUseWallet = opened;
+            final synced = overview['synced'] as bool? ?? false;
+            final syncing = overview['syncing'] as bool? ?? false;
+            final watchOnly = overview['watchOnly'] as bool? ?? false;
+            final balance = overview['total'] as String? ?? '';
+            final spendable = overview['spendable'] as String? ?? '';
+            final locked = overview['lockedFunds'] as String? ?? '';
+            final blockHeight = overview['blockHeight'] as int? ?? 0;
+            final peers = overview['peers'] as int? ?? 0;
+            final backupNeeded = overview['backupNeeded'] as bool? ?? false;
+            final autoSync = overview['autoSync'] as bool? ?? false;
+            final walletName = overview['name'] as String? ?? widget.name;
+            final assetName = switch (widget.asset.toUpperCase()) {
+              'DCR' => 'DECRED',
+              'BTC' => 'BITCOIN',
+              'LTC' => 'LITECOIN',
+              _ => widget.asset.toUpperCase(),
+            };
+            final backgroundAsset = switch (widget.asset.toUpperCase()) {
+              'BTC' => 'assets/go_bg_btc.png',
+              'LTC' => 'assets/go_bg_ltc.png',
+              _ => 'assets/go_bg_dcr.png',
+            };
+
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: RefreshIndicator(
+                  onRefresh: _refresh,
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+                    children: [
+                      Row(
+                        children: [
+                          if (!watchOnly) ...[
+                            _DashboardAction(
+                              asset: 'assets/go_ic_send.png',
+                              label: 'Send',
+                              onTap: !canUseWallet
+                                  ? null
+                                  : () async {
+                                      if (lockedWallet) {
+                                        final unlocked =
+                                            await Navigator.of(
+                                              context,
+                                            ).push<bool>(
+                                              MaterialPageRoute<bool>(
+                                                builder: (_) =>
+                                                    WalletUnlockScreen(
+                                                      backend: widget.backend,
+                                                      walletId: widget.walletId,
+                                                      name: walletName,
+                                                      asset: widget.asset,
+                                                      watchOnly: watchOnly,
+                                                      requiresPassphrase: true,
+                                                    ),
+                                              ),
+                                            );
+                                        if (!context.mounted ||
+                                            unlocked != true) {
+                                          return;
+                                        }
+                                        await _refresh();
+                                      }
+                                      if (!context.mounted) return;
+                                      await Navigator.of(context).push<void>(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => SendScreen(
+                                            backend: widget.backend,
+                                            walletId: widget.walletId,
+                                            asset: widget.asset,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          _DashboardAction(
+                            asset: 'assets/go_ic_receive.png',
+                            label: 'Receive',
+                            onTap: !canUseWallet
+                                ? null
+                                : () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => ReceiveScreen(
+                                        backend: widget.backend,
+                                        walletId: widget.walletId,
+                                        asset: widget.asset,
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                          const Spacer(),
+                          IconButton(
+                            tooltip: 'Wallet settings',
+                            onPressed: () =>
+                                _openSettings(walletName, watchOnly),
+                            icon: const Icon(Icons.tune, color: _navy),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: SizedBox(
+                          height: 198,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.asset(backgroundAsset, fit: BoxFit.cover),
+                              Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    assetName,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 16,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Image.asset(
+                                    widget.asset.toUpperCase() == 'DCR'
+                                        ? 'assets/go_logo_dcr_slide.png'
+                                        : widget.asset.toUpperCase() == 'BTC'
+                                        ? 'assets/go_logo_btc.png'
+                                        : 'assets/go_logo_ltc.png',
+                                    width: 60,
+                                    height: 60,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    opened
+                                        ? formatWalletAmount(
+                                            balance,
+                                            widget.asset,
+                                          )
+                                        : 'Locked',
+                                    key: const ValueKey('wallet-total-balance'),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 18,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0x55000000),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: const Text(
+                                      r'$ --',
+                                      style: TextStyle(color: Colors.white),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x14000000),
+                              blurRadius: 4,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Image.asset(
+                                  widget.asset.toUpperCase() == 'DCR'
+                                      ? 'assets/logo_dcr_blue.png'
+                                      : widget.asset.toUpperCase() == 'BTC'
+                                      ? 'assets/go_logo_btc.png'
+                                      : 'assets/go_logo_ltc.png',
+                                  width: 18,
+                                  height: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    walletName.toUpperCase(),
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: _navy,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                if (watchOnly) ...[
+                                  const SizedBox(width: 8),
+                                  const Text(
+                                    'Watch-only',
+                                    style: TextStyle(
+                                      color: Color(0xFF687C93),
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                                if (backupNeeded) ...[
+                                  const SizedBox(width: 8),
+                                  Image.asset(
+                                    'assets/go_ic_alert.png',
+                                    width: 18,
+                                    height: 18,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 6,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF36A45),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: const Text(
+                                        'Wallet backup needed',
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                IconButton(
+                                  tooltip: 'Wallet settings',
+                                  onPressed: () =>
+                                      _openSettings(walletName, watchOnly),
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(
+                                    Icons.arrow_forward,
+                                    color: Color(0xFF405A72),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.circle,
+                                  size: 12,
+                                  color: peers > 0
+                                      ? const Color(0xFF27AE60)
+                                      : const Color(0xFFF36A45),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    peers > 0
+                                        ? 'Connected to $peers peers.'
+                                        : 'Offline, no connected peers.',
+                                    style: const TextStyle(
+                                      color: _navy,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                                Switch.adaptive(
+                                  value: autoSync,
+                                  onChanged:
+                                      _updatingAutoSync ||
+                                          !opened ||
+                                          lockedWallet
+                                      ? null
+                                      : _setAutoSync,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                const Text(
+                                  'Sync',
+                                  style: TextStyle(color: _navy, fontSize: 13),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            _GoStatusLine(
+                              label: 'Latest block',
+                              value: '$blockHeight',
+                            ),
+                            _GoStatusLine(
+                              label: 'Syncing progress',
+                              value: synced
+                                  ? 'Complete'
+                                  : syncing
+                                  ? 'Syncing'
+                                  : 'Not Synced',
+                            ),
+                            if (opened) ...[
+                              const Divider(height: 20),
+                              _BalanceRow(
+                                label: 'Spendable',
+                                amount: formatWalletAmount(
+                                  spendable,
+                                  widget.asset,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              _BalanceRow(
+                                label: 'Locked',
+                                amount: formatWalletAmount(
+                                  locked,
+                                  widget.asset,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Card(
+                        child: ListTile(
+                          key: const ValueKey('open-transactions'),
+                          leading: const Icon(Icons.receipt_long),
+                          title: const Text('Transactions'),
+                          subtitle: const Text(
+                            'View wallet transaction history',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          enabled: opened,
+                          onTap: opened
+                              ? () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => TransactionHistoryScreen(
+                                      backend: widget.backend,
+                                      walletId: widget.walletId,
+                                      asset: widget.asset,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                      Card(
+                        child: ListTile(
+                          leading: const Icon(
+                            Icons.account_balance_wallet_outlined,
+                          ),
+                          title: const Text('Accounts'),
+                          subtitle: const Text(
+                            'View wallet accounts and balances',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          enabled: canUseWallet,
+                          onTap: canUseWallet
+                              ? () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => AccountsScreen(
+                                      backend: widget.backend,
+                                      walletId: widget.walletId,
+                                      asset: widget.asset,
+                                      watchOnly: watchOnly,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                      Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.qr_code_2),
+                          title: const Text('Receive'),
+                          subtitle: const Text('Show an address and QR code'),
+                          trailing: const Icon(Icons.chevron_right),
+                          enabled: canUseWallet,
+                          onTap: canUseWallet
+                              ? () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => ReceiveScreen(
+                                      backend: widget.backend,
+                                      walletId: widget.walletId,
+                                      asset: widget.asset,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                      Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.settings_outlined),
+                          title: const Text('Wallet settings'),
+                          subtitle: const Text('Rename or lock this wallet'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final navigator = Navigator.of(context);
+                            final result = await navigator
+                                .push<WalletSettingsResult>(
+                                  MaterialPageRoute<WalletSettingsResult>(
+                                    builder: (_) => WalletSettingsScreen(
+                                      backend: widget.backend,
+                                      walletId: widget.walletId,
+                                      name:
+                                          overview['name'] as String? ??
+                                          widget.name,
+                                      asset: widget.asset,
+                                      watchOnly: watchOnly,
+                                    ),
+                                  ),
+                                );
+                            if (!mounted) return;
+                            if (result == WalletSettingsResult.deleted) {
+                              navigator.pop();
+                            } else if (result == WalletSettingsResult.updated) {
+                              _refresh();
+                            }
+                          },
+                        ),
+                      ),
+                      if (!opened || lockedWallet) ...[
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: () async {
+                            final unlocked = await Navigator.of(context)
+                                .push<bool>(
+                                  MaterialPageRoute<bool>(
+                                    builder: (_) => WalletUnlockScreen(
+                                      backend: widget.backend,
+                                      walletId: widget.walletId,
+                                      name:
+                                          overview['name'] as String? ??
+                                          widget.name,
+                                      asset: widget.asset,
+                                      watchOnly: watchOnly,
+                                      requiresPassphrase:
+                                          !watchOnly &&
+                                          (lockedWallet || !opened),
+                                    ),
+                                  ),
+                                );
+                            if (unlocked == true) _refresh();
+                          },
+                          icon: const Icon(Icons.lock_open),
+                          label: Text(
+                            !opened || watchOnly
+                                ? 'Open wallet'
+                                : 'Unlock wallet',
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class TransactionHistoryScreen extends StatefulWidget {
+  const TransactionHistoryScreen({
+    super.key,
+    required this.backend,
+    required this.walletId,
+    required this.asset,
+  });
+
+  final WalletBackend backend;
+  final int walletId;
+  final String asset;
+
+  @override
+  State<TransactionHistoryScreen> createState() =>
+      _TransactionHistoryScreenState();
+}
+
+class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
+  static const _pageSize = 50;
+
+  final List<Map<String, dynamic>> _transactions = [];
+  int _offset = 0;
+  bool _isLoading = false;
+  bool _hasMore = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTransactions();
+  }
+
+  Future<void> _loadTransactions({bool refresh = false}) async {
+    if (_isLoading) return;
+    if (refresh) {
+      _offset = 0;
+      _hasMore = true;
+    }
+    setState(() {
+      _isLoading = true;
+      _error = null;
+      if (refresh) _transactions.clear();
+    });
+
+    try {
+      final response = await widget.backend.call('transactions', {
+        'walletId': widget.walletId,
+        'offset': _offset,
+        'limit': _pageSize,
+        'newestFirst': true,
+      });
+      final rawTransactions = response['transactions'];
+      if (rawTransactions is! List) {
+        throw const FormatException(
+          'Wallet backend returned an invalid transaction list.',
+        );
+      }
+      final transactions = rawTransactions
+          .map((item) => item as Map<String, dynamic>)
+          .toList(growable: false);
+      if (!mounted) return;
+      setState(() {
+        _transactions.addAll(transactions);
+        _offset += transactions.length;
+        _hasMore = response['hasMore'] == true && transactions.isNotEmpty;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Transactions'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh transactions',
+            onPressed: _isLoading
+                ? null
+                : () => _loadTransactions(refresh: true),
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: _transactions.isEmpty && _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : _transactions.isEmpty && _error != null
+                ? _TransactionLoadError(
+                    error: _error!,
+                    onRetry: () => _loadTransactions(refresh: true),
+                  )
+                : _transactions.isEmpty
+                ? const Center(child: Text('No transactions yet.'))
+                : ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      for (final transaction in _transactions)
+                        _TransactionTile(
+                          transaction: transaction,
+                          asset: widget.asset,
+                          backend: widget.backend,
+                          walletId: widget.walletId,
+                        ),
+                      if (_error != null)
+                        Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Text(
+                            'Could not load more transactions: $_error',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ),
+                      if (_hasMore)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: Center(
+                            child: _isLoading
+                                ? const CircularProgressIndicator()
+                                : OutlinedButton(
+                                    onPressed: () => _loadTransactions(),
+                                    child: const Text('Load more'),
+                                  ),
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TransactionLoadError extends StatelessWidget {
+  const _TransactionLoadError({required this.error, required this.onRetry});
+
+  final String error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Could not load transactions: $error',
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16),
+          FilledButton(onPressed: onRetry, child: const Text('Try again')),
+        ],
+      ),
+    );
+  }
+}
+
+class _TransactionTile extends StatelessWidget {
+  const _TransactionTile({
+    required this.transaction,
+    required this.asset,
+    required this.backend,
+    required this.walletId,
+  });
+
+  final Map<String, dynamic> transaction;
+  final String asset;
+  final WalletBackend backend;
+  final int walletId;
+
+  @override
+  Widget build(BuildContext context) {
+    final direction = transaction['direction'] as int? ?? -1;
+    final amount = transaction['amount'] as String? ?? '0';
+    final directionLabel = switch (direction) {
+      0 => 'Sent',
+      1 => 'Received',
+      2 => 'Transferred',
+      _ => transaction['type'] as String? ?? 'Transaction',
+    };
+    final sign = switch (direction) {
+      0 => '−',
+      1 => '+',
+      _ => '',
+    };
+    final label = transaction['label'] as String? ?? '';
+    final timestamp = transaction['timestamp'] as int? ?? 0;
+    final blockHeight = transaction['blockHeight'] as int? ?? 0;
+    final hash = transaction['hash'] as String? ?? '';
+    final title = label.isNotEmpty ? label : directionLabel;
+    final date = timestamp > 0 ? _formatTransactionDate(timestamp) : 'Pending';
+    final status = blockHeight > 0
+        ? 'Confirmed · Block $blockHeight'
+        : 'Pending';
+
+    return Card(
+      child: ListTile(
+        key: ValueKey('transaction-${transaction['hash']}'),
+        leading: Icon(
+          direction == 1 ? Icons.south_west : Icons.north_east,
+          color: direction == 1 ? Colors.green : _primary,
+        ),
+        title: Text(title),
+        subtitle: Text(
+          '$directionLabel · $date\n$status'
+          '${hash.isEmpty ? '' : ' · ${hash.substring(0, hash.length < 12 ? hash.length : 12)}'}',
+        ),
+        isThreeLine: true,
+        trailing: Text('$sign${formatWalletAmount(amount, asset)}'),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => TransactionDetailsScreen(
+              transaction: transaction,
+              asset: asset,
+              backend: backend,
+              walletId: walletId,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String _formatTransactionDate(int timestamp) {
+  final date = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000).toLocal();
+  final month = date.month.toString().padLeft(2, '0');
+  final day = date.day.toString().padLeft(2, '0');
+  final hour = date.hour.toString().padLeft(2, '0');
+  final minute = date.minute.toString().padLeft(2, '0');
+  return '${date.year}-$month-$day $hour:$minute';
+}
+
+class _BalanceRow extends StatelessWidget {
+  const _BalanceRow({required this.label, required this.amount});
+
+  final String label;
+  final String amount;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(child: Text(label, overflow: TextOverflow.ellipsis)),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            amount,
+            textAlign: TextAlign.end,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DashboardAction extends StatelessWidget {
+  const _DashboardAction({
+    required this.asset,
+    required this.label,
+    required this.onTap,
+  });
+
+  final String asset;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFFE7EBEF),
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Image.asset(asset, width: 16, height: 16),
+              const SizedBox(width: 8),
+              Text(label, style: const TextStyle(color: _navy, fontSize: 14)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GoStatusLine extends StatelessWidget {
+  const _GoStatusLine({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Color(0xFF687C93), fontSize: 13),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: _navy, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
