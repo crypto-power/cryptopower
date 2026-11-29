@@ -197,6 +197,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Transaction details'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Transaction ID'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('Transaction ID'), findsOneWidget);
     expect(find.text('0.00001000 DCR'), findsOneWidget);
     expect(find.text('Inputs'), findsOneWidget);
@@ -420,7 +425,9 @@ void main() {
 
     await tester.pumpAndSettle();
     expect(find.text('Account balance'), findsOneWidget);
-    expect(find.textContaining("44' / 0'"), findsOneWidget);
+    await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(find.textContaining("44' / 42' / 0'"), findsOneWidget);
     expect(find.text('••••••••'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('toggle-extended-key')));
     await tester.pumpAndSettle();
@@ -462,12 +469,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('0.00001000 DCR'), findsOneWidget);
 
-    await tester.ensureVisible(find.byKey(const ValueKey('send-confirm')));
+    await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const ValueKey('send-confirm')));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Review transaction'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('confirm-send-transaction')));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Transaction sent'), findsOneWidget);
     expect(backend.calls, contains('sendPrepare'));
     expect(backend.calls, contains('sendBroadcast'));
@@ -482,18 +490,17 @@ void main() {
         home: Builder(
           builder: (context) => Scaffold(
             body: TextButton(
-              onPressed: () => Navigator.of(context)
-                  .push<WalletSettingsResult>(
-                    MaterialPageRoute<WalletSettingsResult>(
-                      builder: (_) => WalletSettingsScreen(
-                        backend: backend,
-                        walletId: 42,
-                        name: 'Test DCR',
-                        asset: 'DCR',
-                        watchOnly: false,
-                      ),
-                    ),
+              onPressed: () => Navigator.of(context).push<WalletSettingsResult>(
+                MaterialPageRoute<WalletSettingsResult>(
+                  builder: (_) => WalletSettingsScreen(
+                    backend: backend,
+                    walletId: 42,
+                    name: 'Test DCR',
+                    asset: 'DCR',
+                    watchOnly: false,
                   ),
+                ),
+              ),
               child: const Text('Open settings'),
             ),
           ),
@@ -576,8 +583,8 @@ void main() {
         home: Builder(
           builder: (context) => Scaffold(
             body: TextButton(
-              onPressed: () => Navigator.of(context).push<bool>(
-                MaterialPageRoute<bool>(
+              onPressed: () => Navigator.of(context).push<WalletSettingsResult>(
+                MaterialPageRoute<WalletSettingsResult>(
                   builder: (_) => WalletSettingsScreen(
                     backend: backend,
                     walletId: 42,
