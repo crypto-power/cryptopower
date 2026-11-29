@@ -1,9 +1,9 @@
 # Cryptopower Flutter
 
-This is the Flutter UI migration for Cryptopower. The existing Go application
-at the repository root remains the reference implementation and wallet backend.
-The Flutter app is an early migration slice with welcome, wallet setup, recovery
-phrase backup, and a live wallet overview.
+This is the Flutter UI migration for Cryptopower. The Go wallet backend and
+Flutter bridge live at the repository root; the legacy Gio desktop UI is not
+part of this Flutter target. This early migration slice includes welcome,
+wallet setup, recovery phrase backup, and a live wallet overview.
 
 ## Run and validate
 

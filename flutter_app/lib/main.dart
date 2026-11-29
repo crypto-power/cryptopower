@@ -1305,7 +1305,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   }
 
   void _openSettings(String name, bool watchOnly) {
-    Navigator.of(context)
+    final navigator = Navigator.of(context);
+    navigator
         .push<WalletSettingsResult>(
           MaterialPageRoute<WalletSettingsResult>(
             builder: (_) => WalletSettingsScreen(
@@ -1320,7 +1321,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         .then((result) {
           if (!mounted) return;
           if (result == WalletSettingsResult.deleted) {
-            Navigator.of(context).pop();
+            navigator.pop();
           } else if (result == WalletSettingsResult.updated) {
             _refresh();
           }
@@ -1403,35 +1404,40 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                               onTap: !canUseWallet
                                   ? null
                                   : () async {
-                                    if (lockedWallet) {
-                                      final unlocked = await Navigator.of(
-                                        context,
-                                      ).push<bool>(
-                                        MaterialPageRoute<bool>(
-                                          builder: (_) => WalletUnlockScreen(
+                                      if (lockedWallet) {
+                                        final unlocked =
+                                            await Navigator.of(
+                                              context,
+                                            ).push<bool>(
+                                              MaterialPageRoute<bool>(
+                                                builder: (_) =>
+                                                    WalletUnlockScreen(
+                                                      backend: widget.backend,
+                                                      walletId: widget.walletId,
+                                                      name: walletName,
+                                                      asset: widget.asset,
+                                                      watchOnly: watchOnly,
+                                                      requiresPassphrase: true,
+                                                    ),
+                                              ),
+                                            );
+                                        if (!context.mounted ||
+                                            unlocked != true) {
+                                          return;
+                                        }
+                                        await _refresh();
+                                      }
+                                      if (!context.mounted) return;
+                                      await Navigator.of(context).push<void>(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => SendScreen(
                                             backend: widget.backend,
                                             walletId: widget.walletId,
-                                            name: walletName,
                                             asset: widget.asset,
-                                            watchOnly: watchOnly,
-                                            requiresPassphrase: true,
                                           ),
                                         ),
                                       );
-                                      if (!mounted || unlocked != true) return;
-                                      await _refresh();
-                                    }
-                                    if (!mounted) return;
-                                    await Navigator.of(context).push<void>(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => SendScreen(
-                                          backend: widget.backend,
-                                          walletId: widget.walletId,
-                                          asset: widget.asset,
-                                        ),
-                                      ),
-                                    );
-                                  },
+                                    },
                             ),
                             const SizedBox(width: 8),
                           ],
@@ -1761,7 +1767,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                           subtitle: const Text('Rename or lock this wallet'),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () async {
-                            final result = await Navigator.of(context)
+                            final navigator = Navigator.of(context);
+                            final result = await navigator
                                 .push<WalletSettingsResult>(
                                   MaterialPageRoute<WalletSettingsResult>(
                                     builder: (_) => WalletSettingsScreen(
@@ -1777,9 +1784,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                                 );
                             if (!mounted) return;
                             if (result == WalletSettingsResult.deleted) {
-                              Navigator.of(context).pop();
-                            } else if (result ==
-                                WalletSettingsResult.updated) {
+                              navigator.pop();
+                            } else if (result == WalletSettingsResult.updated) {
                               _refresh();
                             }
                           },
