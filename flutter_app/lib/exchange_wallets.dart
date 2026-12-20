@@ -4,7 +4,8 @@ import 'backend/wallet_backend.dart';
 /// From and To use only open wallets. Changing them never requests a quote,
 /// creates an address or submits an order.
 class ExchangeWallets extends StatefulWidget {
-  const ExchangeWallets({super.key, required this.backend});
+  const ExchangeWallets({super.key, required this.backend, this.onSave});
+  final ValueChanged<String>? onSave;
   final WalletBackend backend;
   @override
   State<ExchangeWallets> createState() => _ExchangeWalletsState();
@@ -96,15 +97,110 @@ class _ExchangeWalletsState extends State<ExchangeWallets> {
                 'Open a wallet for a different asset to select a destination.',
               ),
             )
-          else
+          else ...[
             selector(
               'To',
               destinations,
               destination ?? destinations.first.id,
               (id) => setState(() => destination = id),
             ),
+            _Estimate(
+              key: ValueKey((from.id, destination)),
+              from: from,
+              to: destinations.firstWhere(
+                (w) => w.id == destination,
+                orElse: () => destinations.first,
+              ),
+              onSave: widget.onSave,
+            ),
+          ],
         ],
       );
     },
   );
+}
+
+/// Manual conversion in units of 10^-8. Round down only the final product.
+class _Estimate extends StatefulWidget {
+  const _Estimate({
+    super.key,
+    required this.from,
+    required this.to,
+    this.onSave,
+  });
+  final _Wallet from, to;
+  final ValueChanged<String>? onSave;
+  @override
+  State<_Estimate> createState() => _EstimateState();
+}
+
+class _EstimateState extends State<_Estimate> {
+  String amount = '', rate = '';
+  bool saved = false;
+  static final scale = BigInt.from(100000000);
+  static BigInt? units(String input) {
+    if (!RegExp(r'^[0-9]{1,16}([.,][0-9]{1,8})?$').hasMatch(input)) return null;
+    final parts = input.split(RegExp('[.,]'));
+    final result =
+        BigInt.parse(parts.first, radix: 10) * scale +
+        (parts.length == 1
+            ? BigInt.zero
+            : BigInt.parse(parts.last.padRight(8, '0'), radix: 10));
+    return result > BigInt.zero ? result : null;
+  }
+
+  Widget field(String label, ValueChanged<String> change) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: TextFormField(
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      decoration: InputDecoration(labelText: label),
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      validator: (value) => units(value?.trim() ?? '') == null
+          ? 'Enter a positive amount with up to 8 decimals.'
+          : null,
+      onChanged: (v) => setState(() {
+        change(v.trim());
+        saved = false;
+      }),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final a = units(amount), r = units(rate);
+    final value = a == null || r == null ? null : a * r ~/ scale;
+    final from = widget.from.asset, to = widget.to.asset;
+    final result = value == null
+        ? null
+        : "${value ~/ scale}.${(value % scale).toString().padLeft(8, '0')} $to";
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          field('Amount ($from)', (v) => amount = v),
+          field('Manual rate ($to per $from)', (v) => rate = v),
+          if (value == BigInt.zero)
+            const Text('Below the smallest destination unit.')
+          else if (result != null)
+            SelectableText('Estimated amount · $result'),
+          const Text(
+            'Manual estimate only. Fees are excluded. No order will be placed.',
+          ),
+          if (widget.onSave != null)
+            OutlinedButton(
+              onPressed: result == null || value == BigInt.zero || saved
+                  ? null
+                  : () {
+                      widget.onSave!(
+                        '$amount $from → $result\n${widget.from.name} → ${widget.to.name} · Rate $rate',
+                      );
+                      setState(() => saved = true);
+                    },
+              child: Text(saved ? 'Saved in Trade History' : 'Save estimate'),
+            ),
+        ],
+      ),
+    );
+  }
 }

@@ -73,7 +73,14 @@ class SessionToggle extends StatelessWidget {
     final session = PreviewScope.of(context);
     final id = '$group/$label';
     return SwitchListTile(
-      title: Text(translate(context, label)),
+      title: Text(
+        translate(context, label),
+        style: const TextStyle(
+          fontFamily: 'Source Sans 3',
+          letterSpacing: 0,
+          fontWeight: FontWeight.normal,
+        ),
+      ),
       value: session?.enabled(id) ?? false,
       onChanged: session == null
           ? null

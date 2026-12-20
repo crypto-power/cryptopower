@@ -66,6 +66,9 @@ class ReadOnlyWallet extends FakeWalletBackend {
       return {
         'transactions': [
           {'type': 'Ticket', 'hash': 'aaa', 'amount': '7 DCR'},
+          {'type': 'Vote', 'hash': 'vvv'},
+          {'type': 'Revocation', 'hash': 'rrr'},
+          {'type': 'Mixed', 'hash': 'mmm'},
           {'type': 'Regular', 'hash': 'bbb', 'amount': '1 DCR'},
         ],
       };
@@ -75,6 +78,153 @@ class ReadOnlyWallet extends FakeWalletBackend {
 }
 
 void main() {
+  testWidgets('Server drafts validate locally and can be removed', (
+    tester,
+  ) async {
+    final backend = ReadOnlyWallet();
+    await tester.pumpWidget(MaterialApp(home: DexSetup(backend: backend)));
+    await tester.tap(find.text('Select Server'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add server'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextFormField),
+      'https://user@example.org',
+    );
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a host with an optional port.'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), 'example.org:1234');
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(find.text('example.org:1234'), findsOneWidget);
+    await tester.tap(find.byTooltip('Remove server'));
+    await tester.pumpAndSettle();
+    expect(find.text('example.org:1234'), findsNothing);
+    expect(backend.calls, isEmpty);
+  });
+
+  testWidgets('Manual estimates use exact decimal amounts and stay local', (
+    tester,
+  ) async {
+    final backend = ReadOnlyWallet();
+    final estimates = ValueNotifier<List<String>>([]);
+    addTearDown(estimates.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Trade(backend: backend, estimates: estimates),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Centralized Exchange'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Start Trading').last);
+    await tester.tap(find.text('Start Trading').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).first, '1,23456789');
+    await tester.enterText(find.byType(TextFormField).last, '1e6');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Enter a positive amount'), findsOneWidget);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'Save estimate'),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(find.byType(TextFormField).last, '0.5');
+    await tester.pumpAndSettle();
+    expect(find.text('Estimated amount · 0.61728394 LTC'), findsOneWidget);
+    await tester.ensureVisible(find.text('Save estimate'));
+    await tester.tap(find.text('Save estimate'));
+    await tester.pumpAndSettle();
+    expect(estimates.value.single, contains('0.61728394 LTC'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Trade History'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Primary → Reserve'), findsOneWidget);
+    await tester.tap(find.byTooltip('Delete estimate'));
+    await tester.pumpAndSettle();
+    expect(estimates.value, isEmpty);
+    expect(backend.calls, ['status']);
+  });
+  for (final (activity, hash) in [
+    (wallet.WalletActivity.votes, 'vvv'),
+    (wallet.WalletActivity.tickets, 'aaa'),
+    (wallet.WalletActivity.revocations, 'rrr'),
+    (wallet.WalletActivity.mixed, 'mmm'),
+  ]) {
+    testWidgets('Only ${activity.title} from the selected wallet are shown', (
+      tester,
+    ) async {
+      final backend = ReadOnlyWallet();
+      final history = wallet.TransactionHistoryScreen(
+        backend: backend,
+        walletId: 11,
+        asset: 'DCR',
+        activity: activity,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: activity == wallet.WalletActivity.votes
+              ? Scaffold(
+                  body: Governance(backend: backend, votes: history),
+                )
+              : activity == wallet.WalletActivity.mixed
+              ? MixerIntro(backend: backend, walletId: 11, history: history)
+              : history,
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (activity == wallet.WalletActivity.votes) {
+        await tester.tap(find.byTooltip('About governance'));
+        await tester.pumpAndSettle();
+      }
+      if (activity == wallet.WalletActivity.votes ||
+          activity == wallet.WalletActivity.mixed) {
+        await tester.ensureVisible(find.text(activity.title));
+        await tester.tap(find.text(activity.title));
+        await tester.pumpAndSettle();
+      }
+      for (final id in ['aaa', 'bbb', 'vvv', 'rrr', 'mmm']) {
+        expect(
+          find.byKey(ValueKey('transaction-$id')),
+          id == hash ? findsOneWidget : findsNothing,
+        );
+      }
+      expect(backend.calls, ['transactions']);
+    });
+  }
+  testWidgets(
+    'Verify and Validate flag missing fields before contacting a wallet',
+    (tester) async {
+      final backend = ReadOnlyWallet();
+      for (final tool in [MessageTool.validate, MessageTool.verify]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MessagePage(
+              tool,
+              key: ValueKey(tool),
+              backend: backend,
+              walletId: 11,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(FilledButton).last);
+        await tester.pumpAndSettle();
+        expect(find.text('Address is required'), findsOneWidget);
+        await tester.tap(find.byType(FilledButton).first);
+        await tester.pumpAndSettle();
+        expect(find.text('Address is required'), findsNothing);
+      }
+      expect(backend.calls, isEmpty);
+    },
+  );
+
   testWidgets('Exchange selects distinct open assets without a service call', (
     tester,
   ) async {

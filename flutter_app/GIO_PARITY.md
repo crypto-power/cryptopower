@@ -9,8 +9,19 @@ still contains the separate Flutter starter project.
 The regular entry point uses the existing wallet interface. Staking shows
 balances per account and opens the staking filter in transaction history.
 Ticket purchases do not indicate whether a ticket is currently live.
-Manual mixer setup offers eligible account names. Exchange selectors use
-open wallets, exclude watch-only sources and require different assets.
+Ticket purchases, votes, revocations and mixed transactions have separate
+history views. They use the existing wallet transaction list, including
+its paging, search and sort controls. On-chain votes are distinct from
+Politeia ballots. Governance also offers the public Politeia link.
+Manual mixer setup offers eligible account names.
+
+The exchange calculator uses open wallets, excludes watch-only sources
+and requires different assets. Enter an amount and a manual rate to see
+a pre-fee estimate rounded down to eight decimal places. Save and delete
+estimates in Trade History during the wallet session. The calculator is
+also available in the DCRDEX toolbar. Server drafts stay on the setup
+screen and never initiate a connection or store credentials.
+
 Settings reads the network and startup protection from wallet status.
 The theme and language controls update the current session.
 

@@ -14,20 +14,32 @@ class PageList extends StatelessWidget {
     this.title,
     this.children, {
     super.key,
+    this.actions,
     this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 16),
   });
+  final List<Widget>? actions;
   final EdgeInsets padding;
   final String title;
   final List<Widget> children;
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      leading: const BackButton(),
+      actions: actions,
+      leadingWidth: 40,
+      leading: const BackButton(
+        style: ButtonStyle(iconSize: WidgetStatePropertyAll(18)),
+      ),
       titleSpacing: 0,
-      toolbarHeight: 56,
+      toolbarHeight: 65,
       title: Text(
         translate(context, title),
-        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+        style: TextStyle(
+          fontSize: 18,
+          letterSpacing: 0,
+          fontWeight: const {"Settings", "About"}.contains(title)
+              ? FontWeight.normal
+              : FontWeight.w600,
+        ),
       ),
     ),
     body: SafeArea(
@@ -75,13 +87,27 @@ class Group extends StatelessWidget {
 Widget link(BuildContext context, String label, Widget page, {Widget? icon}) =>
     ListTile(
       leading: icon,
-      title: Text(translate(context, label)),
+      title: Text(
+        translate(context, label),
+        style: const TextStyle(
+          fontFamily: 'Source Sans 3',
+          letterSpacing: 0,
+          fontWeight: FontWeight.normal,
+        ),
+      ),
       trailing: const Icon(Icons.chevron_right),
       onTap: () => openPage(context, page),
     );
 Widget valueRow(String title, [String value = '—']) => Builder(
   builder: (context) => ListTile(
-    title: Text(translate(context, title)),
+    title: Text(
+      translate(context, title),
+      style: const TextStyle(
+        fontFamily: 'Source Sans 3',
+        letterSpacing: 0,
+        fontWeight: FontWeight.normal,
+      ),
+    ),
     trailing: ConstrainedBox(
       constraints: BoxConstraints(
         maxWidth: MediaQuery.sizeOf(context).width * .4,
@@ -124,6 +150,7 @@ class _AppSettingsState extends State<AppSettings> {
       Widget group(String title, List<Widget> tiles) => Padding(
         padding: const EdgeInsets.only(bottom: 2),
         child: Card(
+          margin: const EdgeInsets.only(top: 2, bottom: 6),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 17, 16, 6),
             child: ListTileTheme(
@@ -233,14 +260,20 @@ class _AppSettingsState extends State<AppSettings> {
           else
             const SessionChoice('Network', ['Mainnet', 'Testnet']),
           ListTile(
-            title: Text(translate(context, 'Language')),
+            title: Text(
+              translate(context, 'Language'),
+              style: const TextStyle(
+                fontFamily: 'Source Sans 3',
+                letterSpacing: 0,
+              ),
+            ),
             trailing: const SizedBox(width: 112, child: LanguageMenu()),
           ),
           toggle('Transaction Notification'),
         ]),
         group('Network Privacy', [
           if (session == null)
-            valueRow('Fetch Exchange Rate')
+            valueRow('Fetch Exchange Rate', 'None')
           else
             const SessionChoice('Fetch Exchange Rate', ['Disabled', 'Enabled']),
           for (final name in [
@@ -250,7 +283,40 @@ class _AppSettingsState extends State<AppSettings> {
             'VSP API',
             'Check for Update API',
           ])
-            toggle(name),
+            if (session != null)
+              toggle(name)
+            else
+              ListTile(
+                title: Text(
+                  translate(context, name),
+                  style: const TextStyle(
+                    fontFamily: 'Source Sans 3',
+                    letterSpacing: 0,
+                    fontWeight: FontWeight.normal,
+                  ),
+                ),
+                trailing: const SizedBox(
+                  width: 34,
+                  child: FittedBox(
+                    child: Switch(value: false, onChanged: null),
+                  ),
+                ),
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text(translate(ctx, name)),
+                    content: const Text(
+                      'This service is off. The wallet interface does not support enabling it.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Got it'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
         ]),
         if (session != null &&
             session.read('server').isNotEmpty &&
@@ -285,7 +351,10 @@ class _AppSettingsState extends State<AppSettings> {
             toggle('Startup Password')
           else if (data?['startupSecuritySet'] case final bool enabled)
             SwitchListTile(
-              title: const Text('Startup Password'),
+              title: const Text(
+                'Startup Password',
+                style: TextStyle(fontFamily: 'Source Sans 3'),
+              ),
               value: enabled,
               onChanged: null,
             )
@@ -321,7 +390,7 @@ class _AppSettingsState extends State<AppSettings> {
             onPressed: onContinue,
             child: const GioLabel('Continue'),
           ),
-      ], padding: const EdgeInsets.fromLTRB(10, 7, 10, 16));
+      ], padding: const EdgeInsets.fromLTRB(10, 0, 10, 16));
     },
   );
 }
@@ -373,7 +442,7 @@ class HelpPage extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 30),
+              const SizedBox(height: 26),
               for (final (name, icon, url) in resources)
                 Padding(
                   padding: const EdgeInsets.symmetric(
@@ -389,7 +458,14 @@ class HelpPage extends StatelessWidget {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             gioImage(icon),
-                            Text(name, style: const TextStyle(fontSize: 16)),
+                            Text(
+                              name,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                letterSpacing: 0,
+                                fontWeight: FontWeight.normal,
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -438,22 +514,25 @@ class AboutPage extends StatelessWidget {
   final String network;
   @override
   Widget build(BuildContext context) => PageList('About', [
-    Group('', [
-      valueRow(
-        'Version',
-        const String.fromEnvironment('APP_VERSION', defaultValue: '—'),
-      ),
-      valueRow(
-        'Build date',
-        const String.fromEnvironment('BUILD_DATE', defaultValue: '—'),
-      ),
-      valueRow(
-        'Network',
-        PreviewScope.of(context)?.read('/Network', network) ?? network,
-      ),
-      link(context, 'License', const AppLicense()),
-    ]),
-  ]);
+    ListTileTheme(
+      data: Theme.of(context).listTileTheme.copyWith(minTileHeight: 65),
+      child: Group('', [
+        valueRow(
+          'Version',
+          const String.fromEnvironment('APP_VERSION', defaultValue: '—'),
+        ),
+        valueRow(
+          'Build date',
+          const String.fromEnvironment('BUILD_DATE', defaultValue: '—'),
+        ),
+        valueRow(
+          'Network',
+          PreviewScope.of(context)?.read('/Network', network) ?? network,
+        ),
+        link(context, 'License', const AppLicense()),
+      ]),
+    ),
+  ], padding: const EdgeInsets.fromLTRB(20, 0, 20, 16));
 }
 
 class AppLicense extends StatelessWidget {
@@ -461,20 +540,36 @@ class AppLicense extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PageList('License', [
     FutureBuilder<String>(
-      future: rootBundle.loadString('assets/gio/LICENSE.txt'),
+      future: rootBundle.loadString('assets/gio/Decred-ISC.txt'),
       builder: (context, s) => Card(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(25, 26, 22, 46),
           child: SelectableText(
             s.data ?? '…',
             style: TextStyle(
               fontSize: 16,
-              height: 1.23,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              height: 19 / 16,
+              letterSpacing: 0,
+              fontWeight: FontWeight.normal,
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? Theme.of(context).colorScheme.onSurfaceVariant
+                  : const Color(0xff596d81),
             ),
           ),
         ),
       ),
     ),
-  ]);
+    ExpansionTile(
+      title: const Text('CryptoPower license'),
+      children: [
+        FutureBuilder<String>(
+          future: rootBundle.loadString('assets/gio/LICENSE.txt'),
+          builder: (context, s) => Padding(
+            padding: const EdgeInsets.all(16),
+            child: SelectableText(s.data ?? '…'),
+          ),
+        ),
+      ],
+    ),
+  ], padding: const EdgeInsets.fromLTRB(10, 0, 20, 16));
 }

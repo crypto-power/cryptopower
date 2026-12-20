@@ -8,6 +8,7 @@ import 'gio_details.dart';
 import 'backend/wallet_backend.dart';
 import 'seed_backup.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'gio_shell.dart';
 import 'gio_settings.dart';
 
@@ -21,11 +22,12 @@ class FeatureIntro extends StatelessWidget {
     this.onPressed,
     this.centered = false,
     this.fillHeight = false,
+    this.onInfo,
   });
   final Widget image;
   final bool centered, fillHeight;
   final String title, text, action;
-  final VoidCallback? onPressed;
+  final VoidCallback? onPressed, onInfo;
   @override
   Widget build(BuildContext context) {
     final align = centered ? TextAlign.center : TextAlign.start;
@@ -33,10 +35,27 @@ class FeatureIntro extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Center(child: image),
-        const SizedBox(height: 30),
+        Stack(
+          alignment: Alignment.topCenter,
+          children: [
+            Center(child: image),
+            if (fillHeight)
+              Positioned(
+                right: 0,
+                top: 0,
+                child: IconButton(
+                  tooltip: 'About governance',
+                  alignment: Alignment.topRight,
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(Icons.info, size: 16),
+                  onPressed: onInfo,
+                ),
+              ),
+          ],
+        ),
+        SizedBox(height: centered ? 27 : 31),
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: fillHeight ? 26 : 0),
+          padding: EdgeInsets.symmetric(horizontal: fillHeight ? 26 : 5),
           child: Text(
             title,
             textAlign: align,
@@ -44,18 +63,25 @@ class FeatureIntro extends StatelessWidget {
               fontSize: centered ? 20 : 24,
               height: 1.2,
               fontWeight: FontWeight.w600,
-              letterSpacing: 0,
+              letterSpacing: .32,
             ),
           ),
         ),
-        const SizedBox(height: 24),
+        SizedBox(
+          height: fillHeight
+              ? 18
+              : centered
+              ? 24
+              : 28,
+        ),
         Text(
           text,
-          textAlign: align,
+          textAlign: fillHeight ? align : TextAlign.center,
           style: TextStyle(
-            fontSize: 16,
-            height: 1.2,
-            letterSpacing: 0,
+            fontSize: fillHeight ? 14 : 16,
+            fontWeight: FontWeight.normal,
+            height: fillHeight ? 18 / 14 : 19 / 16,
+            letterSpacing: fillHeight ? .08 : 0,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
@@ -64,7 +90,17 @@ class FeatureIntro extends StatelessWidget {
     final button = SizedBox(
       height: 41,
       width: double.infinity,
-      child: FilledButton(onPressed: onPressed, child: Text(action)),
+      child: FilledButton(
+        style: FilledButton.styleFrom(
+          textStyle: const TextStyle(
+            fontFamily: "Source Sans 3",
+            fontSize: 16,
+            fontWeight: FontWeight.normal,
+          ),
+        ),
+        onPressed: onPressed,
+        child: Text(action),
+      ),
     );
     return LayoutBuilder(
       builder: (context, box) => SingleChildScrollView(
@@ -77,16 +113,20 @@ class FeatureIntro extends StatelessWidget {
             ),
             child: Card(
               margin: EdgeInsets.fromLTRB(
-                fillHeight ? 26 : 10,
-                fillHeight ? 6 : 0,
-                fillHeight ? 26 : 10,
-                fillHeight ? 26 : 0,
+                fillHeight ? 24 : 0,
+                fillHeight ? 5 : 0,
+                fillHeight ? 24 : 10,
+                fillHeight ? 24 : 0,
               ),
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
-                  24,
-                  fillHeight ? 24 : 54,
-                  24,
+                  fillHeight ? 24 : 28,
+                  fillHeight
+                      ? 24
+                      : centered
+                      ? 50
+                      : 54,
+                  fillHeight ? 24 : 28,
                   fillHeight ? 24 : 30,
                 ),
                 child: Column(
@@ -96,9 +136,9 @@ class FeatureIntro extends StatelessWidget {
                     content,
                     Padding(
                       padding: EdgeInsets.fromLTRB(
-                        fillHeight ? 0 : 15,
-                        centered ? 30 : 50,
-                        fillHeight ? 0 : 15,
+                        fillHeight ? 0 : 11,
+                        centered ? 34 : 51,
+                        fillHeight ? 16 : 11,
                         0,
                       ),
                       child: button,
@@ -140,7 +180,55 @@ class FeatureTabs extends StatelessWidget {
 }
 
 class Governance extends StatelessWidget {
-  const Governance({super.key, this.backend});
+  const Governance({super.key, this.backend, this.votes});
+  final Widget? votes;
+  void details(BuildContext context) {
+    const link = 'https://proposals.decred.org';
+    openPage(
+      context,
+      PageList('Governance', [
+        Group('Politeia', [
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text(
+              'Read public proposals on Politeia. Proposal fetching and voting are unavailable in this build.',
+            ),
+          ),
+          ListTile(
+            title: const SelectableText(link),
+            trailing: IconButton(
+              tooltip: 'Copy link',
+              icon: const Icon(Icons.copy),
+              onPressed: () async {
+                await Clipboard.setData(const ClipboardData(text: link));
+                if (context.mounted) {
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(const SnackBar(content: Text('Link copied')));
+                }
+              },
+            ),
+          ),
+        ]),
+        if (votes != null)
+          Group('On-chain voting', [
+            ListTile(
+              title: const Text('Vote transactions'),
+              subtitle: const Text(
+                'Stake votes from this Decred wallet are separate from Politeia ballots.',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => openPage(context, votes!),
+            ),
+          ]),
+        OutlinedButton(
+          onPressed: () => openPage(context, AppSettings(backend: backend)),
+          child: const Text('Network Privacy'),
+        ),
+      ]),
+    );
+  }
+
   final WalletBackend? backend;
   @override
   Widget build(BuildContext context) => FeatureIntro(
@@ -148,11 +236,12 @@ class Governance extends StatelessWidget {
     'How does Governance Work?',
     'The Decred community can participate in proposal discussions for new initiatives and request funding for these initiatives. Decred stakeholders can vote if these proposals should be approved and paid for by the Decred Treasury.\n\nWould you like to fetch and view the proposals?',
     PreviewScope.of(context) == null
-        ? 'Enable Governance API in settings'
+        ? 'Governance and network settings'
         : 'Fetch proposals',
     fillHeight: true,
+    onInfo: () => details(context),
     onPressed: PreviewScope.of(context) == null
-        ? () => openPage(context, AppSettings(backend: backend))
+        ? () => details(context)
         : () => openPage(
             context,
             const Scaffold(
@@ -264,20 +353,63 @@ Widget choice(List<String> values) => DropdownButtonFormField<String>(
 );
 
 class Trade extends StatelessWidget {
-  const Trade({super.key, this.backend});
+  const Trade({super.key, this.backend, this.estimates});
+  final ValueNotifier<List<String>>? estimates;
+  void save(String value) {
+    final history = estimates;
+    if (history != null) history.value = [value, ...history.value];
+  }
+
   final WalletBackend? backend;
   @override
   Widget build(BuildContext context) => FeatureTabs({
-    'DCRDEX': dex(context),
-    'Centralized Exchange': centralized(context, backend: backend),
+    'DCRDEX': dex(
+      context,
+      backend: backend,
+      onSave: estimates == null ? null : save,
+    ),
+    'Centralized Exchange': centralized(
+      context,
+      backend: backend,
+      onSave: estimates == null ? null : save,
+    ),
     'Trade History': PreviewScope.of(context) != null
         ? const TradeHistory()
-        : const FilteredList([
-            'All servers',
-          ], message: 'Trade history unavailable.'),
+        : estimates == null
+        ? const Center(child: Text('No saved estimates'))
+        : ValueListenableBuilder<List<String>>(
+            valueListenable: estimates!,
+            builder: (context, items, _) => ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                const Text('Saved estimates · this session only'),
+                const Text(
+                  'Estimates are local calculations. No orders have been submitted.',
+                ),
+                if (items.isEmpty)
+                  const ListTile(title: Text('No saved estimates')),
+                for (final (index, item) in items.indexed)
+                  Card(
+                    child: ListTile(
+                      title: Text(item),
+                      trailing: IconButton(
+                        tooltip: 'Delete estimate',
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: () =>
+                            estimates!.value = List.of(items)..removeAt(index),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
   });
 
-  static Widget dex(BuildContext context) => FeatureIntro(
+  static Widget dex(
+    BuildContext context, {
+    WalletBackend? backend,
+    ValueChanged<String>? onSave,
+  }) => FeatureIntro(
     gioImage('logo_dcrdex', 100),
     'What is Decred Decentralized Exchange?',
     'The Decred Decentralized Exchange (DEX) is a system that enables exchange of different types of blockchain assets via a familiar market-based API. DEX uses atomic swap technology to match trading parties and facilitates price discovery while communicating swap details.',
@@ -287,13 +419,14 @@ class Trade extends StatelessWidget {
       openPage(
         context,
         server.isEmpty
-            ? const DexSetup()
+            ? DexSetup(backend: backend, onSave: onSave)
             : DexMarket(server: server, pair: 'DCR/BTC'),
       );
     },
   );
   static Widget centralized(
     BuildContext context, {
+    ValueChanged<String>? onSave,
     WalletBackend? backend,
   }) => FeatureIntro(
     gioImage('ic_trade_exchange', 100),
@@ -301,17 +434,55 @@ class Trade extends StatelessWidget {
     'The Centralized Exchange(CEX) is a system that enables exchange of currency using secure third-party providers. This system of exchange is simple, quick, and secure.\n\nWould you like to trade on CEX?',
     'Start Trading',
     centered: true,
-    onPressed: () => openPage(context, ExchangeOrder(backend: backend)),
+    onPressed: () =>
+        openPage(context, ExchangeOrder(backend: backend, onSave: onSave)),
   );
 }
 
-class DexSetup extends StatelessWidget {
-  const DexSetup({super.key});
+class DexSetup extends StatefulWidget {
+  const DexSetup({super.key, this.backend, this.onSave});
+  final WalletBackend? backend;
+  final ValueChanged<String>? onSave;
+  @override
+  State<DexSetup> createState() => _DexSetupState();
+}
+
+class _DexSetupState extends State<DexSetup> {
+  final servers = <String>{};
+  String? selected;
+  Future<void> addServer() async {
+    final server = await Navigator.of(
+      context,
+    ).push<String>(MaterialPageRoute(builder: (_) => const _ServerDraft()));
+    if (!mounted || server == null) return;
+    setState(() {
+      servers.add(server);
+      selected = server;
+    });
+  }
+
   @override
   Widget build(BuildContext context) => PreviewScope.of(context) != null
       ? const DexWizard()
       : Scaffold(
-          appBar: AppBar(title: const Text('DCRDEX')),
+          appBar: AppBar(
+            title: const Text('DCRDEX'),
+            actions: [
+              if (widget.backend != null)
+                IconButton(
+                  tooltip: 'Estimate exchange',
+                  icon: const Icon(Icons.calculate_outlined),
+                  onPressed: () => openPage(
+                    context,
+                    ExchangeOrder(
+                      backend: widget.backend,
+                      onSave: widget.onSave,
+                      dex: true,
+                    ),
+                  ),
+                ),
+            ],
+          ),
           body: SafeArea(
             child: FeatureTabs({
               'Set Password': ListView(
@@ -324,7 +495,7 @@ class DexSetup extends StatelessWidget {
                     style: TextStyle(fontSize: 22),
                   ),
                   const Text(
-                    'Please set a trading password to start.',
+                    'DCRDEX is offline. You can estimate a trade without entering a password.',
                     textAlign: TextAlign.center,
                   ),
                   for (final label in [
@@ -347,26 +518,36 @@ class DexSetup extends StatelessWidget {
                 padding: const EdgeInsets.all(20),
                 children: [
                   const Text(
-                    'Please select a server or add a DEX server you would like to trade in.',
+                    'Server drafts stay on this screen. No connection is made.',
                   ),
-                  valueRow('Server'),
-                  OutlinedButton(
-                    onPressed: () => openPage(
-                      context,
-                      const PageList('Add server', [
-                        TextField(
-                          decoration: InputDecoration(labelText: 'Server URL'),
-                        ),
-                        SizedBox(height: 12),
-                        TextField(
-                          maxLines: 4,
-                          decoration: InputDecoration(
-                            labelText: 'Certificate (Optional)',
-                          ),
-                        ),
-                        FilledButton(onPressed: null, child: GioLabel('Add')),
-                      ]),
+                  if (servers.isEmpty)
+                    valueRow('Server')
+                  else
+                    RadioGroup<String>(
+                      groupValue: selected,
+                      onChanged: (v) => setState(() => selected = v),
+                      child: Column(
+                        children: [
+                          for (final server in servers)
+                            RadioListTile<String>(
+                              value: server,
+                              title: Text(server),
+                              secondary: IconButton(
+                                tooltip: 'Remove server',
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: () => setState(() {
+                                  servers.remove(server);
+                                  if (selected == server) {
+                                    selected = servers.firstOrNull;
+                                  }
+                                }),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
+                  OutlinedButton(
+                    onPressed: addServer,
                     child: const Text('Add server'),
                   ),
                 ],
@@ -378,6 +559,7 @@ class DexSetup extends StatelessWidget {
                     'Posting bonds help you increase your trading account Tier. In order to trade, you need to have a minimum of 1 Tier.',
                   ),
                   Group('Payment details', [
+                    if (selected != null) valueRow('Server draft', selected!),
                     for (final field in [
                       'Account',
                       'Bond Strength',
@@ -400,32 +582,34 @@ class DexSetup extends StatelessWidget {
 }
 
 class ExchangeOrder extends StatelessWidget {
-  const ExchangeOrder({super.key, this.backend});
+  const ExchangeOrder({super.key, this.backend, this.onSave, this.dex = false});
+  final bool dex;
+  final ValueChanged<String>? onSave;
   final WalletBackend? backend;
   @override
   Widget build(BuildContext context) => PreviewScope.of(context) != null
       ? const ExchangeForm()
-      : PageList('Centralized Exchange', [
-          Group('Create order', [
-            if (backend != null) ExchangeWallets(backend: backend!),
-            const ListTile(
-              title: Text('Exchange rate'),
-              subtitle: Text(
-                'Rates, order submission and scheduling are unavailable.',
+      : PageList(dex ? 'DCRDEX' : 'Centralized Exchange', [
+          Group('Estimate exchange', [
+            if (backend != null)
+              ExchangeWallets(backend: backend!, onSave: onSave)
+            else
+              const ListTile(
+                title: Text('Open a wallet to estimate an exchange.'),
               ),
-            ),
           ]),
         ]);
 }
 
 class MixerIntro extends StatelessWidget {
-  const MixerIntro({super.key, this.backend, this.walletId});
+  const MixerIntro({super.key, this.backend, this.walletId, this.history});
+  final Widget? history;
   final WalletBackend? backend;
   final int? walletId;
   @override
   Widget build(BuildContext context) {
     final mobile = MediaQuery.sizeOf(context).width <= 600;
-    final gap = SizedBox(height: mobile ? 32 : 24);
+    final gap = SizedBox(height: mobile ? 31 : 24);
     final scale = mobile ? 0.8 : 1.0;
     return _MixerSurface(
       title: 'StakeShuffle',
@@ -453,6 +637,7 @@ class MixerIntro extends StatelessWidget {
           style: TextStyle(
             fontWeight: FontWeight.w600,
             fontSize: mobile ? 12 : 20,
+            letterSpacing: 0,
           ),
         ),
         const SizedBox(height: 16),
@@ -467,19 +652,33 @@ class MixerIntro extends StatelessWidget {
         ),
         gap,
         FilledButton(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(80, 38),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
           onPressed: () => openPage(
             context,
             MixerSetup(backend: backend, walletId: walletId),
           ),
           child: const Text('Set up mixer for this wallet'),
         ),
+        if (history != null)
+          TextButton(
+            onPressed: () => openPage(context, history!),
+            child: const Text('Mixed transactions'),
+          ),
       ],
     );
   }
 }
 
 class _MixerSurface extends StatelessWidget {
-  const _MixerSurface({required this.title, required this.children});
+  const _MixerSurface({
+    required this.title,
+    required this.children,
+    this.top = 15,
+  });
+  final double top;
   final String title;
   final List<Widget> children;
   @override
@@ -493,7 +692,7 @@ class _MixerSurface extends StatelessWidget {
             child: Card(
               margin: EdgeInsets.zero,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                padding: EdgeInsets.fromLTRB(16, top, 16, 32),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -535,6 +734,7 @@ class MixerSetup extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _MixerSurface(
     title: 'Mixer Setup',
+    top: 23,
     children: [
       for (final note in const [
         'Two dedicated accounts will be set up to use the mixer:',
@@ -545,13 +745,18 @@ class MixerSetup extends StatelessWidget {
           padding: const EdgeInsets.only(top: 16),
           child: Text(
             note,
-            style: const TextStyle(fontSize: 14, height: 1.2, letterSpacing: 0),
+            style: const TextStyle(
+              fontSize: 14,
+              height: 18 / 14,
+              letterSpacing: 0,
+            ),
           ),
         ),
       const SizedBox(height: 40),
       const Divider(height: 1),
-      const SizedBox(height: 14),
+      const SizedBox(height: 8),
       ListTile(
+        minTileHeight: 66,
         contentPadding: EdgeInsets.zero,
         trailing: const Icon(Icons.arrow_forward),
         title: const GioLabel('Auto Setup'),
@@ -563,6 +768,7 @@ class MixerSetup extends StatelessWidget {
             : () => setupMixer(context, 'Mixed', 'Unmixed'),
       ),
       ListTile(
+        minTileHeight: 66,
         title: const GioLabel('Manual Setup'),
         subtitle: const GioLabel(
           'For wallets that have enabled privacy before.',
@@ -789,92 +995,229 @@ class _MessageState extends State<MessagePage> {
   @override
   Widget build(BuildContext context) {
     final tool = widget.tool;
+    final signing = tool == MessageTool.sign;
+    final validating = tool == MessageTool.validate;
+    final colors = Theme.of(context).colorScheme;
+    final incomplete = tool.fields.any(
+      (name) => (fields[name.toLowerCase()] ?? '').trim().isEmpty,
+    );
+    final actionStyle = FilledButton.styleFrom(
+      minimumSize: const Size(88, 41),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      disabledBackgroundColor: const Color(0xffc4cbd2),
+      disabledForegroundColor: Colors.white,
+    );
     return Form(
       child: Builder(
-        builder: (context) => PageList(tool.title, [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    tool.note,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontSize: 12,
+        builder: (context) => PageList(
+          tool.title,
+          [
+            Card(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(16, validating ? 21 : 16, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      tool.note,
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        letterSpacing: 0,
+                        fontSize: 12,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  for (final field in tool.fields)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: TextFormField(
-                        enabled: !busy,
-                        maxLines: field == 'Message' ? null : 1,
-                        minLines: 1,
-                        autocorrect: false,
-                        decoration: InputDecoration(
-                          hintText: field,
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 12,
+                    const SizedBox(height: 11),
+                    for (final field in tool.fields)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: TextFormField(
+                          enabled: !busy,
+                          validator: (v) => (v ?? '').trim().isEmpty
+                              ? '$field is required'
+                              : null,
+                          maxLines: field == 'Message' ? null : 1,
+                          minLines: 1,
+                          autocorrect: false,
+                          decoration: InputDecoration(
+                            hintText: field,
+                            hintStyle: TextStyle(
+                              color: colors.onSurfaceVariant.withValues(
+                                alpha: .75,
+                              ),
+                              letterSpacing: 0,
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: BorderSide(
+                                width: 2,
+                                color: colors.outlineVariant,
+                              ),
+                            ),
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                          ),
+                          onChanged: (value) => setState(() {
+                            result = null;
+                            fields[field.toLowerCase()] = value;
+                          }),
+                        ),
+                      ),
+                    const SizedBox(height: 7),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 6,
+                      children: [
+                        FilledButton(
+                          style: signing
+                              ? actionStyle
+                              : actionStyle.copyWith(
+                                  backgroundColor: const WidgetStatePropertyAll(
+                                    Colors.transparent,
+                                  ),
+                                  foregroundColor: WidgetStatePropertyAll(
+                                    colors.primary,
+                                  ),
+                                ),
+                          onPressed: busy || (signing && fields.isEmpty)
+                              ? null
+                              : () {
+                                  Form.of(context).reset();
+                                  setState(() {
+                                    fields.clear();
+                                    result = null;
+                                  });
+                                },
+                          child: Text(
+                            tool == MessageTool.validate
+                                ? 'Clear'
+                                : 'Clear all',
                           ),
                         ),
-                        onChanged: (value) => setState(() {
-                          result = null;
-                          fields[field.toLowerCase()] = value;
-                        }),
-                      ),
+                        FilledButton(
+                          style: actionStyle,
+                          onPressed:
+                              busy ||
+                                  (signing &&
+                                      (incomplete || widget.backend == null))
+                              ? null
+                              : () {
+                                  if (!Form.of(context).validate()) return;
+                                  if (widget.backend == null) {
+                                    setState(
+                                      () => result =
+                                          'Open a wallet to use this tool.',
+                                    );
+                                    return;
+                                  }
+                                  submit();
+                                },
+                          child: Text(
+                            tool == MessageTool.validate
+                                ? 'Validate'
+                                : tool.title,
+                          ),
+                        ),
+                      ],
                     ),
-                  Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: 12,
-                    children: [
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () {
-                                Form.of(context).reset();
-                                setState(() {
-                                  fields.clear();
-                                  result = null;
-                                });
-                              },
-                        child: Text(
-                          tool == MessageTool.validate ? 'Clear' : 'Clear all',
+                    if (result != null)
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: SelectableText(result!),
                         ),
                       ),
-                      FilledButton(
-                        onPressed:
-                            busy ||
-                                widget.backend == null ||
-                                tool.fields.any(
-                                  (name) => (fields[name.toLowerCase()] ?? '')
-                                      .trim()
-                                      .isEmpty,
-                                )
-                            ? null
-                            : submit,
-                        child: Text(
-                          tool == MessageTool.validate
-                              ? 'Validate'
-                              : tool.title,
-                        ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          padding: const EdgeInsets.fromLTRB(10, 0, 20, 16),
+          actions: [
+            if (!validating)
+              IconButton(
+                tooltip: 'About ${tool.title}',
+                icon: Icon(
+                  Icons.info,
+                  color: colors.onSurfaceVariant,
+                  size: 16,
+                ),
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text(tool.title),
+                    content: Text(
+                      signing
+                          ? 'Choose an address owned by this wallet. Check the complete message before signing it.'
+                          : 'Enter the original message exactly as signed, including spaces and line breaks, along with the address and signature.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Got it'),
                       ),
                     ],
                   ),
-                  if (result != null)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: SelectableText(result!),
-                      ),
-                    ),
-                ],
+                ),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ServerDraft extends StatelessWidget {
+  const _ServerDraft();
+  @override
+  Widget build(BuildContext context) {
+    String address = '';
+    return Form(
+      child: Builder(
+        builder: (context) => PageList('Add server', [
+          TextFormField(
+            decoration: const InputDecoration(
+              labelText: 'Server URL',
+              hintText: 'host:port',
             ),
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            onSaved: (v) => address = v!.trim(),
+            validator: (value) {
+              final text = value?.trim() ?? '';
+              final uri = Uri.tryParse(
+                text.contains('://') ? text : 'https://$text',
+              );
+              if (uri == null ||
+                  uri.scheme != 'https' ||
+                  uri.host.isEmpty ||
+                  uri.userInfo.isNotEmpty ||
+                  uri.hasQuery ||
+                  uri.hasFragment ||
+                  (uri.path.isNotEmpty && uri.path != '/') ||
+                  RegExp(r'[\s@%\\]').hasMatch(text) ||
+                  uri.port < 1 ||
+                  uri.port > 65535) {
+                return 'Enter a host with an optional port.';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'This draft does not connect to the server or check its certificate.',
+          ),
+          FilledButton(
+            onPressed: () {
+              final form = Form.of(context);
+              if (!form.validate()) return;
+              form.save();
+              Navigator.pop(context, address);
+            },
+            child: const Text('Add'),
           ),
         ]),
       ),
