@@ -144,7 +144,7 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 		}
 		s.activity[id] = a
 	}
-	return object{"walletId": id, "revision": a.revision.Load(), "progress": a.percent.Load(), "peers": wallet.ConnectedPeers(), "synced": wallet.IsSynced(), "syncing": wallet.IsSyncing(), "rescanning": wallet.IsRescanning()}, nil
+	return object{"network": s.manager.NetType(), "autoSync": wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false), "ratesRevision": s.rateRevision.Load(), "walletId": id, "revision": a.revision.Load(), "progress": a.percent.Load(), "peers": wallet.ConnectedPeers(), "synced": wallet.IsSynced(), "syncing": wallet.IsSyncing(), "rescanning": wallet.IsRescanning()}, nil
 }
 
 func (s *Service) unwatch(id int) {
@@ -182,6 +182,7 @@ func (s *Service) shutdown() {
 	for id := range s.activity {
 		s.unwatch(id)
 	}
+	s.manager.RemoveAssetChange()
 	s.manager.Shutdown()
 	if s.dexCancel != nil {
 		s.dexCancel()
@@ -215,7 +216,11 @@ func (s *Service) feature(req request) (any, error) {
 	case "settings":
 		return s.settings(), nil
 	case "setPreference":
-		return s.setPreference(p)
+		result, err := s.setPreference(p)
+		if err == nil && (p.Name == "privacy" || p.Name == "exchange") {
+			s.rateRevision.Add(1)
+		}
+		return result, err
 	case "rates":
 		rates := object{}
 		if s.manager.ExchangeRateFetchingEnabled() {
@@ -226,13 +231,21 @@ func (s *Service) feature(req request) (any, error) {
 			}
 		}
 		return rates, nil
-	case "walletActivity", "startRescan", "cancelRescan", "unspent":
+	case "walletActivity", "resumeSync", "startRescan", "cancelRescan", "unspent":
 		wallet, err := s.getLoadedWallet(p.WalletID)
 		if err != nil {
 			return nil, err
 		}
 		switch req.Method {
 		case "walletActivity":
+			return s.watch(wallet)
+		case "resumeSync":
+			// A delayed lifecycle event must never undo the user's Stop action.
+			if wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false) && !wallet.IsConnectedToNetwork() && !wallet.IsRescanning() {
+				if err := wallet.SpvSync(); err != nil {
+					return nil, err
+				}
+			}
 			return s.watch(wallet)
 		case "startRescan":
 			if !wallet.IsSynced() || wallet.IsRescanning() {

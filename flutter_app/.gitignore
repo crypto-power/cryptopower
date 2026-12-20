@@ -46,3 +46,4 @@ app.*.map.json
 
 /ios/Flutterbridge.xcframework/
 /android/app/generated/
+/ios/Flutter/Signing.xcconfig

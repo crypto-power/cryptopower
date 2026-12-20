@@ -1455,7 +1455,23 @@ class WalletHomeScreen extends StatefulWidget {
   State<WalletHomeScreen> createState() => _WalletHomeScreenState();
 }
 
-class _WalletHomeScreenState extends State<WalletHomeScreen> {
+class _WalletHomeScreenState extends State<WalletHomeScreen>
+    with WidgetsBindingObserver {
+  int? rateRevision;
+  DateTime? retryAfter;
+  int retrySeconds = 3;
+  bool foreground = true;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    foreground = state == AppLifecycleState.resumed;
+    if (foreground && poll != null) {
+      retryAfter = null;
+      rateRevision = null;
+      unawaited(updateActivity());
+    }
+  }
+
   late Future<Map<String, dynamic>> _overview;
   Section _section = Section.overview;
   Timer? poll;
@@ -1463,19 +1479,35 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   Map<String, dynamic> activity = {};
   Map<String, ({String price, String change})> rates = {};
   Future<void> updateActivity() async {
-    if (polling ||
-        !mounted ||
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
+    if (polling || !mounted || !foreground) {
       return;
     }
     polling = true;
     final id = widget.walletId;
     try {
-      final data = await widget.backend.call('walletActivity', {
-        'walletId': id,
-      });
+      var data = await widget.backend.call('walletActivity', {'walletId': id});
       if (!mounted || widget.walletId != id) return;
+      if (!foreground) return;
+      if (data['autoSync'] == true &&
+          data['syncing'] != true &&
+          data['synced'] != true &&
+          data['rescanning'] != true) {
+        if (!_updatingAutoSync &&
+            (retryAfter == null || DateTime.now().isAfter(retryAfter!))) {
+          retryAfter = DateTime.now().add(Duration(seconds: retrySeconds));
+          retrySeconds = (retrySeconds * 2).clamp(3, 120);
+          data = await widget.backend.call('resumeSync', {'walletId': id});
+          if (!mounted || widget.walletId != id) return;
+        }
+      } else if (data['autoSync'] != true ||
+          data['synced'] == true ||
+          (data['peers'] as int? ?? 0) > 0) {
+        retryAfter = null;
+        retrySeconds = 3;
+      }
       final changed =
+          activity['syncing'] != data['syncing'] ||
+          activity['autoSync'] != data['autoSync'] ||
           activity['revision'] != data['revision'] ||
           activity['synced'] != data['synced'];
       if (changed ||
@@ -1488,9 +1520,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
           if (latest != null) _overview = Future.value(latest);
         });
       }
-      if ((poll?.tick ?? 0) % 10 == 0) {
+      if (rateRevision == null || rateRevision != data['ratesRevision']) {
         final prices = await widget.backend.call('rates');
-        if (mounted) {
+        if (mounted && widget.walletId == id && foreground) {
+          rateRevision = data['ratesRevision'] as int?;
           setState(
             () => rates = {
               for (final e in prices.entries)
@@ -1512,6 +1545,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   final estimates = ValueNotifier<List<String>>([]);
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     poll?.cancel();
     estimates.dispose();
     super.dispose();
@@ -1523,6 +1557,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     if (oldWidget.walletId != widget.walletId ||
         oldWidget.backend != widget.backend) {
       activity = {};
+      rateRevision = null;
+      retryAfter = null;
+      retrySeconds = 3;
       rates = {};
       estimates.value = [];
       _overview = _loadOverview(resume: true);
@@ -1534,6 +1571,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _overview = _loadOverview(resume: true);
   }
 
@@ -1545,15 +1583,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     if (mounted &&
         widget.walletId == id &&
         result['activitySupported'] == true) {
-      if (resume &&
-          result['autoSync'] == true &&
-          result['opened'] == true &&
-          result['syncing'] != true &&
-          result['synced'] != true) {
+      if (resume) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && widget.walletId == id && !_updatingAutoSync) {
-            unawaited(_setAutoSync(true));
-          }
+          if (mounted && widget.walletId == id) unawaited(updateActivity());
         });
       }
       poll ??= Timer.periodic(

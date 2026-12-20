@@ -1,2 +1,3 @@
 #include "Generated.xcconfig"
 OTHER_LDFLAGS = $(inherited) -lresolv
+#include? "Signing.xcconfig"

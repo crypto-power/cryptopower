@@ -59,8 +59,13 @@ installations. Never open a desktop wallet directory in two apps at once.
   accounts, proposals, agenda choices and treasury voting.
 - Instant exchange quotes require mainnet, provider configuration and API
   permission. Creating an order does not fund it. Check the provider and
-  deadline before a separate send. No unattended exchange scheduler is enabled.
-- DCRDEX setup, wallet registration, bonds, market books, limit orders and
+  deadline before a separate send. An opt-in foreground schedule creates up to three orders at 1, 6 or 24
+  hour intervals. Each repeat requires provider confirmation of the previous
+  completion and a new quote with identical accounts, amounts, provider and
+  addresses, with no decrease in estimated output. An estimate is not a
+  guaranteed fill. Leaving the screen or backgrounding the app ends the
+  schedule. It never stores a spending password or transfers funds.
+- DCRDEX setup, wallet registration, bonds, market books, limit and market orders and
   cancellation. Trading is unavailable on iOS.
 
 ## Release checks
@@ -72,3 +77,43 @@ suspension. Test staking, votes, mixing and DEX on compatible test services.
 Use a provider sandbox to validate exchange orders. Never retry an ambiguous
 submission until its outcome has been reconciled. Automated tests do not
 establish live provider availability or authorize spending.
+
+## Device and migration tests
+
+Run the following with a **fresh disposable device** and its matching native
+binding. This test creates three testnet wallets and starts public SPV sync.
+It checks their IDs and receive addresses after closing and reopening the
+manager with startup protection. It leaves the test wallets in the sandbox.
+Delete the disposable device after testing. Never run this against real data.
+
+```sh
+flutter run -d "$DEVICE_ID" -t tool/device_check.dart --debug --dart-define=EMPTY_DEVICE_TEST=true
+```
+
+Look for `CPQA PASS` in the Flutter log. This confirms the lifecycle checks.
+Peer counts are snapshots. Wait for chain synchronization and verify a funded
+round trip separately. The widget tests exercise pause and resume, retry
+preferences, rate updates, timer limits and cancellation with test doubles.
+
+`go test ./flutterbridge -run TestGioWalletUpgrade` creates testnet wallets
+using the same AssetsManager entry point as Gio, shuts down, copies the data
+into both desktop layouts and checks protected reopen through the bridge.
+This covers the database contract. A signed in-place upgrade over a shipping
+mobile binary is a separate test. Preserve the original app identifier, team,
+signer and data directory. Check balances, accounts, history, current receive
+addresses and sync state before and after on a disposable installation.
+
+## Release configuration
+
+Android release builds require CP_KEYSTORE (absolute path), CP_KEY_ALIAS,
+CP_STORE_PASSWORD and CP_KEY_PASSWORD in the local build environment. Use
+the registered upload key and verify the signing certificate against the
+shipping app. Debug builds retain the separate application ID suffix.
+
+For iOS release builds, supply CP_RELEASE_BUNDLE_ID and DEVELOPMENT_TEAM
+in the ignored ios/Flutter/Signing.xcconfig or via Xcode build settings.
+Use the original App Store identifier and matching provisioning profile.
+The debug identifier is for local tests only. Before submission verify both
+the entitlements and the identifier on the signed archive. Test a clean
+install and an upgrade, plus interruption during sync, app resume, offline
+startup, recovery after network loss and an interrupted provider request.

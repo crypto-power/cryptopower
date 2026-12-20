@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'backend/wallet_backend.dart';
 import 'backend/operations.dart';
@@ -20,8 +21,104 @@ class LiveTrade extends StatefulWidget {
   State<LiveTrade> createState() => _TradeState();
 }
 
-class _TradeState extends State<LiveTrade> {
-  bool busy = false, sell = true;
+class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
+  int intervalHours = 0;
+  Timer? timer;
+  int generation = 0;
+  bool foreground = true;
+  String? schedule;
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    timer?.cancel();
+    super.dispose();
+  }
+
+  void stopSchedule([String? reason]) {
+    generation++;
+    timer?.cancel();
+    timer = null;
+    schedule = null;
+    intervalHours = 0;
+    if (reason != null) message = reason;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    foreground = state == AppLifecycleState.resumed;
+    if (!foreground && intervalHours > 0) {
+      setState(
+        () =>
+            stopSchedule('Schedule stopped when the app left the foreground.'),
+      );
+    }
+  }
+
+  bool active(int token) =>
+      mounted &&
+      foreground &&
+      generation == token &&
+      ModalRoute.of(context)?.isCurrent == true;
+
+  void repeat(
+    Map<String, Object?> params,
+    Map approved,
+    String previous,
+    int token,
+    int remaining,
+  ) {
+    final wait = Duration(hours: intervalHours);
+    schedule =
+        'Next order check at ${TimeOfDay.fromDateTime(DateTime.now().add(wait)).format(context)} · $remaining remaining';
+    timer = Timer(wait, () {
+      if (!mounted) return;
+      if (!active(token) || busy) {
+        setState(
+          () => stopSchedule(
+            'Schedule stopped. Check the last order before restarting.',
+          ),
+        );
+        return;
+      }
+      run(() async {
+        try {
+          final last = await backend.perform('exchangeRefresh', {
+            'uuid': previous,
+          });
+          if (!active(token)) return;
+          if (last['completed'] != true) {
+            stopSchedule('Schedule stopped. Previous order incomplete.');
+            return;
+          }
+          final fresh = await backend.perform('exchangeQuote', params);
+          if (!active(token)) return;
+          if (!matchesApproval(approved, fresh)) {
+            stopSchedule('Schedule stopped. Quote or wallet details changed.');
+            return;
+          }
+          final order = await backend.perform('exchangeCreate', {
+            'quote': fresh['quote'],
+          });
+          if (!mounted) return;
+          message = "Order ${order['id']} created. No funds sent.";
+          await load();
+          if (active(token) && remaining > 1) {
+            repeat(params, approved, order['id'], token, remaining - 1);
+          } else {
+            stopSchedule();
+          }
+        } finally {
+          if (mounted && token == generation && timer?.isActive != true) {
+            stopSchedule();
+          }
+        }
+      });
+    });
+  }
+
+  bool busy = false, sell = true, marketOrder = false;
+  String budget = '';
   Map data = {}, server = {}, book = {};
   List accounts = [], targets = [], wallets = [];
   int? source, destination, wallet;
@@ -37,6 +134,7 @@ class _TradeState extends State<LiveTrade> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     run(load);
   }
 
@@ -78,27 +176,36 @@ class _TradeState extends State<LiveTrade> {
   }
 
   Future<void> quote() async {
-    final q = await backend.perform('exchangeQuote', {
+    final token = generation;
+    final params = <String, Object?>{
       'walletId': widget.from,
       'destinationId': widget.to,
       'account': source,
       'destinationAccount': destination,
       'server': provider,
       'amount': amount,
-    });
+    };
+    final q = await backend.perform('exchangeQuote', params);
+    final note = intervalHours == 0
+        ? ''
+        : '\n\nAuthorize up to two more orders every $intervalHours hour(s) with the same accounts, addresses, amount and provider. Each requires the previous order to complete and an estimate at least as high as this one. Keep this screen open. Funding each order is manual.';
     if (!mounted ||
         !await confirmAction(
           context,
           'Create exchange order',
-          "${q['server']}\n${q['amount']} ${q['from']} → ${q['receive']} ${q['to']} (estimated)\nRate ${q['rate']}\n\nReceive at ${q['destination']}\n\nRefund to ${q['refund']}\n\nThe provider will receive both addresses. Funding requires a separate send.",
+          "${q['server']}\n${q['amount']} ${q['from']} → ${q['receive']} ${q['to']} (estimated)\nRate ${q['rate']}\n\nReceive at ${q['destination']}\n\nRefund to ${q['refund']}\n\nThe provider will receive both addresses. Funding requires a separate send.$note",
         )) {
       return;
     }
+    if (!active(token)) return;
     final order = await backend.perform('exchangeCreate', {
       'quote': q['quote'],
     });
     message = "Order ${order['id']} created. No funds sent.";
     await load();
+    if (intervalHours > 0 && active(token)) {
+      repeat(params, q, order['id'], token, 2);
+    }
   }
 
   Widget accountSelector(
@@ -145,6 +252,12 @@ class _TradeState extends State<LiveTrade> {
         },
         child: const Text('Network Privacy'),
       ),
+    ] else if (schedule != null) ...[
+      Text(schedule!),
+      OutlinedButton(
+        onPressed: () => setState(() => stopSchedule('Schedule stopped.')),
+        child: const Text('Stop schedule'),
+      ),
     ] else if (widget.from != null) ...[
       accountSelector(accounts, source, 'Source account', (v) => source = v),
       accountSelector(
@@ -168,6 +281,19 @@ class _TradeState extends State<LiveTrade> {
             ? null
             : () => run(quote),
         child: const Text('Request quote'),
+      ),
+      DropdownButtonFormField<int>(
+        key: ValueKey(intervalHours),
+        initialValue: intervalHours,
+        decoration: const InputDecoration(labelText: 'Order schedule'),
+        items: [
+          for (final h in [0, 1, 6, 24])
+            DropdownMenuItem(
+              value: h,
+              child: Text(h == 0 ? 'Once' : '3 orders · every $h h'),
+            ),
+        ],
+        onChanged: (h) => setState(() => intervalHours = h ?? 0),
       ),
     ],
     Group('Exchange orders', [
@@ -247,18 +373,28 @@ class _TradeState extends State<LiveTrade> {
       'host': bond ? host : row['host'],
       'certificate': certificate,
       'asset': row['asset'],
-      'lots': int.tryParse(bond ? bondLots : lots),
-      'rate': int.tryParse(rate),
+      'marketOrder': !bond && marketOrder,
+      if (!bond && marketOrder && !sell)
+        'quoteBudget': int.tryParse(budget)
+      else
+        'lots': int.tryParse(bond ? bondLots : lots),
+      if (!bond && !marketOrder) 'rate': int.tryParse(rate),
       'sell': sell,
       'market': row['market'],
     });
     final summary = bond
         ? "${result['host']}\nLock ${result['amount']} atomic units of ${result['asset']} as a fidelity bond.\nFee buffer ${result['buffer']} atomic units. Automatic renewal is off."
+        : result['marketOrder'] == true
+        ? "${result['host']} · ${result['market']}\n${result['sell'] == true ? 'Sell ${result['quantity']} base atoms' : 'Spend up to ${result['quantity']} quote atoms'} at market. Fees are additional. There is no price limit and execution can differ from the estimate.\nMaximum swap fees ${result['estimate']?['swap']?['estimate']?['maxFees'] ?? 'unavailable'}"
         : "${result['host']} · ${result['market']}\n${result['sell'] == true ? 'Sell' : 'Buy'} ${result['quantity']} base atomic units\nLimit rate ${result['rate']} (× 10⁻⁸)\nMaximum swap fees ${result['estimate']?['swap']?['estimate']?['maxFees']} atomic units. Redemption fees also apply.\nThis order stays open until filled or canceled.";
     if (!mounted ||
         !await confirmAction(
           context,
-          bond ? 'Post bond' : 'Submit limit order',
+          bond
+              ? 'Post bond'
+              : marketOrder
+              ? 'Submit market order'
+              : 'Submit limit order',
           summary,
         ) ||
         !mounted) {
@@ -403,11 +539,30 @@ class _TradeState extends State<LiveTrade> {
           value: sell,
           onChanged: (v) => setState(() => sell = v),
         ),
-        field('Lots', (v) => lots = v, initial: '1', number: true),
-        field('Limit rate (price × 100000000)', (v) => rate = v, number: true),
+        SwitchListTile(
+          title: const Text('Market order'),
+          value: marketOrder,
+          onChanged: (v) => setState(() => marketOrder = v),
+        ),
+        if (marketOrder && !sell)
+          field(
+            'Maximum spend (quote atoms, excluding fees)',
+            (v) => budget = v,
+            number: true,
+          )
+        else
+          field('Lots', (v) => lots = v, initial: '1', number: true),
+        if (!marketOrder)
+          field(
+            'Limit rate (price × 100000000)',
+            (v) => rate = v,
+            number: true,
+          ),
         FilledButton(
           onPressed: () => run(() => review(market!)),
-          child: const Text('Review limit order'),
+          child: Text(
+            marketOrder ? 'Review market order' : 'Review limit order',
+          ),
         ),
       ],
       Group('Orders', [
@@ -470,5 +625,25 @@ class _TradeState extends State<LiveTrade> {
         icon: const Icon(Icons.refresh),
       ),
     ],
+  );
+}
+
+@visibleForTesting
+bool matchesApproval(Map approved, Map current) {
+  final min = approved['receive'], next = current['receive'];
+  if (min is! num ||
+      next is! num ||
+      !min.isFinite ||
+      !next.isFinite ||
+      min <= 0 ||
+      next < min ||
+      current['quote'] == null) {
+    return false;
+  }
+  return ['amount', 'from', 'to', 'server', 'destination', 'refund'].every(
+    (k) =>
+        approved[k] is String &&
+        approved[k].isNotEmpty &&
+        approved[k] == current[k],
   );
 }

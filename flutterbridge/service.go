@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/crypto-power/cryptopower/libwallet"
 	sharedwallet "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
@@ -16,6 +17,7 @@ import (
 )
 
 type Service struct {
+	rateRevision  atomic.Uint64
 	dexReview     *dexReview
 	dexCancel     func()
 	mu            sync.Mutex
@@ -207,7 +209,9 @@ func NewService(rootDir, network string) (*Service, error) {
 		return nil, fmt.Errorf("initialize wallet backend: %w", err)
 	}
 
-	return &Service{manager: manager, startupLocked: manager.VerifyStartupPassphrase("") != nil, activity: make(map[int]*activity)}, nil
+	s := &Service{manager: manager, startupLocked: manager.VerifyStartupPassphrase("") != nil, activity: make(map[int]*activity)}
+	manager.ListenForRate(func() { s.rateRevision.Add(1) })
+	return s, nil
 }
 
 // Call dispatches a versioned JSON request and returns a JSON response.

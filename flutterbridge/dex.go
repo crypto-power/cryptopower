@@ -22,6 +22,8 @@ type dexRequest struct {
 	WalletID                                                     *int
 	Asset                                                        *uint32
 	Sell                                                         bool
+	MarketOrder                                                  bool
+	QuoteBudget                                                  uint64
 	Rate, Lots, Review                                           uint64
 }
 type dexReview struct {
@@ -169,16 +171,25 @@ func (s *Service) dexCall(req request) (any, error) {
 				}
 				return object{"orders": rows}, nil
 			}
-			if market.LotSize == 0 || market.RateStep == 0 || p.Lots == 0 || p.Lots > ^uint64(0)/market.LotSize || p.Rate == 0 || p.Rate%market.RateStep != 0 {
-				return nil, errors.New("check lot count and rate step")
+			qty, err := p.quantity(market.LotSize, market.RateStep)
+			if err != nil {
+				return nil, err
 			}
-			f := &core.TradeForm{Host: p.Host, IsLimit: true, Sell: p.Sell, Base: market.BaseID, Quote: market.QuoteID, Qty: p.Lots * market.LotSize, Rate: p.Rate}
+			if p.MarketOrder {
+				// Keep the book subscribed throughout the depth and fee estimate.
+				_, feed, e := c.SyncBook(p.Host, market.BaseID, market.QuoteID)
+				if e != nil {
+					return nil, e
+				}
+				defer feed.Close()
+			}
+			f := &core.TradeForm{Host: p.Host, IsLimit: !p.MarketOrder, Sell: p.Sell, Base: market.BaseID, Quote: market.QuoteID, Qty: qty, Rate: p.Rate}
 			estimate, err := c.PreOrder(f)
 			if err != nil {
 				return nil, err
 			}
 			s.dexReview = &dexReview{id: s.sequence, expires: time.Now().Add(time.Minute), trade: f}
-			return object{"review": s.sequence, "market": p.Market, "quantity": f.Qty, "rate": f.Rate, "sell": f.Sell, "host": f.Host, "estimate": estimate}, nil
+			return object{"review": s.sequence, "market": p.Market, "marketOrder": p.MarketOrder, "quantity": f.Qty, "rate": f.Rate, "sell": f.Sell, "host": f.Host, "estimate": estimate}, nil
 		case "dexConfirm":
 			r := s.dexReview
 			s.dexReview = nil
@@ -233,4 +244,21 @@ func dexStatus(c libwallet.DEXClient) (object, error) {
 	out["markets"] = markets
 	out["orders"] = rows
 	return out, nil
+}
+
+// Core takes quote atoms for market buys and base atoms for all other trades.
+func (p dexRequest) quantity(lotSize, step uint64) (uint64, error) {
+	if lotSize == 0 || (!p.MarketOrder && (step == 0 || p.Rate == 0 || p.Rate%step != 0)) || (p.MarketOrder && p.Rate != 0) {
+		return 0, errors.New("invalid market or price step")
+	}
+	if p.MarketOrder && !p.Sell {
+		if p.QuoteBudget == 0 || p.Lots != 0 {
+			return 0, errors.New("specify a quote budget only")
+		}
+		return p.QuoteBudget, nil
+	}
+	if p.QuoteBudget != 0 || p.Lots == 0 || p.Lots > ^uint64(0)/lotSize {
+		return 0, errors.New("invalid lot count")
+	}
+	return p.Lots * lotSize, nil
 }

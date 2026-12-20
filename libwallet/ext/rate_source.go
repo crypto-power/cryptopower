@@ -241,17 +241,19 @@ func (cs *CommonRateSource) AddWarningMsgListener(listener *WarningMsgListener, 
 }
 
 func (cs *CommonRateSource) AddRateListener(listener *RateListener, uniqueIdentifier string) error {
+	cs.notificationListenersMu.Lock()
+	defer cs.notificationListenersMu.Unlock()
 	if _, ok := cs.ratesListeners[uniqueIdentifier]; ok {
 		return errors.New(utils.ErrListenerAlreadyExist)
 	}
 
-	cs.notificationListenersMu.Lock()
-	defer cs.notificationListenersMu.Unlock()
 	cs.ratesListeners[uniqueIdentifier] = listener
 	return nil
 }
 
 func (cs *CommonRateSource) IsRateListenerExist(uniqueIdentifier string) bool {
+	cs.notificationListenersMu.RLock()
+	defer cs.notificationListenersMu.RUnlock()
 	_, ok := cs.ratesListeners[uniqueIdentifier]
 	return ok
 }
@@ -274,7 +276,14 @@ func (cs *CommonRateSource) RemoveRateListener(uniqueIdentifier string) {
 }
 
 func (cs *CommonRateSource) pushlishRateUpdated() {
-	for _, listener := range cs.ratesListeners {
+	// Callbacks may unregister themselves. Do not hold the lock during delivery.
+	cs.notificationListenersMu.RLock()
+	listeners := make([]*RateListener, 0, len(cs.ratesListeners))
+	for _, l := range cs.ratesListeners {
+		listeners = append(listeners, l)
+	}
+	cs.notificationListenersMu.RUnlock()
+	for _, listener := range listeners {
 		if listener.OnRateUpdated != nil {
 			listener.OnRateUpdated()
 		}

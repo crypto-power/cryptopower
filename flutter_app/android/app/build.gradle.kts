@@ -33,14 +33,32 @@ android {
         versionName = flutter.versionName
     }
 
+    val signingInputs = listOf("CP_KEYSTORE", "CP_STORE_PASSWORD", "CP_KEY_ALIAS", "CP_KEY_PASSWORD")
+    val configured = signingInputs.all { !System.getenv(it).isNullOrBlank() }
+    if (configured) {
+        signingConfigs.create("production") {
+            storeFile = file(System.getenv("CP_KEYSTORE"))
+            storePassword = System.getenv("CP_STORE_PASSWORD")
+            keyAlias = System.getenv("CP_KEY_ALIAS")
+            keyPassword = System.getenv("CP_KEY_PASSWORD")
+        }
+    }
+    val validateProduction = tasks.register("validateProductionSigning") {
+        doLast {
+            check(configured) {
+                "Release builds require " + signingInputs.joinToString()
+            }
+        }
+    }
+    tasks.configureEach {
+        if (name == "preReleaseBuild") dependsOn(validateProduction)
+    }
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
         }
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (configured) signingConfig = signingConfigs.getByName("production")
         }
     }
 }

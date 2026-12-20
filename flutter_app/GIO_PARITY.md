@@ -95,7 +95,7 @@ Run `go test ./flutterbridge` from the repository root.
 | seedbackup, security | seed_backup.dart, gio_features.dart, flutterbridge/service.go | Hex restore is preview only. Signing uses the existing wallet ownership check |
 | staking, privacy | staking_activity.dart, wallet_services.dart | Verify VSP, ticket and mixer operations with funded test wallets |
 | governance | wallet_services.dart, governance_views.dart | Verify ballot submission against a test service |
-| exchange, dcrdex | exchange_wallets.dart, live_trade.dart | Live order and bond validation, scheduling, market orders |
+| exchange, dcrdex | exchange_wallets.dart, live_trade.dart | Live order, market depth, schedule and bond validation |
 | settings | gio_settings.dart, wallet_screens.dart | Logging, network selection and full translations |
 
 The comparison shows remaining differences in text, controls, spacing
