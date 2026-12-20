@@ -34,7 +34,6 @@ const (
 type SyncData struct {
 	mu sync.RWMutex
 
-	bestBlockHeight     int32 // Synced peers best block height.
 	syncstarted         uint32
 	chainServiceStopped bool
 
@@ -118,25 +117,20 @@ func (asset *Asset) RemoveSyncProgressListener(uniqueIdentifier string) {
 	delete(asset.syncData.syncProgressListeners, uniqueIdentifier)
 }
 
-// bestServerPeerBlockHeight accesses the connected peers and requests for the
-// last synced block height.
-func (asset *Asset) bestServerPeerBlockHeight() {
-	serverPeers := asset.cl.Peers()
-	for _, p := range serverPeers {
-		if p.LastBlock() > asset.syncData.bestBlockHeight {
-			asset.syncData.bestBlockHeight = p.LastBlock()
-			// If a dormant peer is picked, on the next iteration it will be dropped
-			// because it will be behind.
-			return
-		}
+// Use the active service, which may have been replaced after CancelSync.
+func (asset *Asset) connectedPeers() []*neutrino.ServerPeer {
+	if asset.chainClient == nil {
+		return nil
 	}
+	cs, ok := asset.chainClient.CS.(*neutrino.ChainService)
+	if !ok {
+		return nil
+	}
+	return cs.Peers()
 }
 
-func (asset *Asset) updateSyncProgress(rawBlockHeight int32) {
+func (asset *Asset) updateSyncProgress(rawBlockHeight, target int32) {
 	asset.syncData.mu.Lock()
-
-	// Update the best block synced in the connected peers if need be
-	asset.bestServerPeerBlockHeight()
 
 	// initial set up when sync begins.
 	if asset.syncData.syncStartHeight == nil {
@@ -144,7 +138,7 @@ func (asset *Asset) updateSyncProgress(rawBlockHeight int32) {
 		asset.syncData.syncStartTime = time.Now()
 		asset.syncData.syncStartHeight = &rawBlockHeight
 
-		if asset.syncData.bestBlockHeight != rawBlockHeight {
+		if target != rawBlockHeight {
 			asset.syncData.mu.Unlock()
 			// A rescan progress update must have been sent. Allow it
 			return
@@ -156,7 +150,7 @@ func (asset *Asset) updateSyncProgress(rawBlockHeight int32) {
 	asset.syncData.mu.Unlock()
 
 	log.Infof("Current sync progress update is on block %v, target sync block is %v",
-		rawBlockHeight, asset.syncData.bestBlockHeight)
+		rawBlockHeight, target)
 
 	timeSpentSoFar := time.Since(startTime).Seconds()
 	if timeSpentSoFar < 1 {
@@ -168,7 +162,7 @@ func (asset *Asset) updateSyncProgress(rawBlockHeight int32) {
 		headersFetchedSoFar = 1
 	}
 
-	remainingHeaders := float64(asset.syncData.bestBlockHeight - rawBlockHeight)
+	remainingHeaders := float64(target - rawBlockHeight)
 	if remainingHeaders < 1 {
 		remainingHeaders = 1
 	}
@@ -183,7 +177,7 @@ func (asset *Asset) updateSyncProgress(rawBlockHeight int32) {
 			TotalTimeRemaining: timeRemaining,
 		},
 	}
-	headersFetchProgress.TotalHeadersToFetch = asset.syncData.bestBlockHeight
+	headersFetchProgress.TotalHeadersToFetch = target
 	headersFetchProgress.HeadersFetchProgress = syncProgess
 
 	// publish the sync progress results to all listeners.
@@ -271,9 +265,8 @@ notificationsLoop:
 	atomic.StoreUint32(&asset.syncData.syncstarted, stop)
 }
 
-func (asset *Asset) rescanFinished(height int32) {
+func (asset *Asset) rescanFinished() {
 	// Notification type is sent when the rescan is completed.
-	asset.updateSyncProgress(height)
 	asset.publishHeadersFetchComplete()
 
 	// Since the initial run on a restored wallet, address discovery
@@ -529,11 +522,19 @@ func (asset *Asset) waitForSyncCompletion() {
 			if block == nil {
 				continue
 			}
-			asset.updateSyncProgress(block.Height)
+			// Neutrino can consider cached headers current for 24 hours
+			// without a peer. Wait for a network height before declaring sync.
+			var target int32
+			for _, peer := range asset.connectedPeers() {
+				target = max(target, peer.LastBlock())
+			}
+			if target > 0 {
+				asset.updateSyncProgress(block.Height, target)
+			}
 			asset.updateRescanProgress(block.Height)
 
-			if asset.chainClient.IsCurrent() {
-				asset.rescanFinished(block.Height)
+			if caughtUpWithPeers(block.Height, target) && asset.chainClient.IsCurrent() {
+				asset.rescanFinished()
 
 				asset.syncData.mu.Lock()
 				asset.syncData.synced = true
@@ -734,4 +735,8 @@ func chainServiceParams(base *chaincfg.Params) chaincfg.Params {
 		params.DNSSeeds = append(append([]chaincfg.DNSSeed(nil), base.DNSSeeds...), chaincfg.DNSSeed{Host: "testnet-seed.ltc.xurious.com", HasFiltering: true})
 	}
 	return params
+}
+
+func caughtUpWithPeers(local, target int32) bool {
+	return target > 0 && local >= target
 }

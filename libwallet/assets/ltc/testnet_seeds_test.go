@@ -19,3 +19,12 @@ func TestChainServiceParams(t *testing.T) {
 		t.Fatal("unexpected mainnet seed")
 	}
 }
+
+func TestCachedHeadersNeedPeerHeight(t *testing.T) {
+	if caughtUpWithPeers(5158905, 0) || caughtUpWithPeers(5158905, 5158906) {
+		t.Fatal("cached headers alone must not complete sync")
+	}
+	if !caughtUpWithPeers(5158906, 5158906) {
+		t.Fatal("peer height reached")
+	}
+}
