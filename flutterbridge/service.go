@@ -152,7 +152,7 @@ func summarizeAccount(wallet sharedwallet.Asset, account *sharedwallet.Account) 
 		VotingAuthority:         assetAmountString(balance.VotingAuthority),
 		ExternalKeyCount:        account.ExternalKeyCount,
 		InternalKeyCount:        account.InternalKeyCount,
-		ImportedKeyCount:       account.ImportedKeyCount,
+		ImportedKeyCount:        account.ImportedKeyCount,
 		CanSendReceive:          accountCanSendReceive(wallet, account.Number),
 	}
 }
@@ -277,6 +277,10 @@ func (s *Service) Call(payload string) string {
 		result, err = s.restoreWallet(req.Params)
 	case "importWatchOnly":
 		result, err = s.importWatchOnly(req.Params)
+	case "validateAddress", "signMessage", "verifyMessage":
+		result, err = s.walletMessage(req.Method, req.Params)
+	case "verifySeed":
+		result, err = s.verifySeed(req.Params)
 	case "getSeed":
 		result, err = s.getSeed(req.Params)
 	case "close":
@@ -1077,6 +1081,65 @@ func (s *Service) importWatchOnly(params json.RawMessage) (walletResult, error) 
 		return walletResult{}, err
 	}
 	return summarizeWallet(w), nil
+}
+
+func (s *Service) walletMessage(method string, params json.RawMessage) (map[string]any, error) {
+	var input struct {
+		WalletID   *int   `json:"walletId"`
+		Address    string `json:"address"`
+		Message    string `json:"message"`
+		Signature  string `json:"signature"`
+		Passphrase string `json:"passphrase"`
+	}
+	if json.Unmarshal(params, &input) != nil {
+		return nil, errors.New("invalid message parameters")
+	}
+	wallet, err := s.getLoadedWallet(input.WalletID)
+	if err != nil {
+		return nil, err
+	}
+	address := strings.TrimSpace(input.Address)
+	if !wallet.IsAddressValid(address) {
+		return nil, errors.New("invalid address")
+	}
+	if method == "validateAddress" {
+		return map[string]any{"owned": wallet.HaveAddress(address)}, nil
+	}
+	if strings.TrimSpace(input.Message) == "" {
+		return nil, errors.New("message is required")
+	}
+	if method == "verifyMessage" {
+		valid, err := wallet.VerifyMessage(address, input.Message, strings.TrimSpace(input.Signature))
+		return map[string]any{"valid": err == nil && valid}, nil
+	}
+	if method != "signMessage" || input.Passphrase == "" || wallet.IsWatchingOnlyWallet() || !wallet.HaveAddress(address) {
+		return nil, errors.New("an owned address and spending password are required")
+	}
+	sig, err := wallet.SignMessage(input.Passphrase, address, input.Message)
+	if err != nil {
+		return nil, errors.New("could not sign message")
+	}
+	return map[string]any{"signature": utils.EncodeBase64(sig)}, nil
+}
+
+func (s *Service) verifySeed(params json.RawMessage) (map[string]bool, error) {
+	var input struct {
+		WalletID   *int   `json:"walletId"`
+		Passphrase string `json:"passphrase"`
+		Seed       string `json:"seed"`
+	}
+	if json.Unmarshal(params, &input) != nil || input.WalletID == nil || *input.WalletID < 0 || input.Passphrase == "" || input.Seed == "" {
+		return nil, errors.New("wallet id, seed and passphrase are required")
+	}
+	w := s.manager.WalletWithID(*input.WalletID)
+	if w == nil || w.IsWatchingOnlyWallet() {
+		return nil, errors.New("wallet unavailable")
+	}
+	ok, err := w.VerifySeedForWallet(input.Seed, input.Passphrase)
+	if err != nil || !ok {
+		return nil, errors.New("could not verify seed backup")
+	}
+	return map[string]bool{"verified": true}, nil
 }
 
 func (s *Service) getSeed(params json.RawMessage) (string, error) {
