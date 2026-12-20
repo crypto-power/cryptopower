@@ -1,3 +1,4 @@
+import 'exchange_wallets.dart';
 import 'trade_views.dart';
 import 'setup_views.dart';
 import 'ui_session.dart';
@@ -18,50 +19,99 @@ class FeatureIntro extends StatelessWidget {
     this.action, {
     super.key,
     this.onPressed,
+    this.centered = false,
+    this.fillHeight = false,
   });
   final Widget image;
+  final bool centered, fillHeight;
   final String title, text, action;
   final VoidCallback? onPressed;
   @override
-  Widget build(BuildContext context) => Center(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                image,
-                const SizedBox(height: 24),
-                Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w600,
-                  ),
+  Widget build(BuildContext context) {
+    final align = centered ? TextAlign.center : TextAlign.start;
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Center(child: image),
+        const SizedBox(height: 30),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: fillHeight ? 26 : 0),
+          child: Text(
+            title,
+            textAlign: align,
+            style: TextStyle(
+              fontSize: centered ? 20 : 24,
+              height: 1.2,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0,
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
+        Text(
+          text,
+          textAlign: align,
+          style: TextStyle(
+            fontSize: 16,
+            height: 1.2,
+            letterSpacing: 0,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+    final button = SizedBox(
+      height: 41,
+      width: double.infinity,
+      child: FilledButton(onPressed: onPressed, child: Text(action)),
+    );
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 560,
+              minHeight: fillHeight ? box.maxHeight : 0,
+            ),
+            child: Card(
+              margin: EdgeInsets.fromLTRB(
+                fillHeight ? 26 : 10,
+                fillHeight ? 6 : 0,
+                fillHeight ? 26 : 10,
+                fillHeight ? 26 : 0,
+              ),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  24,
+                  fillHeight ? 24 : 54,
+                  24,
+                  fillHeight ? 24 : 30,
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  text,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 16,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    content,
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        fillHeight ? 0 : 15,
+                        centered ? 30 : 50,
+                        fillHeight ? 0 : 15,
+                        0,
+                      ),
+                      child: button,
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 24),
-                FilledButton(onPressed: onPressed, child: Text(action)),
-              ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class FeatureTabs extends StatelessWidget {
@@ -90,17 +140,26 @@ class FeatureTabs extends StatelessWidget {
 }
 
 class Governance extends StatelessWidget {
-  const Governance({super.key});
+  const Governance({super.key, this.backend});
+  final WalletBackend? backend;
   @override
   Widget build(BuildContext context) => FeatureIntro(
     gioImage('ic_governance_active', 150),
     'How does Governance Work?',
     'The Decred community can participate in proposal discussions for new initiatives and request funding for these initiatives. Decred stakeholders can vote if these proposals should be approved and paid for by the Decred Treasury.\n\nWould you like to fetch and view the proposals?',
-    'Fetch proposals',
-    onPressed: () => openPage(
-      context,
-      const Scaffold(appBar: null, body: SafeArea(child: GovernanceTabs())),
-    ),
+    PreviewScope.of(context) == null
+        ? 'Enable Governance API in settings'
+        : 'Fetch proposals',
+    fillHeight: true,
+    onPressed: PreviewScope.of(context) == null
+        ? () => openPage(context, AppSettings(backend: backend))
+        : () => openPage(
+            context,
+            const Scaffold(
+              appBar: null,
+              body: SafeArea(child: GovernanceTabs()),
+            ),
+          ),
   );
 }
 
@@ -205,37 +264,45 @@ Widget choice(List<String> values) => DropdownButtonFormField<String>(
 );
 
 class Trade extends StatelessWidget {
-  const Trade({super.key});
+  const Trade({super.key, this.backend});
+  final WalletBackend? backend;
   @override
   Widget build(BuildContext context) => FeatureTabs({
-    'DCRDEX': FeatureIntro(
-      gioImage('logo_dcrdex', 100),
-      'What is Decred Decentralized Exchange?',
-      'The Decred Decentralized Exchange (DEX) is a system that enables exchange of different types of blockchain assets via a familiar market-based API. DEX uses atomic swap technology to match trading parties and facilitates price discovery while communicating swap details.',
-      'Start trading',
-      onPressed: () {
-        final server = PreviewScope.of(context)?.read('server') ?? '';
-        openPage(
-          context,
-          server.isEmpty
-              ? const DexSetup()
-              : DexMarket(server: server, pair: 'DCR/BTC'),
-        );
-      },
-    ),
-    'Centralized Exchange': FeatureIntro(
-      gioImage('ic_trade_exchange', 100),
-      'What is Centralized Exchange?',
-      'The Centralized Exchange(CEX) is a system that enables exchange of currency using secure third-party providers. This system of exchange is simple, quick, and secure.\n\nWould you like to trade on CEX?',
-      'Start trading',
-      onPressed: () => openPage(context, const ExchangeOrder()),
-    ),
+    'DCRDEX': dex(context),
+    'Centralized Exchange': centralized(context, backend: backend),
     'Trade History': PreviewScope.of(context) != null
         ? const TradeHistory()
         : const FilteredList([
             'All servers',
-          ], message: 'Orders you create will be shown here.'),
+          ], message: 'Trade history unavailable.'),
   });
+
+  static Widget dex(BuildContext context) => FeatureIntro(
+    gioImage('logo_dcrdex', 100),
+    'What is Decred Decentralized Exchange?',
+    'The Decred Decentralized Exchange (DEX) is a system that enables exchange of different types of blockchain assets via a familiar market-based API. DEX uses atomic swap technology to match trading parties and facilitates price discovery while communicating swap details.',
+    'Start Trading',
+    onPressed: () {
+      final server = PreviewScope.of(context)?.read('server') ?? '';
+      openPage(
+        context,
+        server.isEmpty
+            ? const DexSetup()
+            : DexMarket(server: server, pair: 'DCR/BTC'),
+      );
+    },
+  );
+  static Widget centralized(
+    BuildContext context, {
+    WalletBackend? backend,
+  }) => FeatureIntro(
+    gioImage('ic_trade_exchange', 100),
+    'What is Centralized Exchange?',
+    'The Centralized Exchange(CEX) is a system that enables exchange of currency using secure third-party providers. This system of exchange is simple, quick, and secure.\n\nWould you like to trade on CEX?',
+    'Start Trading',
+    centered: true,
+    onPressed: () => openPage(context, ExchangeOrder(backend: backend)),
+  );
 }
 
 class DexSetup extends StatelessWidget {
@@ -333,79 +400,160 @@ class DexSetup extends StatelessWidget {
 }
 
 class ExchangeOrder extends StatelessWidget {
-  const ExchangeOrder({super.key});
+  const ExchangeOrder({super.key, this.backend});
+  final WalletBackend? backend;
   @override
   Widget build(BuildContext context) => PreviewScope.of(context) != null
       ? const ExchangeForm()
       : PageList('Centralized Exchange', [
           Group('Create order', [
-            valueRow('Exchange'),
-            for (final label in ['From', 'To'])
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: TextField(
-                  enabled: false,
-                  decoration: InputDecoration(
-                    labelText: label,
-                    hintText: '0.00',
-                  ),
-                ),
+            if (backend != null) ExchangeWallets(backend: backend!),
+            const ListTile(
+              title: Text('Exchange rate'),
+              subtitle: Text(
+                'Rates, order submission and scheduling are unavailable.',
               ),
-            valueRow('Exchange rate'),
+            ),
           ]),
-          Group('', [
-            for (final (name, dialog) in [
-              ('Settings', OrderDialogs.settings),
-              ('Order scheduler', OrderDialogs.scheduler),
-            ])
-              ListTile(
-                title: Text(name),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => showDialog<void>(
-                  context: context,
-                  builder: (_) => dialog(),
-                ),
-              ),
-          ]),
-          const ApiSettingsButton('Exchange'),
         ]);
 }
 
 class MixerIntro extends StatelessWidget {
-  const MixerIntro({super.key});
+  const MixerIntro({super.key, this.backend, this.walletId});
+  final WalletBackend? backend;
+  final int? walletId;
+  @override
+  Widget build(BuildContext context) {
+    final mobile = MediaQuery.sizeOf(context).width <= 600;
+    final gap = SizedBox(height: mobile ? 32 : 24);
+    final scale = mobile ? 0.8 : 1.0;
+    return _MixerSurface(
+      title: 'StakeShuffle',
+      children: [
+        gap,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              gioImage('ic_tx_fingerprint', 48 * scale),
+              const SizedBox(width: 5),
+              gioImage('ic_arrow_fwd', 24 * scale),
+              gioImage('ic_mixer', 120 * scale),
+              gioImage('ic_arrow_fwd', 24 * scale),
+              const SizedBox(width: 5),
+              gioImage('ic_transactions', 48 * scale),
+            ],
+          ),
+        ),
+        gap,
+        Text(
+          'How does StakeShuffle++ mixer enhance your privacy?',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            fontSize: mobile ? 12 : 20,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'The Shuffle++ mixer can mix your DCR through CoinJoin transactions.\nUsing mixed DCR protects you from exposing your financial activities to the public (e.g. how much you own, who pays you).',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: mobile ? 12 : 16,
+            height: 1.2,
+            letterSpacing: 0,
+          ),
+        ),
+        gap,
+        FilledButton(
+          onPressed: () => openPage(
+            context,
+            MixerSetup(backend: backend, walletId: walletId),
+          ),
+          child: const Text('Set up mixer for this wallet'),
+        ),
+      ],
+    );
+  }
+}
+
+class _MixerSurface extends StatelessWidget {
+  const _MixerSurface({required this.title, required this.children});
+  final String title;
+  final List<Widget> children;
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('StakeShuffle')),
-    body: FeatureIntro(
-      FittedBox(
-        child: Row(
-          children: [
-            gioImage('ic_tx_fingerprint', 72),
-            gioImage('ic_arrow_fwd'),
-            gioImage('ic_mixer', 120),
-            gioImage('ic_arrow_fwd'),
-            gioImage('ic_transactions', 72),
-          ],
+    body: SafeArea(
+      child: SingleChildScrollView(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (Navigator.canPop(context))
+                          const SizedBox(
+                            height: 24,
+                            width: 24,
+                            child: CloseButton(),
+                          ),
+                      ],
+                    ),
+                    ...children,
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
       ),
-      'How does StakeShuffle++ mixer enhance your privacy?',
-      'The Shuffle++ mixer can mix your DCR through CoinJoin transactions.\n\nUsing mixed DCR protects you from exposing your financial activities to the public (e.g. how much you own, who pays you).',
-      'Set up mixer for this wallet',
-      onPressed: () => openPage(context, const MixerSetup()),
     ),
   );
 }
 
 class MixerSetup extends StatelessWidget {
-  const MixerSetup({super.key});
+  const MixerSetup({super.key, this.backend, this.walletId});
+  final WalletBackend? backend;
+  final int? walletId;
   @override
-  Widget build(BuildContext context) => PageList('Mixer Setup', [
-    const Text(
-      'Two dedicated accounts will be set up to use the mixer:\n • Mixed account will be the outbound spending account.\n • Unmixed account will be the inbound receiving.',
-    ),
-    const SizedBox(height: 20),
-    Group('', [
+  Widget build(BuildContext context) => _MixerSurface(
+    title: 'Mixer Setup',
+    children: [
+      for (final note in const [
+        'Two dedicated accounts will be set up to use the mixer:',
+        '• Mixed account will be the outbound spending account.',
+        '• Unmixed account will be the inbound receiving.',
+      ])
+        Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: Text(
+            note,
+            style: const TextStyle(fontSize: 14, height: 1.2, letterSpacing: 0),
+          ),
+        ),
+      const SizedBox(height: 40),
+      const Divider(height: 1),
+      const SizedBox(height: 14),
       ListTile(
+        contentPadding: EdgeInsets.zero,
+        trailing: const Icon(Icons.arrow_forward),
         title: const GioLabel('Auto Setup'),
         subtitle: const GioLabel(
           'Create and setup the needed accounts for you.',
@@ -419,35 +567,61 @@ class MixerSetup extends StatelessWidget {
         subtitle: const GioLabel(
           'For wallets that have enabled privacy before.',
         ),
-        trailing: const Icon(Icons.chevron_right),
+        contentPadding: EdgeInsets.zero,
+        trailing: const Icon(Icons.arrow_forward),
         onTap: () => openPage(
           context,
           PreviewScope.of(context) != null
               ? const ManualMixer()
-              : PageList('Manual Setup', [
-                  Group('', [
-                    valueRow('Mixed account'),
-                    valueRow('Unmixed account'),
-                  ]),
-                  const Text(
-                    'Account Selection Warning',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xffd34a21),
-                    ),
-                  ),
-                  const Text(
-                    'Make sure to select the corresponding accounts to the previous setup. Failing to do so could damage wallet privacy.',
-                  ),
-                  const FilledButton(
-                    onPressed: null,
-                    child: GioLabel('Set up'),
-                  ),
-                ]),
+              : WalletMixerAccounts(backend: backend, walletId: walletId),
         ),
       ),
-    ]),
-  ]);
+    ],
+  );
+}
+
+class WalletMixerAccounts extends StatefulWidget {
+  const WalletMixerAccounts({
+    super.key,
+    required this.backend,
+    required this.walletId,
+  });
+  final WalletBackend? backend;
+  final int? walletId;
+  @override
+  State<WalletMixerAccounts> createState() => _WalletMixerAccountsState();
+}
+
+class _WalletMixerAccountsState extends State<WalletMixerAccounts> {
+  late final response = widget.backend?.call('accounts', {
+    'walletId': widget.walletId,
+  });
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: response,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.waiting) {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
+      if (!snapshot.hasData) {
+        return const PageList('Manual Setup', [
+          Text('Wallet accounts unavailable.'),
+        ]);
+      }
+      final accounts = (snapshot.data!['accounts'] as List)
+          .cast<Map<String, dynamic>>();
+      final names = [
+        for (final entry in accounts)
+          if (entry['canSendReceive'] == true) entry['name'] as String,
+      ];
+      if (names.length < 2) {
+        return const PageList('Manual Setup', [
+          Text('Two different accounts are required.'),
+        ]);
+      }
+      return ManualMixer(accounts: names);
+    },
+  );
 }
 
 class Staking extends StatelessWidget {
@@ -618,62 +792,90 @@ class _MessageState extends State<MessagePage> {
     return Form(
       child: Builder(
         builder: (context) => PageList(tool.title, [
-          Text(tool.note),
-          for (final field in tool.fields)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: TextFormField(
-                enabled: !busy,
-                maxLines: field == 'Message' ? 4 : 1,
-                autocorrect: false,
-                decoration: InputDecoration(labelText: field),
-                onChanged: (value) => setState(() {
-                  result = null;
-                  fields[field.toLowerCase()] = value;
-                }),
-              ),
-            ),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 12,
-            children: [
-              OutlinedButton(
-                onPressed: busy
-                    ? null
-                    : () {
-                        Form.of(context).reset();
-                        setState(() {
-                          fields.clear();
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    tool.note,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  for (final field in tool.fields)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: TextFormField(
+                        enabled: !busy,
+                        maxLines: field == 'Message' ? null : 1,
+                        minLines: 1,
+                        autocorrect: false,
+                        decoration: InputDecoration(
+                          hintText: field,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 12,
+                          ),
+                        ),
+                        onChanged: (value) => setState(() {
                           result = null;
-                        });
-                      },
-                child: Text(
-                  tool == MessageTool.validate ? 'Clear' : 'Clear all',
-                ),
-              ),
-              FilledButton(
-                onPressed:
-                    busy ||
-                        widget.backend == null ||
-                        tool.fields.any(
-                          (name) =>
-                              (fields[name.toLowerCase()] ?? '').trim().isEmpty,
-                        )
-                    ? null
-                    : submit,
-                child: Text(
-                  tool == MessageTool.validate ? 'Validate' : tool.title,
-                ),
-              ),
-            ],
-          ),
-          if (result != null)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: SelectableText(result!),
+                          fields[field.toLowerCase()] = value;
+                        }),
+                      ),
+                    ),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 12,
+                    children: [
+                      TextButton(
+                        onPressed: busy
+                            ? null
+                            : () {
+                                Form.of(context).reset();
+                                setState(() {
+                                  fields.clear();
+                                  result = null;
+                                });
+                              },
+                        child: Text(
+                          tool == MessageTool.validate ? 'Clear' : 'Clear all',
+                        ),
+                      ),
+                      FilledButton(
+                        onPressed:
+                            busy ||
+                                widget.backend == null ||
+                                tool.fields.any(
+                                  (name) => (fields[name.toLowerCase()] ?? '')
+                                      .trim()
+                                      .isEmpty,
+                                )
+                            ? null
+                            : submit,
+                        child: Text(
+                          tool == MessageTool.validate
+                              ? 'Validate'
+                              : tool.title,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (result != null)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: SelectableText(result!),
+                      ),
+                    ),
+                ],
               ),
             ),
+          ),
         ]),
       ),
     );

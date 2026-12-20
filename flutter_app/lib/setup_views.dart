@@ -182,16 +182,21 @@ class _DexWizardState extends State<DexWizard> {
 }
 
 class ManualMixer extends StatefulWidget {
-  const ManualMixer({super.key});
+  const ManualMixer({
+    super.key,
+    this.accounts = const ['Mixed', 'Unmixed', 'Savings'],
+  });
+  final List<String> accounts;
   @override
   State<ManualMixer> createState() => _ManualMixerState();
 }
 
 class _ManualMixerState extends State<ManualMixer> {
-  String mixed = 'Mixed', unmixed = 'Unmixed';
+  late String mixed = widget.accounts.first, unmixed = widget.accounts[1];
   @override
   Widget build(BuildContext context) {
-    const accounts = ['Mixed', 'Unmixed', 'Savings'];
+    final accounts = widget.accounts;
+    final available = PreviewScope.of(context) != null;
     return PageList('Manual Setup', [
       picker(
         'Mixed account',
@@ -215,9 +220,13 @@ class _ManualMixerState extends State<ManualMixer> {
       const Text(
         'Make sure to select the corresponding accounts to the previous setup. Failing to do so could damage wallet privacy.',
       ),
+      if (!available)
+        const Text(
+          'Mixing is unavailable. The selected accounts will not be changed.',
+        ),
       if (mixed == unmixed) const Text('Select two different accounts.'),
       FilledButton(
-        onPressed: mixed == unmixed
+        onPressed: !available || mixed == unmixed
             ? null
             : () => setupMixer(context, mixed, unmixed),
         child: const Text('Set up'),

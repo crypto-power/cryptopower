@@ -1,0 +1,113 @@
+package page
+
+import (
+	"context"
+	"gioui.org/gpu/headless"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"github.com/crypto-power/cryptopower/libwallet"
+	"github.com/crypto-power/cryptopower/libwallet/utils"
+	"github.com/crypto-power/cryptopower/ui/assets"
+	"github.com/crypto-power/cryptopower/ui/cryptomaterial"
+	"github.com/crypto-power/cryptopower/ui/load"
+	"github.com/crypto-power/cryptopower/ui/page/components"
+	"github.com/crypto-power/cryptopower/ui/page/dcrdex"
+	"github.com/crypto-power/cryptopower/ui/page/exchange"
+	"github.com/crypto-power/cryptopower/ui/page/governance"
+	"github.com/crypto-power/cryptopower/ui/page/privacy"
+	"github.com/crypto-power/cryptopower/ui/page/security"
+	"github.com/crypto-power/cryptopower/ui/page/settings"
+	"golang.org/x/text/language"
+	"golang.org/x/text/message"
+	"image"
+	"image/png"
+	"os"
+	"runtime/debug"
+	"testing"
+	"time"
+)
+
+func TestCapture(t *testing.T) {
+	size := image.Pt(390, 844)
+	win, err := headless.NewWindow(size.X, size.Y)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer win.Release()
+	dir := t.TempDir()
+	cfg, _ := load.AppConfigFromFile(dir + "/config.json")
+	a, err := load.StartApp("—", time.Time{}, "", cfg, func(n utils.NetworkType) (*libwallet.AssetsManager, error) {
+		return libwallet.NewAssetsManager(dir, dir, n, "")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.AssetsManager.Shutdown()
+	m := unit.Metric{PxPerDp: 1, PxPerSp: 1}
+	a.SetCurrentAppWidth(size.X, m)
+	l := &load.Load{AppInfo: a, Theme: cryptomaterial.NewTheme(assets.FontCollection(), assets.DecredIcons, false), Printer: message.NewPrinter(language.English)}
+	// Advance logical time beyond Gio's 500ms transition without relying on
+	// renderer speed or a wall clock delay.
+	now := time.Unix(1, 0)
+	render := func(name string, fn func(layout.Context) layout.Dimensions) {
+		t.Helper()
+		defer func() {
+			if e := recover(); e != nil {
+				t.Errorf("%s: %v\n%s", name, e, debug.Stack())
+			}
+		}()
+		for i := 0; i < 5; i++ {
+			now = now.Add(time.Second)
+			ops := new(op.Ops)
+			gtx := layout.Context{Ops: ops, Now: now, Constraints: layout.Exact(size), Metric: m}
+			paint.Fill(ops, l.Theme.Color.Gray4)
+			fn(gtx)
+			if err := win.Frame(ops); err != nil {
+				t.Fatal(err)
+			}
+		}
+		img := image.NewRGBA(image.Rectangle{Max: size})
+		if err := win.Screenshot(img); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create("../../refs/" + name + ".png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, img); err != nil {
+			t.Fatal(err)
+		}
+		t.Log(name)
+	}
+	sp := NewStartPage(context.Background(), l).(*startPage)
+	sp.loading = false
+	sp.displayStartPage = false
+	render("01-onboarding", sp.Layout)
+	sp.introductionSlider.NextSlide()
+	render("02-platform", sp.Layout)
+	sp.introductionSlider.NextSlide()
+	render("03-exchange", sp.Layout)
+	sp.currentPageIndex = 1
+	render("04-setup", sp.Layout)
+	sp.currentPageIndex = -1
+	render("05-welcome", sp.Layout)
+	create := components.NewCreateWallet(l, nil)
+	create.OnNavigatedTo()
+	render("06-add", create.Layout)
+	render("18-cex", exchange.NewCreateOrderPage(l).Layout)
+	render("38-sign", security.NewSignMessagePage(l, nil).Layout)
+	render("52-restore", components.NewRestorePage(l, "", utils.DCRWalletAsset, nil).Layout)
+	render("15-governance", governance.NewGovernancePage(l, nil).Layout)
+	render("17-trade", dcrdex.NewDEXPage(l).Layout)
+	render("19-settings", settings.NewAppSettingsPage(l).Layout)
+	render("24-setup", privacy.NewSetupMixerAccountsPage(l, nil).Layout)
+	render("20-help", settings.NewHelpPage(l).Layout)
+	render("21-about", settings.NewAboutPage(l).Layout)
+	render("28-license", settings.NewLicensePage(l).Layout)
+	render("23-mixer", privacy.NewSetupPrivacyPage(l, nil).Layout)
+	render("26-verify", security.NewVerifyMessagePage(l, nil).Layout)
+	render("39-validate", security.NewValidateAddressPage(l, nil).Layout)
+}

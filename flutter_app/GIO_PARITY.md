@@ -4,6 +4,43 @@ The reference is the Gio application at `8c4ca8b6`. The Flutter app is in
 `flutter_app/` on the merged Flutter base `05f59398`. The repository root
 still contains the separate Flutter starter project.
 
+## Wallet data in the normal app
+
+The regular entry point uses the existing wallet interface. Staking shows
+balances per account and opens the staking filter in transaction history.
+Ticket purchases do not indicate whether a ticket is currently live.
+Manual mixer setup offers eligible account names. Exchange selectors use
+open wallets, exclude watch-only sources and require different assets.
+Settings reads the network and startup protection from wallet status.
+The theme and language controls update the current session.
+
+No API was added. The UI cannot request rates, submit orders, cast votes,
+mix funds or purchase tickets. The separate preview demonstrates those
+screens without sending anything.
+
+## Compare against Gio
+
+With the Flutter dependencies installed, run the following from
+`flutter_app/` on a Mac with Go, Metal and the pinned Git revision available.
+
+```sh
+bash tool/compare_gio.sh
+```
+
+The script exports the pinned Gio commit to a temporary directory. It
+installs a test harness there, uses the example config and an empty wallet
+directory, and renders 19 light-theme pages at 390 × 844 with Gio's headless
+renderer. It also renders the Flutter pages and writes a self-contained
+side-by-side report to `build/gio-comparison.html`. For embedded routes,
+the comparison uses isolated page bodies to avoid counting navigation twice.
+Run with `--strict` to exit with a failure for any changed pixel.
+
+The report measures all differing pixels including text smoothing. It also
+reports mean absolute RGB channel error. It does not use tolerances, scale
+images or mask text. An empty wallet cannot represent the populated views.
+The License page retains CryptoPower's copyright notice, which differs
+from the older notice in the Gio UI.
+
 ## Preview the screens
 
 Run `flutter run -t tool/ui_preview.dart` from `flutter_app/` on a configured
@@ -60,17 +97,14 @@ Run `go test ./flutterbridge` from the repository root.
 | Gio source under ui/page | Flutter implementation | Remaining work |
 | --- | --- | --- |
 | start_page, components, root | main.dart, gio_shell.dart, wallet_list.dart | Live market data, aggregate balances, migration service and desktop spacing |
-| wallet, accounts, transaction | main.dart, wallet_screens.dart | Search and category filters cover loaded rows only. Export needs a service implementation |
+| wallet, accounts, transaction | main.dart, wallet_screens.dart | Search, categories and CSV preview use loaded rows. File export is unavailable |
 | send, receive | wallet_screens.dart, gio_details.dart | Review only for additional recipients. Coin selection and advanced fees still need service support |
 | seedbackup, security | seed_backup.dart, gio_features.dart, flutterbridge/service.go | Hex restore is preview only. Signing uses the existing wallet ownership check |
-| staking, privacy | gio_features.dart, setup_views.dart, tool/staking_preview.dart | Live VSP, tickets and mixer operations |
+| staking, privacy | staking_activity.dart, gio_features.dart, setup_views.dart | Live VSP, tickets and mixer operations |
 | governance | governance_views.dart, gio_details.dart | Live proposal data, votes, consensus and treasury services |
-| exchange, dcrdex | trade_views.dart, setup_views.dart | Server discovery, rates, order book, orders, bonding and scheduling |
+| exchange, dcrdex | exchange_wallets.dart, trade_views.dart, setup_views.dart | Server discovery, rates, order book, orders, bonding and scheduling |
 | settings | gio_settings.dart, wallet_screens.dart | Persisted settings, privacy APIs, logging, network selection and full translations |
 
-The source comparison covers the page structure, control labels, shared
-colors, card and button dimensions, and responsive overview layout. The
-capture tests compare two Flutter runs. They cannot establish a pixel match
-to Gio. Localization is partial, and several previews use simplified data,
-fixed sample credentials or confirmation dialogs. Native integration and
-physical device comparisons are outside the scope of these UI changes.
+The comparison shows remaining differences in text, controls, spacing
+and content. Routes without Gio captures, desktop and dark-mode comparisons,
+physical-device testing and full localization remain unverified.

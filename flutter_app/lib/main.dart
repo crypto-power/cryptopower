@@ -1,4 +1,5 @@
 import 'trade_views.dart';
+import 'recovery_entry.dart';
 import 'ui_session.dart';
 import 'gio_preferences.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import 'gio_features.dart';
 import 'gio_settings.dart';
 
 part 'wallet_list.dart';
+part 'staking_activity.dart';
 
 const _pageBackground = Color(0xFFF3F5F6);
 const _navy = Color(0xFF091440);
@@ -144,14 +146,18 @@ class CryptopowerApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Cryptopower',
-      builder: (context, child) => DisplayPreferences(child: child!),
-      debugShowCheckedModeBanner: false,
-      themeMode: themeMode,
-      darkTheme: _theme(true),
-      theme: _theme(false),
-      home: home ?? OnboardingScreen(backend: backend),
+    return DisplayPreferences(
+      child: Builder(
+        builder: (context) => MaterialApp(
+          title: 'Cryptopower',
+
+          debugShowCheckedModeBanner: false,
+          themeMode: DisplayPreferences.of(context)?.theme ?? themeMode,
+          darkTheme: _theme(true),
+          theme: _theme(false),
+          home: home ?? OnboardingScreen(backend: backend),
+        ),
+      ),
     );
   }
 }
@@ -194,7 +200,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         curve: Curves.easeOut,
       );
     } else {
-      Navigator.of(context).pushReplacement(
+      Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => SetupTypeScreen(backend: widget.backend),
         ),
@@ -203,7 +209,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   void _skip() {
-    Navigator.of(context).pushReplacement(
+    Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => SetupTypeScreen(backend: widget.backend),
       ),
@@ -218,109 +224,151 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final wide = size.width >= 600;
+    final mobile = MediaQuery.sizeOf(context).width <= 600;
+    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: PageView.builder(
-                controller: _controller,
-                onPageChanged: (index) => setState(() => _page = index),
-                itemCount: _pages.length,
-                itemBuilder: (context, index) {
-                  final page = _pages[index];
-                  return Padding(
-                    padding: EdgeInsets.symmetric(horizontal: wide ? 80 : 24),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final short = box.maxHeight < 540;
+            final gap = short
+                ? 20.0
+                : mobile
+                ? 64.0
+                : 24.0;
+            final imageHeight = short ? 125.0 : 172.0;
+            final pageHeight =
+                imageHeight +
+                gap +
+                14 +
+                (mobile ? 60 : 80) * scale +
+                (box.maxWidth < 370 || scale > 1 ? 48 * scale : 0);
+            final next = FilledButton(
+              style: FilledButton.styleFrom(
+                minimumSize: Size(0, mobile ? 45 : 51),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                textStyle: const TextStyle(
+                  fontFamily: 'Source Sans 3',
+                  fontSize: 16,
+                ),
+              ),
+              onPressed: _next,
+              child: GioLabel(_page == 2 ? 'Get Started' : 'Next'),
+            );
+            return SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: box.maxHeight),
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
                     child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Spacer(),
                         SizedBox(
-                          height: (size.height * .40).clamp(
-                            60.0,
-                            wide ? 330.0 : 290.0,
-                          ),
-                          child: Center(
-                            child: Image.asset(
-                              page.asset,
-                              height: wide ? 300 : 255,
-                              fit: BoxFit.contain,
-                            ),
+                          height: pageHeight,
+                          child: PageView.builder(
+                            controller: _controller,
+                            onPageChanged: (index) =>
+                                setState(() => _page = index),
+                            itemCount: _pages.length,
+                            itemBuilder: (context, index) {
+                              final page = _pages[index];
+                              return Column(
+                                children: [
+                                  Image.asset(
+                                    page.asset,
+                                    width: 280,
+                                    height: imageHeight,
+                                    fit: BoxFit.fill,
+                                  ),
+                                  SizedBox(height: gap),
+                                  Flexible(
+                                    child: SingleChildScrollView(
+                                      child: Column(
+                                        children: [
+                                          Text(
+                                            page.title,
+                                            textAlign: TextAlign.center,
+                                            style: const TextStyle(
+                                              fontSize: 32,
+                                              height: 1.25,
+                                              fontWeight: FontWeight.bold,
+                                              letterSpacing: 0,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 14),
+                                          Text(
+                                            page.subtitle,
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              fontSize: mobile ? 14 : 16,
+                                              height: 1.28,
+                                              letterSpacing: 0,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
                           ),
                         ),
                         const SizedBox(height: 24),
-                        Text(
-                          page.title,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.headlineMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 14),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 520),
-                          child: Text(
-                            page.subtitle,
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                        ),
-                        const Spacer(),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
-                          children: List.generate(
-                            _pages.length,
-                            (dot) => AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              margin: const EdgeInsets.symmetric(horizontal: 5),
-                              width: 12,
-                              height: 12,
-                              decoration: BoxDecoration(
-                                color: dot == _page
-                                    ? _primary
-                                    : const Color(0xFFD1D6E3),
-                                shape: BoxShape.circle,
+                          children: [
+                            for (int dot = 0; dot < _pages.length; dot++)
+                              Container(
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                ),
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: dot == _page
+                                      ? colors.primary
+                                      : const Color(0xffc4cbd2),
+                                ),
                               ),
-                            ),
-                          ),
+                          ],
                         ),
-                        const SizedBox(height: 28),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-              child: _page == _pages.length - 1
-                  ? SizedBox(
-                      width: double.infinity,
-                      height: 48,
-                      child: FilledButton(
-                        onPressed: _next,
-                        child: const GioLabel('Get Started'),
-                      ),
-                    )
-                  : Row(
-                      children: [
-                        TextButton(
-                          onPressed: _skip,
-                          child: const GioLabel('Skip'),
-                        ),
-                        const Spacer(),
                         SizedBox(
-                          width: 120,
-                          height: 48,
-                          child: FilledButton(
-                            onPressed: _next,
-                            child: Text(translate(context, 'Next')),
+                          height: short
+                              ? 24
+                              : mobile
+                              ? 99
+                              : 35,
+                        ),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: mobile ? 340 : 420,
                           ),
+                          child: _page == 2
+                              ? SizedBox(width: double.infinity, child: next)
+                              : Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    TextButton(
+                                      onPressed: _skip,
+                                      child: const GioLabel('Skip'),
+                                    ),
+                                    next,
+                                  ],
+                                ),
                         ),
                       ],
                     ),
-            ),
-          ],
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -363,71 +411,102 @@ class _SetupTypeScreenState extends State<SetupTypeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Back',
-          onPressed: () => Navigator.of(context).maybePop(),
-          icon: const Icon(Icons.arrow_back),
-        ),
-        titleSpacing: 0,
-        title: Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            Text(
-              translate(context, 'Language'),
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(width: 12),
-            Container(
-              margin: const EdgeInsets.only(right: 16),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const LanguageMenu(),
-            ),
-          ],
-        ),
-      ),
       body: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-          child: ListView(
-            children: [
-              Text(
-                translate(context, 'Choose a setup type'),
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 28),
-              _SetupChoice(
-                title: 'Recommended',
-                description:
-                    'Use the most common settings. Recommended for most users.',
-                selected: _recommended,
-                onTap: () => setState(() => _recommended = true),
-              ),
-              const SizedBox(height: 18),
-              _SetupChoice(
-                title: 'Advanced',
-                description:
-                    'Allow to customize all settings. Recommended for advanced users.',
-                selected: !_recommended,
-                onTap: () => setState(() => _recommended = false),
-              ),
-              const SizedBox(height: 24),
-              SizedBox(
-                height: 52,
-                child: FilledButton(
-                  onPressed: _continue,
-                  child: Text(translate(context, 'Next')),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: LayoutBuilder(
+                builder: (context, box) => SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(12, 58, 12, 58),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: (box.maxHeight - 116).clamp(
+                        0,
+                        double.infinity,
+                      ),
+                    ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              translate(context, 'Choose a setup type'),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 38),
+                            _SetupChoice(
+                              title: 'Recommended',
+                              description:
+                                  'Use the most common settings. Recommended for most users.',
+                              selected: _recommended,
+                              onTap: () => setState(() => _recommended = true),
+                            ),
+                            const SizedBox(height: 18),
+                            _SetupChoice(
+                              title: 'Advanced',
+                              description:
+                                  'Allow to customize all settings. Recommended for advanced users.',
+                              selected: !_recommended,
+                              onTap: () => setState(() => _recommended = false),
+                            ),
+                            SizedBox(height: box.maxHeight > 680 ? 103 : 20),
+                            SizedBox(
+                              width: double.infinity,
+                              height: 45,
+                              child: FilledButton(
+                                onPressed: _continue,
+                                child: const GioLabel('Next'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ],
-          ),
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: Row(
+                children: [
+                  const SizedBox(width: 8),
+                  const BackButton(),
+                  const Spacer(),
+                  Flexible(
+                    child: Text(
+                      translate(context, 'Language'),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    width: 120,
+                    height: 40,
+                    margin: const EdgeInsets.all(10),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: colors.outlineVariant,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const LanguageMenu(),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -453,10 +532,10 @@ class _SetupChoice extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
       child: Container(
-        constraints: const BoxConstraints(minHeight: 132),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+        constraints: const BoxConstraints(minHeight: 116),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
+          color: Colors.transparent,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: selected ? _primary : Colors.transparent,
@@ -473,13 +552,17 @@ class _SetupChoice extends StatelessWidget {
                   child: Text(
                     translate(context, title),
                     style: const TextStyle(
-                      fontSize: 21,
+                      fontSize: 20,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.info, color: _primary, size: 20),
+                  icon: Icon(
+                    Icons.info,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    size: 20,
+                  ),
                   tooltip: 'About $title',
                   onPressed: () => showDialog<void>(
                     context: context,
@@ -501,11 +584,15 @@ class _SetupChoice extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 3),
             Text(
               translate(context, description),
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 16),
+              style: const TextStyle(
+                fontSize: 16,
+                height: 1.15,
+                letterSpacing: 0,
+              ),
             ),
           ],
         ),
@@ -600,126 +687,138 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Back',
-          onPressed: () => Navigator.maybePop(context),
-          icon: const Icon(Icons.arrow_back),
-        ),
-      ),
       body: SafeArea(
-        top: false,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: constraints.maxHeight - 36,
-                ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 440),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 120,
-                          height: 120,
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(14),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x26000000),
-                                blurRadius: 4,
-                                offset: Offset(0, 2),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final mobile = constraints.maxWidth <= 600;
+                  final compact =
+                      constraints.maxHeight < 624 ||
+                      _wallets.isNotEmpty ||
+                      _backendError != null;
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 48,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: (constraints.maxHeight - 96).clamp(
+                          0,
+                          double.infinity,
+                        ),
+                      ),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 440),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Image.asset(
+                                'assets/appicon.png',
+                                width: 150,
+                                height: 150,
+                                semanticLabel: 'Cryptopower logo',
+                              ),
+                              const SizedBox(height: 24),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  'CRYPTOPOWER',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: mobile ? 36 : 60,
+                                    height: 1.25,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              Text(
+                                _network,
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w500,
+                                  height: 1.25,
+                                ),
+                              ),
+                              if (_backendError != null) ...[
+                                const SizedBox(height: 12),
+                                Text(
+                                  'Wallet backend unavailable: $_backendError',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 24),
+                              Text(
+                                translate(
+                                  context,
+                                  'Welcome to Cryptopower Wallet.',
+                                ),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: mobile ? 18 : 24,
+                                  height: 1.25,
+                                ),
+                              ),
+                              if (_wallets.isNotEmpty) ...[
+                                const SizedBox(height: 24),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    'Your wallets',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium
+                                        ?.copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                for (final wallet in _wallets)
+                                  Card(
+                                    child: ListTile(
+                                      title: Text(
+                                        wallet['name'] as String? ?? 'Wallet',
+                                      ),
+                                      subtitle: Text(
+                                        '${wallet['asset'] as String? ?? ''}'
+                                        '${wallet['watchOnly'] == true ? ' · Watch-only' : ''}',
+                                      ),
+                                      trailing: const Icon(Icons.chevron_right),
+                                      onTap: () => _openExistingWallet(wallet),
+                                    ),
+                                  ),
+                              ],
+                              SizedBox(
+                                height: compact
+                                    ? 16
+                                    : mobile
+                                    ? 268
+                                    : 100,
+                              ),
+                              SizedBox(
+                                width: 350,
+                                height: 41,
+                                child: FilledButton(
+                                  onPressed: () => _showWalletOptions(context),
+                                  child: const GioLabel('Add wallet'),
+                                ),
                               ),
                             ],
                           ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: Image.asset(
-                              'assets/appicon.png',
-                              semanticLabel: 'Cryptopower logo',
-                            ),
-                          ),
                         ),
-                        const SizedBox(height: 36),
-                        Text(
-                          'CRYPTOPOWER',
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.headlineMedium
-                              ?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.2,
-                              ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          _network,
-                          style: Theme.of(context).textTheme.titleLarge
-                              ?.copyWith(fontWeight: FontWeight.w500),
-                        ),
-                        if (_backendError != null) ...[
-                          const SizedBox(height: 12),
-                          Text(
-                            'Wallet backend unavailable: $_backendError',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 24),
-                        Text(
-                          translate(context, 'Welcome to Cryptopower Wallet.'),
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        if (_wallets.isNotEmpty) ...[
-                          const SizedBox(height: 24),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'Your wallets',
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          for (final wallet in _wallets)
-                            Card(
-                              child: ListTile(
-                                title: Text(
-                                  wallet['name'] as String? ?? 'Wallet',
-                                ),
-                                subtitle: Text(
-                                  '${wallet['asset'] as String? ?? ''}'
-                                  '${wallet['watchOnly'] == true ? ' · Watch-only' : ''}',
-                                ),
-                                trailing: const Icon(Icons.chevron_right),
-                                onTap: () => _openExistingWallet(wallet),
-                              ),
-                            ),
-                        ],
-                        const SizedBox(height: 36),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 52,
-                          child: FilledButton(
-                            onPressed: () => _showWalletOptions(context),
-                            child: Text(translate(context, 'Add wallet')),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
-            );
-          },
+            ),
+            const Positioned(left: 8, top: 0, child: BackButton()),
+          ],
         ),
       ),
     );
@@ -746,6 +845,8 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: 70,
+        titleSpacing: 0,
         leading: IconButton(
           tooltip: 'Back',
           onPressed: () => Navigator.of(context).maybePop(),
@@ -753,14 +854,14 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
         ),
         title: const Text(
           'Create wallet',
-          style: TextStyle(fontWeight: FontWeight.w700),
+          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 18),
         ),
       ),
       body: SafeArea(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(24, 56, 24, 24),
+            padding: const EdgeInsets.fromLTRB(16, 5, 36, 24),
             children: [
               const Text(
                 'Select Asset Type',
@@ -769,6 +870,14 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: asset,
+                decoration: InputDecoration(
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  fillColor: Theme.of(context).colorScheme.outlineVariant,
+                ),
                 items: [
                   for (final (ticker, image) in const [
                     ('DCR', 'logo_dcr_blue'),
@@ -781,8 +890,8 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
                         children: [
                           Image.asset(
                             'assets/$image.png',
-                            width: 28,
-                            height: 28,
+                            width: 24,
+                            height: 24,
                           ),
                           const SizedBox(width: 10),
                           Text(ticker),
@@ -794,10 +903,11 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
                   if (v != null) setState(() => asset = v);
                 },
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
               Row(
                 children: [
                   Expanded(
+                    flex: 11,
                     child: OutlinedButton(
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -808,15 +918,26 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
                         ),
                       ),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: _primary,
-                        side: const BorderSide(color: _primary),
-                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        foregroundColor: Theme.of(
+                          context,
+                        ).colorScheme.onSurfaceVariant,
+                        side: BorderSide.none,
+                        backgroundColor: Theme.of(context).colorScheme.surface,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 10,
+                        ),
+                        textStyle: const TextStyle(
+                          fontFamily: "Source Sans 3",
+                          fontSize: 16,
+                        ),
                       ),
                       child: const GioLabel('New wallet'),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 8),
                   Expanded(
+                    flex: 19,
                     child: OutlinedButton(
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -832,7 +953,15 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
                           context,
                         ).colorScheme.onSurfaceVariant,
                         side: BorderSide.none,
-                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        backgroundColor: Theme.of(context).colorScheme.surface,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 10,
+                        ),
+                        textStyle: const TextStyle(
+                          fontFamily: "Source Sans 3",
+                          fontSize: 16,
+                        ),
                       ),
                       child: const GioLabel('Restore existing wallet'),
                     ),
@@ -889,7 +1018,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
   late String _asset = widget.initialAsset;
   int _seedWordCount = 12;
   bool _submitting = false;
-  bool _hexPreview = false;
+  bool _enteredSeed = false;
   Map<String, dynamic>? _createdWallet;
   String? _error;
 
@@ -1009,6 +1138,15 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.restore && !_enteredSeed) {
+      return RecoveryEntry(
+        asset: _asset,
+        onContinue: (phrase) {
+          _seedController.text = phrase;
+          setState(() => _enteredSeed = true);
+        },
+      );
+    }
     final title = widget.watchOnly
         ? 'Import watch-only wallet'
         : widget.restore
@@ -1053,7 +1191,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
                               child: Text('Litecoin (LTC)'),
                             ),
                           ],
-                          onChanged: _submitting
+                          onChanged: _submitting || widget.restore
                               ? null
                               : (value) {
                                   if (value != null) {
@@ -1074,65 +1212,16 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
                               ? 'Enter a wallet name.'
                               : null,
                         ),
-                        if (widget.restore) ...[
-                          const SizedBox(height: 12),
-                          SegmentedButton<bool>(
-                            showSelectedIcon: false,
-                            segments: const [
-                              ButtonSegment(
-                                value: false,
-                                label: Text('Seed words'),
-                              ),
-                              ButtonSegment(value: true, label: Text('Hex')),
-                            ],
-                            selected: {_hexPreview},
-                            onSelectionChanged: _submitting
+                        if (widget.restore)
+                          TextButton(
+                            onPressed: _submitting
                                 ? null
-                                : (v) => setState(() => _hexPreview = v.first),
+                                : () => setState(() {
+                                    _seedController.clear();
+                                    _enteredSeed = false;
+                                  }),
+                            child: const Text('Re-enter recovery phrase'),
                           ),
-                          const SizedBox(height: 12),
-                          if (_hexPreview && PreviewScope.of(context) != null)
-                            TextFormField(
-                              readOnly: true,
-                              initialValue: '00112233445566778899aabbccddeeff',
-                              decoration: const InputDecoration(
-                                labelText: 'Enter wallet hex',
-                                helperText: 'Sample only',
-                              ),
-                            )
-                          else if (_hexPreview)
-                            const TextField(
-                              enabled: false,
-                              maxLines: 3,
-                              decoration: InputDecoration(
-                                labelText: 'Enter wallet hex',
-                                helperText: 'Hex restore is unavailable.',
-                              ),
-                            )
-                          else
-                            TextFormField(
-                              key: const ValueKey('wallet-seed'),
-                              controller: _seedController,
-                              minLines: 3,
-                              maxLines: 5,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              decoration: const InputDecoration(
-                                labelText: 'Recovery phrase',
-                                alignLabelWithHint: true,
-                              ),
-                              validator: (value) =>
-                                  value == null ||
-                                      !const {12, 24, 33}.contains(
-                                        value
-                                            .trim()
-                                            .split(RegExp(r'\s+'))
-                                            .length,
-                                      )
-                                  ? 'Enter the recovery phrase.'
-                                  : null,
-                            ),
-                        ],
                         if (widget.watchOnly) ...[
                           const SizedBox(height: 16),
                           TextFormField(
@@ -1224,18 +1313,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
                         ],
                         const SizedBox(height: 24),
                         FilledButton(
-                          onPressed: _submitting
-                              ? null
-                              : !_hexPreview
-                              ? _submit
-                              : PreviewScope.of(context) == null
-                              ? null
-                              : () => reviewPreview(
-                                  context,
-                                  'Restore wallet',
-                                  'Sample hex · $_asset',
-                                  action: 'Restore wallet',
-                                ),
+                          onPressed: _submitting ? null : _submit,
                           child: _submitting
                               ? const SizedBox.square(
                                   dimension: 20,
@@ -1647,8 +1725,13 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                         ),
                         if (dcr && !watchOnly)
                           TextButton(
-                            onPressed: () =>
-                                openPage(context, const MixerIntro()),
+                            onPressed: () => openPage(
+                              context,
+                              MixerIntro(
+                                backend: widget.backend,
+                                walletId: widget.walletId,
+                              ),
+                            ),
                             child: const Text('StakeShuffle'),
                           ),
                         if (dcr)
@@ -1656,7 +1739,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                             onPressed: () => openPage(
                               context,
                               PreviewScope.of(context)?.staking ??
-                                  const Staking(),
+                                  WalletStaking(
+                                    backend: widget.backend,
+                                    walletId: widget.walletId,
+                                  ),
                             ),
                             child: const GioLabel('Staking'),
                           ),
@@ -2033,7 +2119,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                               onPressed: () => openPage(
                                 context,
                                 PreviewScope.of(context)?.staking ??
-                                    const Staking(),
+                                    WalletStaking(
+                                      backend: widget.backend,
+                                      walletId: widget.walletId,
+                                    ),
                               ),
                               child: const Text('View all'),
                             ),
@@ -2073,13 +2162,14 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
               section: _section,
               select: (item) => setState(() => _section = item),
               actions: actions,
-              settings: () => openPage(context, const AppSettings()),
+              settings: () =>
+                  openPage(context, AppSettings(backend: widget.backend)),
               body: switch (_section) {
                 Section.overview => dashboard,
                 Section.transactions => opened ? history : wallet,
                 Section.wallets => _WalletList(widget, overview, wallet),
-                Section.trade => const Trade(),
-                Section.governance => const Governance(),
+                Section.trade => Trade(backend: widget.backend),
+                Section.governance => Governance(backend: widget.backend),
               },
             );
           },
@@ -2095,11 +2185,13 @@ class TransactionHistoryScreen extends StatefulWidget {
     required this.backend,
     required this.walletId,
     required this.asset,
+    this.initialStaking = false,
   });
 
   final WalletBackend backend;
   final int walletId;
   final String asset;
+  final bool initialStaking;
 
   @override
   State<TransactionHistoryScreen> createState() =>
@@ -2111,19 +2203,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
   final List<Map<String, dynamic>> _transactions = [];
   String search = '';
-  bool staking = false;
+  late bool staking = widget.initialStaking;
   bool _matches(Map<String, dynamic> tx) {
-    final type = tx['type']?.toString().toLowerCase() ?? '';
-    if (widget.asset == 'DCR' &&
-        staking !=
-            const {
-              'ticket',
-              'vote',
-              'revocation',
-              'sstx',
-              'ssgen',
-              'ssrtx',
-            }.contains(type)) {
+    if (widget.asset == 'DCR' && staking != _isStakingTransaction(tx)) {
       return false;
     }
     return [
@@ -2215,38 +2297,32 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             tooltip: 'Export transactions',
             onPressed: () => showDialog<void>(
               context: context,
-              builder: (ctx) => PreviewScope.of(context) != null
-                  ? AlertDialog(
-                      scrollable: true,
-                      title: const Text('Export transactions'),
-                      content: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text('CSV preview · loaded rows only'),
-                          SelectableText(
-                            [
-                              'Type,Amount,Hash',
-                              for (final tx in _transactions.where(_matches))
-                                [
-                                  for (final key in ['type', 'amount', 'hash'])
-                                    '"${(tx[key] ?? '').toString().replaceAll('"', '""')}"',
-                                ].join(','),
-                            ].join('\n'),
-                          ),
-                        ],
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          child: const Text('Done'),
-                        ),
-                      ],
-                    )
-                  : const ActionDialog('Export transactions', 'Export', [
-                      Text(
-                        'Export the selected wallet transactions to a CSV file.',
-                      ),
-                    ]),
+              builder: (ctx) => AlertDialog(
+                scrollable: true,
+                title: const Text('Export transactions'),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('CSV preview · loaded rows only'),
+                    SelectableText(
+                      [
+                        'Type,Amount,Hash',
+                        for (final tx in _transactions.where(_matches))
+                          [
+                            for (final key in ['type', 'amount', 'hash'])
+                              '"${(tx[key] ?? '').toString().replaceAll('"', '""')}"',
+                          ].join(','),
+                      ].join('\n'),
+                    ),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Done'),
+                  ),
+                ],
+              ),
             ),
             icon: const Icon(Icons.ios_share),
           ),
@@ -2385,7 +2461,11 @@ class _TransactionTile extends StatelessWidget {
     final timestamp = transaction['timestamp'] as int? ?? 0;
     final blockHeight = transaction['blockHeight'] as int? ?? 0;
     final hash = transaction['hash'] as String? ?? '';
-    final title = label.isNotEmpty ? label : directionLabel;
+    final title = label.isNotEmpty
+        ? label
+        : _isStakingTransaction(transaction)
+        ? transaction['type'] as String
+        : directionLabel;
     final date = timestamp > 0 ? _formatTransactionDate(timestamp) : 'Pending';
     final status = blockHeight > 0
         ? 'Confirmed · Block $blockHeight'
