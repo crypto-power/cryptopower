@@ -341,7 +341,7 @@ func (asset *Asset) ConnectedPeers() int32 {
 		return -1
 	}
 
-	return int32(len(asset.cl.Peers()))
+	return int32(len(asset.connectedPeers()))
 }
 
 // IsConnectedToNetwork returns true if the wallet is connected to the network.
