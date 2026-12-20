@@ -18,8 +18,8 @@ void main() {
         dataDirectory: dataDirectory.path,
       );
       try {
-        final status = await backend.initialize('mainnet');
-        expect(status['network'], 'mainnet');
+        final status = await backend.initialize('testnet');
+        expect(status['network'], 'testnet');
         expect(status['wallets'], isEmpty);
 
         final wallet = await backend.call('createWallet', {
@@ -58,6 +58,50 @@ void main() {
         expect(transactions['transactions'], isA<List<dynamic>>());
         expect(accounts['accounts'], isNotEmpty);
         expect(receiveAddress['address'], isNotEmpty);
+        expect(accounts['reviewedSend'], isTrue);
+        for (final method in [
+          'staking',
+          'mixer',
+          'governance',
+          'walletActivity',
+        ]) {
+          expect(
+            await backend.call(method, {'walletId': wallet['id']}),
+            isNotEmpty,
+            reason: method,
+          );
+        }
+        await backend.call('setPreference', {
+          'name': 'privacy',
+          'enabled': true,
+        });
+        await expectLater(
+          backend.call('governanceSync', {'walletId': wallet['id']}),
+          throwsA(isA<WalletBackendException>()),
+        );
+        await backend.call('setPreference', {
+          'name': 'startup',
+          'newPassphrase': 'test-only',
+        });
+        await backend.close();
+        final reopened = DesktopWalletBackend(
+          executablePath: bridgePath,
+          dataDirectory: dataDirectory.path,
+        );
+        try {
+          final locked = await reopened.initialize('testnet');
+          expect(locked['startupLocked'], isTrue);
+          expect(locked['wallets'], isEmpty);
+          await expectLater(
+            reopened.call('settings'),
+            throwsA(isA<WalletBackendException>()),
+          );
+          await reopened.call('openWallets', {'passphrase': 'test-only'});
+          expect((await reopened.call('settings'))['privacy'], isTrue);
+          expect((await reopened.call('status'))['wallets'], hasLength(1));
+        } finally {
+          await reopened.close();
+        }
       } finally {
         await backend.close();
         await dataDirectory.delete(recursive: true);

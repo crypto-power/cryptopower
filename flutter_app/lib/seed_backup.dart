@@ -218,8 +218,12 @@ class _SeedBackupState extends State<SeedBackupScreen> {
 }
 
 class BackupPassword extends StatefulWidget {
-  const BackupPassword({super.key, this.title = 'Confirm to verify seed'});
-  final String title;
+  const BackupPassword({
+    super.key,
+    this.label = 'Spending password',
+    this.title = 'Confirm to verify seed',
+  });
+  final String title, label;
   @override
   State<BackupPassword> createState() => _BackupPasswordState();
 }
@@ -240,7 +244,7 @@ class _BackupPasswordState extends State<BackupPassword> {
       autocorrect: false,
       enableSuggestions: false,
       obscureText: true,
-      decoration: const InputDecoration(labelText: 'Spending password'),
+      decoration: InputDecoration(labelText: widget.label),
     ),
     actions: [
       TextButton(

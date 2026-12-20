@@ -1,95 +1,74 @@
 # Cryptopower Flutter
 
-This is the Flutter UI migration for Cryptopower. The Go wallet backend and
-Flutter bridge live at the repository root; the legacy Gio desktop UI is not
-part of this Flutter target. This early migration slice includes welcome,
-wallet setup, recovery phrase backup, and a live wallet overview.
+The regular entry point uses the Go AssetsManager in this repository. Android
+and iOS call the same versioned JSON service through gomobile and a serial
+platform channel. Desktop uses a local child process over stdin and stdout.
+Never log bridge payloads. They may include passphrases, seeds or addresses.
+Use the [isolated preview](GIO_PARITY.md) for screenshots.
 
-## Run and validate
+## Build and test
 
-Install Flutter and the platform-specific prerequisites, then run these commands
-from this directory for the Flutter-only UI:
+Use the Go version in go.mod, Flutter, and the target platform toolchain.
+From flutter_app, prepare a development checkout and run the wallet tests.
 
-```shell
+```sh
 flutter pub get
-flutter run
+test -f ../libwallet/instantswap/instant.json || cp ../libwallet/instantswap/instant_example.json ../libwallet/instantswap/instant.json
+bash tool/build_bridge.sh desktop
+export CRYPTOPOWER_GO_BRIDGE="$PWD/build/tools/cryptopower-flutter-bridge"
+(cd .. && go test ./flutterbridge ./libwallet/instantswap)
 flutter analyze
 flutter test
 ```
 
-The desktop sidecar integration test is skipped unless `CRYPTOPOWER_GO_BRIDGE`
-points to a built bridge executable.
+The environment variable enables the disposable testnet wallet integration
+test. The installed app looks for the helper beside the executable. The
+example config provides no production credentials. Go embeds the config at
+build time. Never commit it or distribute a build containing private secrets.
 
-Flutter platform build prerequisites are documented at
-[docs.flutter.dev/platform-integration](https://docs.flutter.dev/platform-integration).
+Rebuild the native binding after changing Go. Use a clean application sandbox
+for testing. The regular app defaults to mainnet. Set the Dart define explicitly
+for testnet. Android needs the SDK and NDK. iOS needs Xcode and iOS 15 or newer.
 
-## Go wallet bridge
+```sh
+bash tool/build_bridge.sh android
+flutter build apk --debug --dart-define=CRYPTOPOWER_NETWORK=testnet
 
-The Go API in `../flutterbridge` is shared by the Android binding and desktop
-sidecar. It exposes JSON operations for status, opening and unlocking wallets,
-account management, receive addresses, transactions, wallet settings,
-creating, restoring, importing watch-only wallets, and explicit seed
-retrieval. Seed values are returned only by the `getSeed` operation; never log
-bridge request or response payloads.
+bash tool/build_bridge.sh ios
+flutter build ios --debug --no-codesign --dart-define=CRYPTOPOWER_NETWORK=testnet
 
-On Windows, build the Flutter app and matching Go sidecar together:
-
-```powershell
-.\tool\build_windows.ps1
+bash tool/build_desktop.sh --dart-define=CRYPTOPOWER_NETWORK=testnet
 ```
 
-The bridge executable must remain next to the Flutter executable when packaging
-the app. For Android, build the gomobile AAR and APK together:
+For shorter local builds pass android/arm64 or ios/arm64 as the second argument
+to build_bridge.sh and use a matching device. The desktop script creates a
+local debug package for Linux or macOS. On Windows run tool/build_windows.ps1
+or tool/build_android.ps1 in PowerShell. Release distribution requires signing,
+verification of identifiers and data paths, and migration tests on existing
+installations. Never open a desktop wallet directory in two apps at once.
 
-```powershell
-.\tool\build_android.ps1
-```
+## Connected operations
 
-The Android build uses the installed Android SDK and NDK. Accept the Android
-SDK licenses with `flutter doctor --android-licenses` when prompted by Flutter.
+- Startup protection, wallet creation, recovery, watch-only imports, accounts,
+  receive addresses, balances, transactions, message signing and seed backup.
+- Sync progress, peers, rescan, auto-sync and per-API privacy preferences.
+- Sending with optional extra destinations or selected spendable outputs.
+  Send Max requires one destination and automatic input selection. Review
+  expires after five minutes. A new draft invalidates the previous one.
+- Decred staking, VSP discovery, ticket purchases, automatic buyer, mixer
+  accounts, proposals, agenda choices and treasury voting.
+- Instant exchange quotes require mainnet, provider configuration and API
+  permission. Creating an order does not fund it. Check the provider and
+  deadline before a separate send. No unattended exchange scheduler is enabled.
+- DCRDEX setup, wallet registration, bonds, market books, limit orders and
+  cancellation. Trading is unavailable on iOS.
 
-## Migration approach
+## Release checks
 
-1. Keep the Go wallet implementation authoritative; do not duplicate wallet,
-   seed, signing, or synchronization logic in Dart.
-2. Migrate the UI as tested end-to-end flows. The current slice covers
-   onboarding, wallet setup and recovery, wallet overview, transactions,
-   accounts, receive addresses, and basic wallet settings; transaction
-   sending and broader settings are still outstanding.
-3. Keep the Go-to-Flutter API narrow, versioned, and explicit about errors and
-   lifecycle. Android uses a gomobile AAR and MethodChannel; desktop uses a
-   JSON-lines Go sidecar over stdin/stdout.
-4. Preserve existing wallet data, network selection, startup/unlock behavior,
-   and recovery flows. Never expose seeds or private keys through logs or
-   insecure storage.
-5. Add widget and flow tests as each screen is migrated, and keep the Go app
-   buildable until required Flutter flows have reached parity.
-
-## Current status
-
-- Flutter project targets Android, iOS, Windows, macOS, and Linux.
-- Desktop windows enforce a 360 dp minimum width, matching the Go app.
-- The welcome screen reads network and wallet status from the Go bridge.
-- The wallet dashboard reuses the Go app's original asset backgrounds, logos,
-  and action icons, and reports live wallet backup and synchronization state.
-- Wallet synchronization can be toggled from the dashboard, and wallet
-  overview data can be refreshed.
-- Existing wallets can be reopened and unlocked from the welcome screen.
-- The wallet overview reads balance, sync, and peer status from the Go bridge,
-  and supports refreshing the view.
-- Account balances, account creation, receive addresses with QR codes, and
-  basic wallet settings are connected to the Go bridge.
-- Transaction history is loaded from the Go bridge in bounded, newest-first
-  pages and can be refreshed.
-- Create, restore, and watch-only setup flows are connected to the bridge;
-  widget tests cover their Flutter interactions.
-- The Go bridge API and Windows sidecar are implemented. The Windows build and
-  live sidecar integration were verified; Go protocol tests cover wallet
-  lifecycle, persistence, and watch-only import.
-- Android host-channel wiring exists, but gomobile AAR/APK builds are not yet
-  verified. iOS, macOS, and Linux transports still need their own integrations.
-- The wallet overview, transaction list, account list and receive screen are
-  migrated. Sending, account details, wallet passphrase changes, and wallet
-  deletion are also available in the Flutter slice.
-- Release deployment must retain the existing app identifiers, signing, and
-  data locations to preserve access to installed wallet data.
+Exercise recovery and restart on disposable devices before testing with funds.
+With a synced testnet wallet verify the reviewed outputs, fees, change, tx hash
+and resulting balance. Test rejected passwords, offline retries and app
+suspension. Test staking, votes, mixing and DEX on compatible test services.
+Use a provider sandbox to validate exchange orders. Never retry an ambiguous
+submission until its outcome has been reconciled. Automated tests do not
+establish live provider availability or authorize spending.

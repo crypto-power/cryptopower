@@ -882,8 +882,88 @@ class _SendScreenState extends State<SendScreen> {
   final _passphraseController = TextEditingController();
   List<Map<String, dynamic>> _accounts = [];
   int? _accountNumber;
-  // The existing bridge accepts one destination. Keep additional rows
-  // local and prevent the first destination from being submitted alone.
+  bool reviewedSend = false;
+  int? draft;
+  Set<String> selected = {};
+  Map<String, Object?> get extras => {
+    if (reviewedSend) ...{
+      'inputs': selected.toList(),
+      'recipients': [
+        for (final k in _additionalRecipients)
+          {
+            'address': _addresses[k]?.trim() ?? '',
+            'amount': _amounts[k]?.trim() ?? '',
+          },
+      ],
+    },
+  };
+  Future<void> coins() async {
+    final account = _accountNumber;
+    if (account == null) return;
+    try {
+      final res = await widget.backend.call('unspent', {
+        'walletId': widget.walletId,
+        'account': account,
+      });
+      if (!mounted || account != _accountNumber) return;
+      final outputs = res['outputs'] as List;
+      final picked = selected.intersection(
+        outputs.map((r) => r['id'] as String).toSet(),
+      );
+      final apply = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            scrollable: true,
+            title: const Text('Coin selection'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Leave all unchecked for automatic selection.'),
+                if (outputs.isEmpty) const Text('No spendable outputs'),
+                for (final row in outputs)
+                  CheckboxListTile(
+                    title: Text(row['amount']),
+                    subtitle: Text(
+                      "${row['id']} · ${row['confirmations']} confirmations",
+                    ),
+                    value: picked.contains(row['id']),
+                    onChanged: (v) => update(() {
+                      if (v == true) {
+                        picked.add(row['id']);
+                      } else {
+                        picked.remove(row['id']);
+                      }
+                    }),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Apply'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (mounted && apply == true) {
+        setState(() {
+          selected = picked;
+          _sendMax = false;
+          _estimatedFee = null;
+          _coins = picked.isEmpty ? null : picked.length.toString();
+        });
+      }
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
   final _additionalRecipients = <UniqueKey>[];
   final _addresses = <UniqueKey, String>{}, _amounts = <UniqueKey, String>{};
   String? _coins;
@@ -957,6 +1037,7 @@ class _SendScreenState extends State<SendScreen> {
       if (!mounted) return;
       setState(() {
         _accounts = accounts;
+        reviewedSend = response['reviewedSend'] == true;
         _accountNumber ??= accounts.first['number'] as int;
       });
     } on Object catch (error) {
@@ -967,7 +1048,7 @@ class _SendScreenState extends State<SendScreen> {
   }
 
   Future<void> _prepare() async {
-    if (_additionalRecipients.isNotEmpty) return;
+    if (!reviewedSend && _additionalRecipients.isNotEmpty) return;
     final accountNumber = _accountNumber;
     final address = _addressController.text.trim();
     final amount = _amountController.text.trim();
@@ -984,6 +1065,7 @@ class _SendScreenState extends State<SendScreen> {
     });
     try {
       final result = await widget.backend.call('sendPrepare', {
+        ...extras,
         'walletId': widget.walletId,
         'accountNumber': accountNumber,
         'address': address,
@@ -992,6 +1074,7 @@ class _SendScreenState extends State<SendScreen> {
       });
       if (!mounted) return;
       setState(() {
+        draft = result['draft'] as int?;
         _estimatedFee = result['fee'] as String?;
         if (_sendMax) {
           _amountController.text = result['amount'] as String? ?? '';
@@ -1005,8 +1088,8 @@ class _SendScreenState extends State<SendScreen> {
   }
 
   Future<void> _send() async {
-    if (_additionalRecipients.isNotEmpty) return;
-    if (_estimatedFee == null) {
+    if (!reviewedSend && _additionalRecipients.isNotEmpty) return;
+    if (reviewedSend || _estimatedFee == null) {
       await _prepare();
       if (!mounted || _estimatedFee == null) return;
     }
@@ -1032,6 +1115,13 @@ class _SendScreenState extends State<SendScreen> {
                   'Account',
             ),
             const SizedBox(height: 12),
+            if (selected.isNotEmpty)
+              for (final id in selected) SelectableText('Input $id'),
+            for (final k in _additionalRecipients) ...[
+              const GioLabel('To'),
+              SelectableText(_addresses[k] ?? ''),
+              Text('${_amounts[k]} ${widget.asset}'),
+            ],
             const GioLabel('To'),
             SelectableText(_addressController.text.trim()),
             const SizedBox(height: 12),
@@ -1062,6 +1152,8 @@ class _SendScreenState extends State<SendScreen> {
     });
     try {
       final result = await widget.backend.call('sendBroadcast', {
+        ...extras,
+        if (reviewedSend) 'draft': draft,
         'walletId': widget.walletId,
         'accountNumber': _accountNumber,
         'address': _addressController.text.trim(),
@@ -1104,6 +1196,10 @@ class _SendScreenState extends State<SendScreen> {
             icon: const Icon(Icons.tune),
             onPressed: () async {
               if (PreviewScope.of(context) == null) {
+                if (reviewedSend) {
+                  await coins();
+                  return;
+                }
                 await openPage(context, const CoinSelection());
                 return;
               }
@@ -1160,6 +1256,8 @@ class _SendScreenState extends State<SendScreen> {
                         ],
                         onChanged: (value) => setState(() {
                           _accountNumber = value;
+                          selected.clear();
+                          _coins = null;
                           _estimatedFee = null;
                         }),
                       ),
@@ -1185,7 +1283,7 @@ class _SendScreenState extends State<SendScreen> {
                         ),
                         onChanged: (_) => setState(() => _estimatedFee = null),
                       ),
-                      if (_additionalRecipients.isEmpty)
+                      if (_additionalRecipients.isEmpty && selected.isEmpty)
                         CheckboxListTile(
                           contentPadding: EdgeInsets.zero,
                           value: _sendMax,
@@ -1215,6 +1313,7 @@ class _SendScreenState extends State<SendScreen> {
                                       tooltip: 'Remove recipient',
                                       onPressed: () => setState(() {
                                         _additionalRecipients.remove(key);
+                                        _estimatedFee = null;
                                         _addresses.remove(key);
                                         _amounts.remove(key);
                                       }),
@@ -1224,7 +1323,10 @@ class _SendScreenState extends State<SendScreen> {
                                 ),
                                 TextFormField(
                                   initialValue: _addresses[key],
-                                  onChanged: (v) => _addresses[key] = v,
+                                  onChanged: (v) => setState(() {
+                                    _addresses[key] = v;
+                                    _estimatedFee = null;
+                                  }),
                                   autocorrect: false,
                                   decoration: const InputDecoration(
                                     labelText: 'Destination address',
@@ -1233,7 +1335,10 @@ class _SendScreenState extends State<SendScreen> {
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   initialValue: _amounts[key],
-                                  onChanged: (v) => _amounts[key] = v,
+                                  onChanged: (v) => setState(() {
+                                    _amounts[key] = v;
+                                    _estimatedFee = null;
+                                  }),
                                   keyboardType:
                                       const TextInputType.numberWithOptions(
                                         decimal: true,
@@ -1265,7 +1370,8 @@ class _SendScreenState extends State<SendScreen> {
                           onPressed: _reviewRecipients,
                           child: const Text('Review transaction'),
                         )
-                      else if (_additionalRecipients.isNotEmpty)
+                      else if (!reviewedSend &&
+                          _additionalRecipients.isNotEmpty)
                         const Padding(
                           padding: EdgeInsets.only(bottom: 12),
                           child: Text(
@@ -1308,7 +1414,9 @@ class _SendScreenState extends State<SendScreen> {
                       const SizedBox(height: 20),
                       OutlinedButton(
                         onPressed:
-                            _isSubmitting || _additionalRecipients.isNotEmpty
+                            _isSubmitting ||
+                                (!reviewedSend &&
+                                    _additionalRecipients.isNotEmpty)
                             ? null
                             : _prepare,
                         child: const Text('Review fee'),
@@ -1317,7 +1425,9 @@ class _SendScreenState extends State<SendScreen> {
                       FilledButton(
                         key: const ValueKey('send-confirm'),
                         onPressed:
-                            _isSubmitting || _additionalRecipients.isNotEmpty
+                            _isSubmitting ||
+                                (!reviewedSend &&
+                                    _additionalRecipients.isNotEmpty)
                             ? null
                             : _send,
                         child: _isSubmitting

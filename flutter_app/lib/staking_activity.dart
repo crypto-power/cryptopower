@@ -93,10 +93,14 @@ class _WalletStakingState extends State<WalletStaking> {
             ),
           ),
         ),
-      const ListTile(
-        title: Text('Auto ticket purchase'),
-        subtitle: Text('Ticket purchasing is unavailable.'),
-        enabled: false,
+      ListTile(
+        title: const Text('Purchase tickets'),
+        subtitle: const Text('VSP and auto ticket purchase'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => openPage(
+          context,
+          DecredServicePage(widget.backend, widget.walletId, 'staking'),
+        ),
       ),
     ]),
   ]);

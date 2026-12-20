@@ -1,3 +1,5 @@
+import 'wallet_services.dart';
+import 'dart:async';
 import 'trade_views.dart';
 import 'recovery_entry.dart';
 import 'ui_session.dart';
@@ -615,6 +617,11 @@ class WelcomeScreen extends StatefulWidget {
 
 class _WelcomeScreenState extends State<WelcomeScreen> {
   String _network = 'Connecting…';
+  String selectedNetwork = const String.fromEnvironment(
+    'CRYPTOPOWER_NETWORK',
+    defaultValue: 'mainnet',
+  );
+  bool startupLocked = false, connected = false, busy = true;
   String? _backendError;
   List<Map<String, dynamic>> _wallets = [];
 
@@ -632,7 +639,32 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
   Future<void> _initializeBackend() async {
     try {
-      final status = await widget.backend.initialize('mainnet');
+      var status = connected
+          ? await widget.backend.call('status')
+          : await widget.backend.initialize(selectedNetwork);
+      connected = true;
+      if (!mounted) return;
+      if (status['startupLocked'] == true) {
+        startupLocked = true;
+        final pass = await showDialog<String>(
+          context: context,
+          builder: (_) => const BackupPassword(
+            title: 'Unlock CryptoPower',
+            label: 'Startup password',
+          ),
+        );
+        if (!mounted) return;
+        if (pass == null) {
+          setState(() => busy = false);
+          return;
+        }
+        status = await widget.backend.call('openWallets', {'passphrase': pass});
+      }
+      if (!mounted) return;
+      startupLocked = false;
+      if (status['settings'] case final Map prefs) {
+        DisplayPreferences.of(context)?.load(widget.backend, prefs);
+      }
       if (!mounted) return;
       setState(() {
         final network = status['network'] as String?;
@@ -650,9 +682,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     } on Object catch (error) {
       if (!mounted) return;
       setState(() {
-        _network = 'Mainnet';
+        _network = selectedNetwork;
         _backendError = error.toString();
       });
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -811,8 +845,21 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                 width: 350,
                                 height: 41,
                                 child: FilledButton(
-                                  onPressed: () => _showWalletOptions(context),
-                                  child: const GioLabel('Add wallet'),
+                                  onPressed: busy
+                                      ? null
+                                      : startupLocked || _backendError != null
+                                      ? () {
+                                          setState(() => busy = true);
+                                          _initializeBackend();
+                                        }
+                                      : () => _showWalletOptions(context),
+                                  child: GioLabel(
+                                    startupLocked
+                                        ? 'Unlock'
+                                        : _backendError != null
+                                        ? 'Retry'
+                                        : 'Add wallet',
+                                  ),
                                 ),
                               ),
                             ],
@@ -1411,9 +1458,61 @@ class WalletHomeScreen extends StatefulWidget {
 class _WalletHomeScreenState extends State<WalletHomeScreen> {
   late Future<Map<String, dynamic>> _overview;
   Section _section = Section.overview;
+  Timer? poll;
+  bool polling = false;
+  Map<String, dynamic> activity = {};
+  Map<String, ({String price, String change})> rates = {};
+  Future<void> updateActivity() async {
+    if (polling ||
+        !mounted ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
+      return;
+    }
+    polling = true;
+    final id = widget.walletId;
+    try {
+      final data = await widget.backend.call('walletActivity', {
+        'walletId': id,
+      });
+      if (!mounted || widget.walletId != id) return;
+      final changed =
+          activity['revision'] != data['revision'] ||
+          activity['synced'] != data['synced'];
+      if (changed ||
+          activity['progress'] != data['progress'] ||
+          activity['rescanning'] != data['rescanning']) {
+        final latest = changed ? await _loadOverview() : null;
+        if (!mounted || widget.walletId != id) return;
+        setState(() {
+          activity = data;
+          if (latest != null) _overview = Future.value(latest);
+        });
+      }
+      if ((poll?.tick ?? 0) % 10 == 0) {
+        final prices = await widget.backend.call('rates');
+        if (mounted) {
+          setState(
+            () => rates = {
+              for (final e in prices.entries)
+                e.key: (
+                  price: '\$${(e.value as num).toStringAsFixed(2)}',
+                  change: '',
+                ),
+            },
+          );
+        }
+      }
+    } on WalletBackendException {
+      // The next poll retries after a wallet operation.
+    } finally {
+      polling = false;
+    }
+  }
+
   final estimates = ValueNotifier<List<String>>([]);
   @override
   void dispose() {
+    poll?.cancel();
     estimates.dispose();
     super.dispose();
   }
@@ -1423,8 +1522,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.walletId != widget.walletId ||
         oldWidget.backend != widget.backend) {
+      activity = {};
+      rates = {};
       estimates.value = [];
-      _overview = _loadOverview();
+      _overview = _loadOverview(resume: true);
     }
   }
 
@@ -1433,11 +1534,34 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   @override
   void initState() {
     super.initState();
-    _overview = _loadOverview();
+    _overview = _loadOverview(resume: true);
   }
 
-  Future<Map<String, dynamic>> _loadOverview() {
-    return widget.backend.call('walletOverview', {'walletId': widget.walletId});
+  Future<Map<String, dynamic>> _loadOverview({bool resume = false}) async {
+    final id = widget.walletId;
+    final result = await widget.backend.call('walletOverview', {
+      'walletId': widget.walletId,
+    });
+    if (mounted &&
+        widget.walletId == id &&
+        result['activitySupported'] == true) {
+      if (resume &&
+          result['autoSync'] == true &&
+          result['opened'] == true &&
+          result['syncing'] != true &&
+          result['synced'] != true) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.walletId == id && !_updatingAutoSync) {
+            unawaited(_setAutoSync(true));
+          }
+        });
+      }
+      poll ??= Timer.periodic(
+        const Duration(seconds: 3),
+        (_) => updateActivity(),
+      );
+    }
+    return result;
   }
 
   Future<void> _refresh() async {
@@ -1543,7 +1667,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         child: FutureBuilder<Map<String, dynamic>>(
           future: _overview,
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
+            if (!snapshot.hasData &&
+                snapshot.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
             }
             if (snapshot.hasError) {
@@ -1654,6 +1779,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
               ],
             );
             final history = TransactionHistoryScreen(
+              key: ValueKey(activity['revision']),
               backend: widget.backend,
               walletId: widget.walletId,
               asset: widget.asset,
@@ -2069,9 +2195,37 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                               value: synced
                                   ? 'Complete'
                                   : syncing
-                                  ? 'Syncing'
+                                  ? 'Syncing ${activity["progress"] ?? 0}%'
                                   : 'Not Synced',
                             ),
+                            if (activity.isNotEmpty &&
+                                (synced || activity['rescanning'] == true))
+                              TextButton(
+                                onPressed: () async {
+                                  try {
+                                    await widget.backend.call(
+                                      activity['rescanning'] == true
+                                          ? 'cancelRescan'
+                                          : 'startRescan',
+                                      {'walletId': widget.walletId},
+                                    );
+                                    await updateActivity();
+                                  } on Object catch (e) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(
+                                        SnackBar(content: Text(e.toString())),
+                                      );
+                                    }
+                                  }
+                                },
+                                child: Text(
+                                  activity['rescanning'] == true
+                                      ? 'Cancel rescan'
+                                      : 'Rescan blockchain',
+                                ),
+                              ),
                             if (opened) ...[
                               const Divider(height: 20),
                               _BalanceRow(
@@ -2126,8 +2280,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                         ),
                       ],
 
-                      if (widget.quotes.isNotEmpty)
-                        MarketOverview(quotes: widget.quotes),
+                      if (widget.quotes.isNotEmpty || rates.isNotEmpty)
+                        MarketOverview(
+                          quotes: widget.quotes.isEmpty ? rates : widget.quotes,
+                        ),
                       Card(
                         child: ListTile(
                           key: const ValueKey('open-transactions'),
@@ -2206,6 +2362,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                   estimates: estimates,
                 ),
                 Section.governance => Governance(
+                  walletId: dcr && opened ? widget.walletId : null,
                   backend: widget.backend,
                   votes: dcr && opened
                       ? TransactionHistoryScreen(

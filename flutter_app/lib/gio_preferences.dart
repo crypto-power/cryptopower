@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-/// Session-only UI choices. No writes to the native wallet configuration.
+import 'backend/wallet_backend.dart';
+
 class DisplayPreferences extends StatefulWidget {
   const DisplayPreferences({super.key, required this.child});
   final Widget child;
@@ -11,11 +12,40 @@ class DisplayPreferences extends StatefulWidget {
 }
 
 class DisplayPreferencesState extends State<DisplayPreferences> {
+  WalletBackend? _backend;
+  static const codes = ['en', 'fr', 'es', 'zh'];
+  void load(WalletBackend backend, Map prefs) {
+    _backend = backend;
+    final index = codes.indexOf(prefs['language'] ?? '');
+    setState(() {
+      if (index >= 0) language = index;
+      theme = prefs['dark'] == true ? ThemeMode.dark : ThemeMode.light;
+    });
+  }
+
+  Future<void> _save(String name, Object value) async {
+    try {
+      await _backend?.call('setPreference', {
+        'name': name,
+        if (value is bool) 'enabled': value else 'value': value,
+      });
+    } on WalletBackendException {
+      if (mounted) debugPrint('Display preference could not be saved');
+    }
+  }
+
   ThemeMode? theme;
-  void setDark(bool enabled) =>
-      setState(() => theme = enabled ? ThemeMode.dark : ThemeMode.light);
+  void setDark(bool enabled) {
+    _save("dark", enabled);
+    setState(() => theme = enabled ? ThemeMode.dark : ThemeMode.light);
+  }
+
   int language = 0;
-  void select(int value) => setState(() => language = value);
+  void select(int value) {
+    _save("language", codes[value]);
+    setState(() => language = value);
+  }
+
   @override
   Widget build(BuildContext context) => _DisplayScope(
     state: this,

@@ -6,28 +6,10 @@ still contains the separate Flutter starter project.
 
 ## Wallet data in the normal app
 
-The regular entry point uses the existing wallet interface. Staking shows
-balances per account and opens the staking filter in transaction history.
-Ticket purchases do not indicate whether a ticket is currently live.
-Ticket purchases, votes, revocations and mixed transactions have separate
-history views. They use the existing wallet transaction list, including
-its paging, search and sort controls. On-chain votes are distinct from
-Politeia ballots. Governance also offers the public Politeia link.
-Manual mixer setup offers eligible account names.
-
-The exchange calculator uses open wallets, excludes watch-only sources
-and requires different assets. Enter an amount and a manual rate to see
-a pre-fee estimate rounded down to eight decimal places. Save and delete
-estimates in Trade History during the wallet session. The calculator is
-also available in the DCRDEX toolbar. Server drafts stay on the setup
-screen and never initiate a connection or store credentials.
-
-Settings reads the network and startup protection from wallet status.
-The theme and language controls update the current session.
-
-No API was added. The UI cannot request rates, submit orders, cast votes,
-mix funds or purchase tickets. The separate preview demonstrates those
-screens without sending anything.
+The regular entry point uses the [Go wallet bridge](README.md). It can
+submit transactions and votes, start the mixer, buy tickets and interact
+with trading services. Use the separate preview for sample data and
+navigation tests. The comparison below measures preview screens only.
 
 ## Compare against Gio
 
@@ -107,14 +89,14 @@ Run `go test ./flutterbridge` from the repository root.
 
 | Gio source under ui/page | Flutter implementation | Remaining work |
 | --- | --- | --- |
-| start_page, components, root | main.dart, gio_shell.dart, wallet_list.dart | Live market data, aggregate balances, migration service and desktop spacing |
+| start_page, components, root | main.dart, gio_shell.dart, wallet_list.dart | Aggregate balances, migration service and desktop spacing |
 | wallet, accounts, transaction | main.dart, wallet_screens.dart | Search, categories and CSV preview use loaded rows. File export is unavailable |
-| send, receive | wallet_screens.dart, gio_details.dart | Review only for additional recipients. Coin selection and advanced fees still need service support |
+| send, receive | wallet_screens.dart, gio_details.dart | Custom fees and funded transaction verification |
 | seedbackup, security | seed_backup.dart, gio_features.dart, flutterbridge/service.go | Hex restore is preview only. Signing uses the existing wallet ownership check |
-| staking, privacy | staking_activity.dart, gio_features.dart, setup_views.dart | Live VSP, tickets and mixer operations |
-| governance | governance_views.dart, gio_details.dart | Live proposal data, votes, consensus and treasury services |
-| exchange, dcrdex | exchange_wallets.dart, trade_views.dart, setup_views.dart | Server discovery, rates, order book, orders, bonding and scheduling |
-| settings | gio_settings.dart, wallet_screens.dart | Persisted settings, privacy APIs, logging, network selection and full translations |
+| staking, privacy | staking_activity.dart, wallet_services.dart | Verify VSP, ticket and mixer operations with funded test wallets |
+| governance | wallet_services.dart, governance_views.dart | Verify ballot submission against a test service |
+| exchange, dcrdex | exchange_wallets.dart, live_trade.dart | Live order and bond validation, scheduling, market orders |
+| settings | gio_settings.dart, wallet_screens.dart | Logging, network selection and full translations |
 
 The comparison shows remaining differences in text, controls, spacing
 and content. Routes without Gio captures, desktop and dark-mode comparisons,

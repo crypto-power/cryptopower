@@ -229,7 +229,7 @@ func (instantSwap *InstantSwap) CreateOrder(exchangeObject instantswap.IDExchang
 		ToCurrency:     res.ToCurrency,
 
 		DepositAddress:     res.DepositAddress,
-		RefundAddress:      res.DepositAddress,
+		RefundAddress:      params.RefundAddress,
 		DestinationAddress: res.Destination,
 		ExchangeRate:       res.ExchangeRate,
 		ChargedFee:         res.ChargedFee,
@@ -240,7 +240,9 @@ func (instantSwap *InstantSwap) CreateOrder(exchangeObject instantswap.IDExchang
 		ExtraID: res.ExtraID, // changenow.io requirement //changelly payinExtraId value
 	}
 
-	_ = instantSwap.saveOrder(order)
+	if err := instantSwap.saveOrder(order); err != nil {
+		return nil, fmt.Errorf("provider created order %q but local storage failed; check the provider before retrying: %w", order.UUID, err)
+	}
 	instantSwap.publishOrderCreated(order)
 
 	return order, nil

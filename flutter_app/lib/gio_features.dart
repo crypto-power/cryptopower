@@ -1,3 +1,5 @@
+import 'live_trade.dart';
+import 'wallet_services.dart';
 import 'exchange_wallets.dart';
 import 'trade_views.dart';
 import 'setup_views.dart';
@@ -180,9 +182,19 @@ class FeatureTabs extends StatelessWidget {
 }
 
 class Governance extends StatelessWidget {
-  const Governance({super.key, this.backend, this.votes});
+  const Governance({super.key, this.backend, this.votes, this.walletId});
+  final int? walletId;
   final Widget? votes;
   void details(BuildContext context) {
+    if (walletId != null &&
+        backend != null &&
+        PreviewScope.of(context) == null) {
+      openPage(
+        context,
+        DecredServicePage(backend!, walletId!, 'governance', history: votes),
+      );
+      return;
+    }
     const link = 'https://proposals.decred.org';
     openPage(
       context,
@@ -191,7 +203,7 @@ class Governance extends StatelessWidget {
           const Padding(
             padding: EdgeInsets.all(16),
             child: Text(
-              'Read public proposals on Politeia. Proposal fetching and voting are unavailable in this build.',
+              'Read public proposals on Politeia. Open a Decred wallet for proposal and voting controls.',
             ),
           ),
           ListTile(
@@ -382,6 +394,12 @@ class Trade extends StatelessWidget {
             builder: (context, items, _) => ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                if (backend != null)
+                  ListTile(
+                    title: const Text('Exchange orders'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => openPage(context, LiveTrade(backend!)),
+                  ),
                 const Text('Saved estimates · this session only'),
                 const Text(
                   'Estimates are local calculations. No orders have been submitted.',
@@ -419,7 +437,9 @@ class Trade extends StatelessWidget {
       openPage(
         context,
         server.isEmpty
-            ? DexSetup(backend: backend, onSave: onSave)
+            ? (backend != null && PreviewScope.of(context) == null
+                  ? LiveTrade(backend, dex: true)
+                  : DexSetup(backend: backend, onSave: onSave))
             : DexMarket(server: server, pair: 'DCR/BTC'),
       );
     },
@@ -495,23 +515,36 @@ class _DexSetupState extends State<DexSetup> {
                     style: TextStyle(fontSize: 22),
                   ),
                   const Text(
-                    'DCRDEX is offline. You can estimate a trade without entering a password.',
+                    'Start the DEX client to manage your trading account, servers and orders.',
                     textAlign: TextAlign.center,
                   ),
-                  for (final label in [
-                    'New Password',
-                    'Confirm Password',
-                    'Restoration Seed (optional)',
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: TextField(
-                        enabled: false,
-                        obscureText: true,
-                        decoration: InputDecoration(labelText: label),
+                  if (widget.backend != null)
+                    FilledButton(
+                      onPressed: () => openPage(
+                        context,
+                        LiveTrade(widget.backend!, dex: true),
                       ),
+                      child: const Text('Open DCRDEX'),
+                    )
+                  else ...[
+                    for (final label in [
+                      'New Password',
+                      'Confirm Password',
+                      'Restoration Seed (optional)',
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: TextField(
+                          enabled: false,
+                          obscureText: true,
+                          decoration: InputDecoration(labelText: label),
+                        ),
+                      ),
+                    const FilledButton(
+                      onPressed: null,
+                      child: GioLabel('Next'),
                     ),
-                  const FilledButton(onPressed: null, child: GioLabel('Next')),
+                  ],
                 ],
               ),
               'Select Server': ListView(
@@ -658,7 +691,11 @@ class MixerIntro extends StatelessWidget {
           ),
           onPressed: () => openPage(
             context,
-            MixerSetup(backend: backend, walletId: walletId),
+            backend != null &&
+                    walletId != null &&
+                    PreviewScope.of(context) == null
+                ? DecredServicePage(backend!, walletId!, 'mixer')
+                : MixerSetup(backend: backend, walletId: walletId),
           ),
           child: const Text('Set up mixer for this wallet'),
         ),
