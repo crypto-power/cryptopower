@@ -1,13 +1,13 @@
 part of 'main.dart';
 
-bool _isStakingTransaction(Map<String, dynamic> tx) => const {
-  'ticket',
-  'vote',
-  'revocation',
-  'sstx',
-  'ssgen',
-  'ssrtx',
-}.contains(tx['type']?.toString().toLowerCase());
+const _stakingTypes = [
+  WalletActivity.tickets,
+  WalletActivity.votes,
+  WalletActivity.revocations,
+];
+bool _isStakingTransaction(Map<String, dynamic> tx) => _stakingTypes.any(
+  (a) => a.types.contains(tx['type']?.toString().toLowerCase()),
+);
 
 /// Read-only staking data reported by the selected DCR wallet. A purchase
 /// transaction by itself doesn't tell us whether a ticket is still live.
@@ -79,6 +79,20 @@ class _WalletStakingState extends State<WalletStaking> {
           ),
         ),
       ),
+      for (final activity in _stakingTypes)
+        ListTile(
+          title: Text(activity.title),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => openPage(
+            context,
+            TransactionHistoryScreen(
+              backend: widget.backend,
+              walletId: widget.walletId,
+              asset: 'DCR',
+              activity: activity,
+            ),
+          ),
+        ),
       const ListTile(
         title: Text('Auto ticket purchase'),
         subtitle: Text('Ticket purchasing is unavailable.'),

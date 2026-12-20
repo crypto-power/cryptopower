@@ -108,11 +108,12 @@ ThemeData _theme(bool dark) {
       focusedBorder: border.copyWith(borderSide: BorderSide(color: primary)),
     ),
     switchTheme: SwitchThemeData(
-      thumbColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected) ? Colors.white : null,
-      ),
+      thumbColor: const WidgetStatePropertyAll(Colors.white),
+      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       trackColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected) ? primary : null,
+        (s) => s.contains(WidgetState.selected)
+            ? primary
+            : const Color(0xffc4cbd2),
       ),
     ),
     listTileTheme: const ListTileThemeData(
@@ -235,7 +236,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             final gap = short
                 ? 20.0
                 : mobile
-                ? 64.0
+                ? 66.0
                 : 24.0;
             final imageHeight = short ? 125.0 : 172.0;
             final pageHeight =
@@ -305,6 +306,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                             style: TextStyle(
                                               fontSize: mobile ? 14 : 16,
                                               height: 1.28,
+                                              color: colors.onSurfaceVariant,
                                               letterSpacing: 0,
                                             ),
                                           ),
@@ -341,7 +343,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           height: short
                               ? 24
                               : mobile
-                              ? 99
+                              ? 97
                               : 35,
                         ),
                         ConstrainedBox(
@@ -449,7 +451,7 @@ class _SetupTypeScreenState extends State<SetupTypeScreen> {
                               selected: _recommended,
                               onTap: () => setState(() => _recommended = true),
                             ),
-                            const SizedBox(height: 18),
+                            const SizedBox(height: 12),
                             _SetupChoice(
                               title: 'Advanced',
                               description:
@@ -457,7 +459,7 @@ class _SetupTypeScreenState extends State<SetupTypeScreen> {
                               selected: !_recommended,
                               onTap: () => setState(() => _recommended = false),
                             ),
-                            SizedBox(height: box.maxHeight > 680 ? 103 : 20),
+                            SizedBox(height: box.maxHeight > 680 ? 109 : 20),
                             SizedBox(
                               width: double.infinity,
                               height: 45,
@@ -588,7 +590,8 @@ class _SetupChoice extends StatelessWidget {
             Text(
               translate(context, description),
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
                 fontSize: 16,
                 height: 1.15,
                 letterSpacing: 0,
@@ -762,6 +765,10 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: mobile ? 18 : 24,
+                                  letterSpacing: 0,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
                                   height: 1.25,
                                 ),
                               ),
@@ -846,6 +853,7 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 70,
+        leadingWidth: 48,
         titleSpacing: 0,
         leading: IconButton(
           tooltip: 'Back',
@@ -861,7 +869,7 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 5, 36, 24),
+            padding: const EdgeInsets.fromLTRB(16, 3, 36, 24),
             children: [
               const Text(
                 'Select Asset Type',
@@ -903,11 +911,11 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
                   if (v != null) setState(() => asset = v);
                 },
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
               Row(
                 children: [
                   Expanded(
-                    flex: 11,
+                    flex: 10,
                     child: OutlinedButton(
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -937,7 +945,7 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    flex: 19,
+                    flex: 18,
                     child: OutlinedButton(
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -1403,6 +1411,23 @@ class WalletHomeScreen extends StatefulWidget {
 class _WalletHomeScreenState extends State<WalletHomeScreen> {
   late Future<Map<String, dynamic>> _overview;
   Section _section = Section.overview;
+  final estimates = ValueNotifier<List<String>>([]);
+  @override
+  void dispose() {
+    estimates.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(WalletHomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.walletId != widget.walletId ||
+        oldWidget.backend != widget.backend) {
+      estimates.value = [];
+      _overview = _loadOverview();
+    }
+  }
+
   bool _updatingAutoSync = false;
 
   @override
@@ -1728,6 +1753,14 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                             onPressed: () => openPage(
                               context,
                               MixerIntro(
+                                history: opened
+                                    ? TransactionHistoryScreen(
+                                        backend: widget.backend,
+                                        walletId: widget.walletId,
+                                        asset: widget.asset,
+                                        activity: WalletActivity.mixed,
+                                      )
+                                    : null,
                                 backend: widget.backend,
                                 walletId: widget.walletId,
                               ),
@@ -2168,8 +2201,21 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                 Section.overview => dashboard,
                 Section.transactions => opened ? history : wallet,
                 Section.wallets => _WalletList(widget, overview, wallet),
-                Section.trade => Trade(backend: widget.backend),
-                Section.governance => Governance(backend: widget.backend),
+                Section.trade => Trade(
+                  backend: widget.backend,
+                  estimates: estimates,
+                ),
+                Section.governance => Governance(
+                  backend: widget.backend,
+                  votes: dcr && opened
+                      ? TransactionHistoryScreen(
+                          backend: widget.backend,
+                          walletId: widget.walletId,
+                          asset: 'DCR',
+                          activity: WalletActivity.votes,
+                        )
+                      : null,
+                ),
               },
             );
           },
@@ -2179,6 +2225,17 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   }
 }
 
+enum WalletActivity {
+  tickets('Ticket purchases', {'ticket', 'sstx'}),
+  votes('Vote transactions', {'vote', 'ssgen'}),
+  revocations('Revocations', {'revocation', 'ssrtx'}),
+  mixed('Mixed transactions', {'mixed'});
+
+  const WalletActivity(this.title, this.types);
+  final String title;
+  final Set<String> types;
+}
+
 class TransactionHistoryScreen extends StatefulWidget {
   const TransactionHistoryScreen({
     super.key,
@@ -2186,12 +2243,14 @@ class TransactionHistoryScreen extends StatefulWidget {
     required this.walletId,
     required this.asset,
     this.initialStaking = false,
+    this.activity,
   });
 
   final WalletBackend backend;
   final int walletId;
   final String asset;
   final bool initialStaking;
+  final WalletActivity? activity;
 
   @override
   State<TransactionHistoryScreen> createState() =>
@@ -2205,7 +2264,12 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   String search = '';
   late bool staking = widget.initialStaking;
   bool _matches(Map<String, dynamic> tx) {
-    if (widget.asset == 'DCR' && staking != _isStakingTransaction(tx)) {
+    final activity = widget.activity;
+    if (activity != null) {
+      if (!activity.types.contains(tx['type']?.toString().toLowerCase())) {
+        return false;
+      }
+    } else if (widget.asset == 'DCR' && staking != _isStakingTransaction(tx)) {
       return false;
     }
     return [
@@ -2274,7 +2338,10 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Transactions', style: TextStyle(fontSize: 18)),
+        title: Text(
+          widget.activity?.title ?? 'Transactions',
+          style: const TextStyle(fontSize: 18),
+        ),
         automaticallyImplyLeading:
             Navigator.canPop(context) &&
             context.findAncestorWidgetOfExactType<GioShell>() == null,
@@ -2352,7 +2419,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                     padding: const EdgeInsets.all(16),
                     children: [
                       TransactionFilters(
-                        showStaking: widget.asset == 'DCR',
+                        showStaking:
+                            widget.asset == 'DCR' && widget.activity == null,
                         staking: staking,
                         onCategory: (v) => setState(() => staking = v),
                         onSearch: (v) =>
