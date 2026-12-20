@@ -1,3 +1,7 @@
+import 'gio_preferences.dart';
+import 'gio_features.dart';
+import 'gio_details.dart';
+import 'gio_settings.dart';
 import 'package:cryptopower_flutter/backend/wallet_backend.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -205,7 +209,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Accounts'),
+        title: const GioLabel('Accounts'),
         actions: [
           IconButton(
             tooltip: 'Refresh accounts',
@@ -343,7 +347,7 @@ class _NewAccountDialogState extends State<_NewAccountDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: const GioLabel('Cancel'),
         ),
         FilledButton(
           onPressed: () {
@@ -352,7 +356,7 @@ class _NewAccountDialogState extends State<_NewAccountDialog> {
             if (name.isEmpty || passphrase.isEmpty) return;
             Navigator.pop(context, _NewAccountInput(name, passphrase));
           },
-          child: const Text('Create'),
+          child: const GioLabel('Create'),
         ),
       ],
     );
@@ -562,7 +566,7 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
                 ),
                 Card(
                   child: ListTile(
-                    title: const Text('Extended public key'),
+                    title: const GioLabel('Extended public key'),
                     subtitle: SelectableText(
                       _showExtendedKey
                           ? _details['extendedPublicKey'] as String? ?? ''
@@ -592,9 +596,7 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
                               final key =
                                   _details['extendedPublicKey'] as String?;
                               if (key == null || key.isEmpty) return;
-                              await Clipboard.setData(
-                                ClipboardData(text: key),
-                              );
+                              await Clipboard.setData(ClipboardData(text: key));
                               if (!context.mounted) return;
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
@@ -685,7 +687,7 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Transaction details'),
+        title: const GioLabel('Transaction details'),
         actions: [
           IconButton(
             tooltip: 'Refresh transaction details',
@@ -706,152 +708,149 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
               onRetry: () => setState(() => _details = _loadDetails()),
             );
           }
-          final transaction = {
-            ...widget.transaction,
-            ...snapshot.data!,
-          };
+          final transaction = {...widget.transaction, ...snapshot.data!};
           final hash = transaction['hash'] as String? ?? '';
-    final timestamp = transaction['timestamp'] as int? ?? 0;
-    final blockHeight = transaction['blockHeight'] as int? ?? 0;
-    final direction = switch (transaction['direction'] as int? ?? -1) {
-      0 => 'Sent',
-      1 => 'Received',
-      2 => 'Transferred',
-      _ => transaction['type'] as String? ?? 'Transaction',
-    };
-    final date = timestamp > 0
-        ? DateTime.fromMillisecondsSinceEpoch(
-            timestamp * 1000,
-          ).toLocal().toString()
-        : 'Pending';
+          final timestamp = transaction['timestamp'] as int? ?? 0;
+          final blockHeight = transaction['blockHeight'] as int? ?? 0;
+          final direction = switch (transaction['direction'] as int? ?? -1) {
+            0 => 'Sent',
+            1 => 'Received',
+            2 => 'Transferred',
+            _ => transaction['type'] as String? ?? 'Transaction',
+          };
+          final date = timestamp > 0
+              ? DateTime.fromMillisecondsSinceEpoch(
+                  timestamp * 1000,
+                ).toLocal().toString()
+              : 'Pending';
           final inputs = transaction['inputs'] as List? ?? const [];
           final outputs = transaction['outputs'] as List? ?? const [];
           return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680),
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Card(
-                child: Column(
-                  children: [
-                    _DetailBalanceRow(
-                      label: 'Amount',
-                      amount: formatWalletAmount(
-                        transaction['amount'] as String? ?? '0',
-                        widget.asset,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  Card(
+                    child: Column(
+                      children: [
+                        _DetailBalanceRow(
+                          label: 'Amount',
+                          amount: formatWalletAmount(
+                            transaction['amount'] as String? ?? '0',
+                            widget.asset,
+                          ),
+                        ),
+                        _DetailBalanceRow(
+                          label: 'Direction',
+                          amount: direction,
+                        ),
+                        _DetailBalanceRow(
+                          label: 'Type',
+                          amount: transaction['type'] as String? ?? '—',
+                        ),
+                        _DetailBalanceRow(
+                          label: 'Status',
+                          amount: blockHeight > 0
+                              ? 'Confirmed · Block $blockHeight'
+                              : 'Pending',
+                        ),
+                        _DetailBalanceRow(label: 'Date', amount: date),
+                        _DetailBalanceRow(
+                          label: 'Size',
+                          amount: '${transaction['size'] ?? '—'} bytes',
+                        ),
+                        _DetailBalanceRow(
+                          label: 'Version',
+                          amount: '${transaction['version'] ?? '—'}',
+                        ),
+                        _DetailBalanceRow(
+                          label: 'Lock time',
+                          amount: '${transaction['lockTime'] ?? '—'}',
+                        ),
+                        _DetailBalanceRow(
+                          label: 'Fee',
+                          amount: formatWalletAmount(
+                            transaction['fee'] as String? ?? '0',
+                            widget.asset,
+                          ),
+                        ),
+                        if ((transaction['label'] as String? ?? '').isNotEmpty)
+                          _DetailBalanceRow(
+                            label: 'Label',
+                            amount: transaction['label'] as String,
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (inputs.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Card(
+                      child: Column(
+                        children: [
+                          const ListTile(title: Text('Inputs')),
+                          for (final item in inputs)
+                            ListTile(
+                              title: Text(
+                                item['previousOutpoint'] as String? ?? '',
+                              ),
+                              subtitle: Text(
+                                'Account ${item['accountNumber'] ?? '—'}',
+                              ),
+                              trailing: Text(
+                                formatWalletAmount(
+                                  item['amount'] as String? ?? '0',
+                                  widget.asset,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                    _DetailBalanceRow(
-                      label: 'Direction',
-                      amount: direction,
-                    ),
-                    _DetailBalanceRow(
-                      label: 'Type',
-                      amount: transaction['type'] as String? ?? '—',
-                    ),
-                    _DetailBalanceRow(
-                      label: 'Status',
-                      amount: blockHeight > 0
-                          ? 'Confirmed · Block $blockHeight'
-                          : 'Pending',
-                    ),
-                    _DetailBalanceRow(label: 'Date', amount: date),
-                    _DetailBalanceRow(
-                      label: 'Size',
-                      amount: '${transaction['size'] ?? '—'} bytes',
-                    ),
-                    _DetailBalanceRow(
-                      label: 'Version',
-                      amount: '${transaction['version'] ?? '—'}',
-                    ),
-                    _DetailBalanceRow(
-                      label: 'Lock time',
-                      amount: '${transaction['lockTime'] ?? '—'}',
-                    ),
-                    _DetailBalanceRow(
-                      label: 'Fee',
-                      amount: formatWalletAmount(
-                        transaction['fee'] as String? ?? '0',
-                        widget.asset,
-                      ),
-                    ),
-                    if ((transaction['label'] as String? ?? '').isNotEmpty)
-                      _DetailBalanceRow(
-                        label: 'Label',
-                        amount: transaction['label'] as String,
-                      ),
                   ],
-                ),
-              ),
-              if (inputs.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Card(
-                  child: Column(
-                    children: [
-                      const ListTile(title: Text('Inputs')),
-                      for (final item in inputs)
-                        ListTile(
-                          title: Text(
-                            item['previousOutpoint'] as String? ?? '',
-                          ),
-                          subtitle: Text(
-                            'Account ${item['accountNumber'] ?? '—'}',
-                          ),
-                          trailing: Text(
-                            formatWalletAmount(
-                              item['amount'] as String? ?? '0',
-                              widget.asset,
+                  if (outputs.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Card(
+                      child: Column(
+                        children: [
+                          const ListTile(title: Text('Outputs')),
+                          for (final item in outputs)
+                            ListTile(
+                              title: Text(item['address'] as String? ?? ''),
+                              subtitle: Text(
+                                'Output ${item['index'] ?? '—'}'
+                                '${item['internal'] == true ? ' · Change' : ''}'
+                                ' · ${item['scriptType'] ?? ''}',
+                              ),
+                              trailing: Text(
+                                formatWalletAmount(
+                                  item['amount'] as String? ?? '0',
+                                  widget.asset,
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                    ],
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Card(
+                    child: ListTile(
+                      title: const GioLabel('Transaction ID'),
+                      subtitle: SelectableText(hash),
+                      trailing: IconButton(
+                        key: const ValueKey('copy-transaction-id'),
+                        tooltip: 'Copy transaction ID',
+                        onPressed: hash.isEmpty
+                            ? null
+                            : () => _copyHash(context, hash),
+                        icon: const Icon(Icons.copy),
+                      ),
+                    ),
                   ),
-                ),
-              ],
-              if (outputs.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Card(
-                  child: Column(
-                    children: [
-                      const ListTile(title: Text('Outputs')),
-                      for (final item in outputs)
-                        ListTile(
-                          title: Text(item['address'] as String? ?? ''),
-                          subtitle: Text(
-                            'Output ${item['index'] ?? '—'}'
-                            '${item['internal'] == true ? ' · Change' : ''}'
-                            ' · ${item['scriptType'] ?? ''}',
-                          ),
-                          trailing: Text(
-                            formatWalletAmount(
-                              item['amount'] as String? ?? '0',
-                              widget.asset,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              Card(
-                child: ListTile(
-                  title: const Text('Transaction ID'),
-                  subtitle: SelectableText(hash),
-                  trailing: IconButton(
-                    key: const ValueKey('copy-transaction-id'),
-                    tooltip: 'Copy transaction ID',
-                    onPressed: hash.isEmpty
-                        ? null
-                        : () => _copyHash(context, hash),
-                    icon: const Icon(Icons.copy),
-                  ),
-                ),
+                ],
               ),
-            ],
-          ),
-        ),
+            ),
           );
         },
       ),
@@ -882,6 +881,9 @@ class _SendScreenState extends State<SendScreen> {
   final _passphraseController = TextEditingController();
   List<Map<String, dynamic>> _accounts = [];
   int? _accountNumber;
+  // The existing bridge accepts one destination. Keep additional rows
+  // local and prevent the first destination from being submitted alone.
+  final _additionalRecipients = <UniqueKey>[];
   bool _sendMax = false;
   bool _isLoading = true;
   bool _isSubmitting = false;
@@ -933,6 +935,7 @@ class _SendScreenState extends State<SendScreen> {
   }
 
   Future<void> _prepare() async {
+    if (_additionalRecipients.isNotEmpty) return;
     final accountNumber = _accountNumber;
     final address = _addressController.text.trim();
     final amount = _amountController.text.trim();
@@ -970,6 +973,7 @@ class _SendScreenState extends State<SendScreen> {
   }
 
   Future<void> _send() async {
+    if (_additionalRecipients.isNotEmpty) return;
     if (_estimatedFee == null) {
       await _prepare();
       if (!mounted || _estimatedFee == null) return;
@@ -981,12 +985,22 @@ class _SendScreenState extends State<SendScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('Review transaction'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Destination'),
+            const GioLabel('From'),
+            Text(
+              _accounts.firstWhere(
+                        (entry) => entry['number'] == _accountNumber,
+                      )['name']
+                      as String? ??
+                  'Account',
+            ),
+            const SizedBox(height: 12),
+            const GioLabel('To'),
             SelectableText(_addressController.text.trim()),
             const SizedBox(height: 12),
             Text('Amount: ${_amountController.text.trim()} ${widget.asset}'),
@@ -999,7 +1013,7 @@ class _SendScreenState extends State<SendScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: const GioLabel('Cancel'),
           ),
           FilledButton(
             key: const ValueKey('confirm-send-transaction'),
@@ -1034,7 +1048,7 @@ class _SendScreenState extends State<SendScreen> {
           actions: [
             FilledButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Done'),
+              child: const GioLabel('Done'),
             ),
           ],
         ),
@@ -1050,7 +1064,16 @@ class _SendScreenState extends State<SendScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Send')),
+      appBar: AppBar(
+        title: const GioLabel('Send'),
+        actions: [
+          IconButton(
+            tooltip: 'Coin selection',
+            icon: const Icon(Icons.tune),
+            onPressed: () => openPage(context, const CoinSelection()),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -1066,7 +1089,7 @@ class _SendScreenState extends State<SendScreen> {
                         key: const ValueKey('send-account'),
                         initialValue: _accountNumber,
                         decoration: const InputDecoration(
-                          labelText: 'From account',
+                          labelText: 'Source account',
                         ),
                         items: [
                           for (final account in _accounts)
@@ -1104,16 +1127,80 @@ class _SendScreenState extends State<SendScreen> {
                         ),
                         onChanged: (_) => setState(() => _estimatedFee = null),
                       ),
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        value: _sendMax,
-                        title: const Text('Send maximum amount'),
-                        onChanged: (value) => setState(() {
-                          _sendMax = value ?? false;
-                          _estimatedFee = null;
-                          if (!_sendMax) _amountController.clear();
-                        }),
+                      if (_additionalRecipients.isEmpty)
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: _sendMax,
+                          title: const Text('Send maximum amount'),
+                          onChanged: (value) => setState(() {
+                            _sendMax = value ?? false;
+                            _estimatedFee = null;
+                            if (!_sendMax) _amountController.clear();
+                          }),
+                        ),
+                      for (final key in _additionalRecipients)
+                        Card(
+                          key: key,
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Recipient ${_additionalRecipients.indexOf(key) + 2}',
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Remove recipient',
+                                      onPressed: () => setState(
+                                        () => _additionalRecipients.remove(key),
+                                      ),
+                                      icon: const Icon(Icons.close),
+                                    ),
+                                  ],
+                                ),
+                                const TextField(
+                                  autocorrect: false,
+                                  decoration: InputDecoration(
+                                    labelText: 'Destination address',
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                TextField(
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                  decoration: InputDecoration(
+                                    labelText: 'Amount (${widget.asset})',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: _isSubmitting || _sendMax
+                              ? null
+                              : () => setState(() {
+                                  _estimatedFee = null;
+                                  _additionalRecipients.add(UniqueKey());
+                                }),
+                          icon: const Icon(Icons.add),
+                          label: const Text('Add recipient'),
+                        ),
                       ),
+                      if (_additionalRecipients.isNotEmpty)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 12),
+                          child: Text(
+                            'Multiple recipients are available for layout preview only. Remove the extra recipients to send.',
+                          ),
+                        ),
                       TextField(
                         controller: _labelController,
                         decoration: const InputDecoration(
@@ -1149,13 +1236,19 @@ class _SendScreenState extends State<SendScreen> {
                       ],
                       const SizedBox(height: 20),
                       OutlinedButton(
-                        onPressed: _isSubmitting ? null : _prepare,
+                        onPressed:
+                            _isSubmitting || _additionalRecipients.isNotEmpty
+                            ? null
+                            : _prepare,
                         child: const Text('Review fee'),
                       ),
                       const SizedBox(height: 8),
                       FilledButton(
                         key: const ValueKey('send-confirm'),
-                        onPressed: _isSubmitting ? null : _send,
+                        onPressed:
+                            _isSubmitting || _additionalRecipients.isNotEmpty
+                            ? null
+                            : _send,
                         child: _isSubmitting
                             ? const SizedBox.square(
                                 dimension: 20,
@@ -1163,7 +1256,7 @@ class _SendScreenState extends State<SendScreen> {
                                   strokeWidth: 2,
                                 ),
                               )
-                            : const Text('Send'),
+                            : const GioLabel('Send'),
                       ),
                     ],
                   ),
@@ -1346,7 +1439,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Receive'),
+        title: const GioLabel('Receive'),
         actions: [
           IconButton(
             tooltip: 'Refresh address',
@@ -1400,7 +1493,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                         key: const ValueKey('receive-account'),
                         initialValue: _accountNumber,
                         decoration: const InputDecoration(
-                          labelText: 'Receive account',
+                          labelText: 'Account',
                           border: OutlineInputBorder(),
                         ),
                         items: [
@@ -1423,10 +1516,18 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                             padding: const EdgeInsets.all(24),
                             child: Column(
                               children: [
+                                const Text(
+                                  'My address',
+                                  style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
                                 QrImageView(
                                   key: const ValueKey('receive-qr'),
                                   data: _address!,
-                                  size: 220,
+                                  size: 192,
                                   backgroundColor: Colors.white,
                                 ),
                                 const SizedBox(height: 20),
@@ -1484,8 +1585,12 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
 }
 
 class WalletSettingsScreen extends StatefulWidget {
+  final VoidCallback? backup;
+  final Widget? statistics;
   const WalletSettingsScreen({
     super.key,
+    this.backup,
+    this.statistics,
     required this.backend,
     required this.walletId,
     required this.name,
@@ -1541,11 +1646,11 @@ class _RenameWalletDialogState extends State<_RenameWalletDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: const GioLabel('Cancel'),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, _controller.text.trim()),
-          child: const Text('Save'),
+          child: const GioLabel('Save'),
         ),
       ],
     );
@@ -1611,7 +1716,7 @@ class _ChangePassphraseDialogState extends State<_ChangePassphraseDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: const GioLabel('Cancel'),
         ),
         FilledButton(
           onPressed: () {
@@ -1691,9 +1796,7 @@ class _DeleteWalletDialogState extends State<_DeleteWalletDialog> {
               key: const ValueKey('delete-wallet-passphrase'),
               controller: _controller,
               obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Wallet passphrase',
-              ),
+              decoration: const InputDecoration(labelText: 'Wallet passphrase'),
             ),
           ],
           if (_error != null) ...[
@@ -1708,7 +1811,7 @@ class _DeleteWalletDialogState extends State<_DeleteWalletDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: const GioLabel('Cancel'),
         ),
         FilledButton(
           onPressed: () {
@@ -1731,7 +1834,7 @@ class _DeleteWalletDialogState extends State<_DeleteWalletDialog> {
           style: FilledButton.styleFrom(
             backgroundColor: Theme.of(context).colorScheme.error,
           ),
-          child: const Text('Delete'),
+          child: const GioLabel('Delete'),
         ),
       ],
     );
@@ -1853,61 +1956,90 @@ class _WalletSettingsScreenState extends State<WalletSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Wallet settings')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.account_balance_wallet_outlined),
-                  title: Text(_name),
-                  subtitle: Text(
-                    '${widget.asset}${widget.watchOnly ? ' · Watch-only' : ''}',
-                  ),
-                  trailing: const Icon(Icons.edit_outlined),
-                  onTap: _isWorking ? null : _renameWallet,
-                ),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
-              if (!widget.watchOnly) ...[
-                const SizedBox(height: 24),
-                OutlinedButton.icon(
-                  onPressed: _isWorking ? null : _changePassphrase,
-                  icon: const Icon(Icons.password_outlined),
-                  label: const Text('Change wallet passphrase'),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: _isWorking ? null : _lockWallet,
-                  icon: const Icon(Icons.lock_outline),
-                  label: const Text('Lock wallet'),
-                ),
-                const SizedBox(height: 24),
-                OutlinedButton.icon(
-                  key: const ValueKey('delete-wallet'),
-                  onPressed: _isWorking ? null : _deleteWallet,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Theme.of(context).colorScheme.error,
-                  ),
-                  icon: const Icon(Icons.delete_outline),
-                  label: const Text('Delete wallet'),
-                ),
-              ],
-            ],
-          ),
+    return PageList('Wallet settings', [
+      if (_error != null)
+        Text(
+          _error!,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
         ),
-      ),
-    );
+      Group('General', [
+        if (!widget.watchOnly)
+          ListTile(
+            title: const Text('Spending password'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _isWorking ? null : _changePassphrase,
+          ),
+        ListTile(
+          title: const GioLabel('Rename wallet'),
+          subtitle: Text(_name),
+          trailing: const Icon(Icons.edit_outlined),
+          onTap: _isWorking ? null : _renameWallet,
+        ),
+        if (!widget.watchOnly) ...[
+          ListTile(
+            title: const GioLabel('Export wallet seed'),
+            enabled: widget.backup != null,
+            onTap: widget.backup,
+            trailing: const Icon(Icons.chevron_right),
+          ),
+          const SwitchListTile(
+            title: Text('Spend unconfirmed funds'),
+            value: false,
+            onChanged: null,
+          ),
+          if (widget.asset == 'DCR')
+            const SwitchListTile(
+              title: GioLabel('Allow spending from unmixed account'),
+              value: false,
+              onChanged: null,
+            ),
+        ],
+        const SwitchListTile(
+          title: GioLabel('Connect to specific peer'),
+          value: false,
+          onChanged: null,
+        ),
+        if (!widget.watchOnly)
+          OutlinedButton.icon(
+            onPressed: _isWorking ? null : _lockWallet,
+            icon: const Icon(Icons.lock_outline),
+            label: const Text('Lock wallet'),
+          ),
+      ]),
+      Group('Debug', [
+        const ListTile(enabled: false, title: GioLabel('Rescan blockchain')),
+        const ListTile(enabled: false, title: Text('Set gap limit')),
+        link(context, 'View log', const LogPage(title: 'Wallet log')),
+        if (widget.statistics != null)
+          link(context, 'View statistics', widget.statistics!),
+      ]),
+      Group('Security tools', [
+        for (final tool in [
+          MessageTool.verify,
+          MessageTool.validate,
+          if (!widget.watchOnly) MessageTool.sign,
+        ])
+          link(
+            context,
+            tool.title,
+            MessagePage(
+              tool,
+              backend: widget.backend,
+              walletId: widget.walletId,
+            ),
+          ),
+      ]),
+      if (!widget.watchOnly)
+        Group('Danger zone', [
+          ListTile(
+            key: const ValueKey('delete-wallet'),
+            onTap: _isWorking ? null : _deleteWallet,
+            textColor: Theme.of(context).colorScheme.error,
+            title: const Text('Delete wallet'),
+            trailing: const Icon(Icons.delete_outline),
+          ),
+        ]),
+    ]);
   }
 }
 

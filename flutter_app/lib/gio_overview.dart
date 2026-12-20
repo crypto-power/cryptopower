@@ -1,0 +1,140 @@
+import 'gio_preferences.dart';
+import 'package:flutter/material.dart';
+
+/// The overview keeps balances and wallet sync separate from the market feed.
+class MarketOverview extends StatelessWidget {
+  const MarketOverview({super.key, this.quotes = const {}});
+  final Map<String, ({String price, String change})> quotes;
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Market Overview',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 12),
+            if (!compact)
+              const Row(
+                children: [
+                  Expanded(child: GioLabel('Name')),
+                  Expanded(child: Text('Price', textAlign: TextAlign.end)),
+                  Expanded(child: Text('24h Change', textAlign: TextAlign.end)),
+                ],
+              ),
+            for (final (ticker, name, image) in const [
+              ('DCR', 'Decred', 'logo_dcr_blue'),
+              ('BTC', 'Bitcoin', 'go_logo_btc'),
+              ('LTC', 'Litecoin', 'go_logo_ltc'),
+            ])
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: compact ? 3 : 2,
+                      child: Row(
+                        children: [
+                          Image.asset(
+                            'assets/$image.png',
+                            width: 28,
+                            height: 28,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(name),
+                                Text(
+                                  ticker,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        quotes[ticker]?.price ?? '—',
+                        textAlign: TextAlign.end,
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        quotes[ticker]?.change ?? '—',
+                        textAlign: TextAlign.end,
+                        style: TextStyle(
+                          color: quotes[ticker] == null
+                              ? null
+                              : quotes[ticker]!.change.startsWith('-')
+                              ? const Color(0xffed6d47)
+                              : const Color(0xff00a05f),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class TransactionFilters extends StatelessWidget {
+  const TransactionFilters({
+    super.key,
+    required this.showStaking,
+    required this.onSearch,
+    required this.onCategory,
+    required this.staking,
+  });
+  final bool showStaking, staking;
+  final ValueChanged<String> onSearch;
+  final ValueChanged<bool> onCategory;
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      if (showStaking)
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final (category, label) in const [
+                (false, 'Regular Transactions'),
+                (true, 'Staking Transactions'),
+              ])
+                TextButton(
+                  onPressed: () => onCategory(category),
+                  style: TextButton.styleFrom(
+                    foregroundColor: category == staking
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context).colorScheme.onSurface,
+                  ),
+                  child: Text(label),
+                ),
+            ],
+          ),
+        ),
+      TextField(
+        onChanged: onSearch,
+        decoration: const InputDecoration(
+          prefixIcon: Icon(Icons.search),
+          hintText: 'Search',
+        ),
+      ),
+      const SizedBox(height: 12),
+    ],
+  );
+}

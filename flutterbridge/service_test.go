@@ -95,6 +95,14 @@ func TestWalletLifecycleProtocol(t *testing.T) {
 	if !overview.BackupNeeded {
 		t.Fatalf("new wallet should require a recovery phrase backup: %+v", overview)
 	}
+	invalid := decodeResponse(t, service.Call(`{"version":1,"id":"bad","method":"verifySeed","params":{"walletId":`+jsonNumber(created.ID)+`,"passphrase":"test-only wallet passphrase","seed":"wrong words"}}`))
+	if invalid.Error == "" || strings.Contains(invalid.Error, passphrase) || strings.Contains(invalid.Error, "wrong words") {
+		t.Fatal("invalid backup must fail without returning secrets")
+	}
+	verified := callForResult[map[string]bool](t, service, "verify", "verifySeed", `{"walletId":`+jsonNumber(created.ID)+`,"passphrase":"test-only wallet passphrase","seed":"`+seed+`"}`)
+	if !verified["verified"] || callForResult[walletOverview](t, service, "after", "walletOverview", `{"walletId":`+jsonNumber(created.ID)+`}`).BackupNeeded {
+		t.Fatal("verified backup still required")
+	}
 	autoSyncOff := callForResult[walletOverview](t, service, "19", "setWalletAutoSync", `{
 		"walletId":`+jsonNumber(created.ID)+`,
 		"enabled":false
@@ -138,6 +146,28 @@ func TestWalletLifecycleProtocol(t *testing.T) {
 	}`)
 	if address["address"] == "" {
 		t.Fatal("wallet receive address is empty")
+	}
+	// The offline test wallet has not run network address discovery.
+	if err := service.manager.WalletWithID(created.ID).Internal().DCR.SyncLastReturnedAddress(t.Context(), 0, 0, 2); err != nil {
+		t.Fatal(err)
+	}
+	msg := map[string]any{"walletId": created.ID, "address": address["address"], "message": "CryptoPower test message"}
+	params := func() string {
+		b, err := json.Marshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if !callForResult[map[string]bool](t, service, "validate", "validateAddress", params())["owned"] {
+		t.Fatal("wallet does not recognize its address")
+	}
+	msg["passphrase"] = passphrase
+	signed := callForResult[map[string]string](t, service, "sign", "signMessage", params())
+	delete(msg, "passphrase")
+	msg["signature"] = signed["signature"]
+	if !callForResult[map[string]bool](t, service, "check", "verifyMessage", params())["valid"] {
+		t.Fatal("failed to verify signed message")
 	}
 	newAccount := callForResult[accountInfo](t, service, "17", "createAccount", `{
 		"walletId":`+jsonNumber(created.ID)+`,

@@ -1,0 +1,365 @@
+import 'package:cryptopower_flutter/gio_details.dart';
+import 'package:flutter/services.dart';
+import 'dart:convert';
+import '../test/fake_wallet_backend.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:cryptopower_flutter/main.dart';
+import 'package:cryptopower_flutter/wallet_screens.dart';
+import 'package:cryptopower_flutter/gio_features.dart';
+import 'package:cryptopower_flutter/gio_settings.dart';
+
+void main() {
+  testWidgets('screens', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.runAsync(() async {
+      for (final f in jsonDecode(
+        await rootBundle.loadString('FontManifest.json'),
+      )) {
+        final loader = FontLoader(f['family']);
+        for (final font in f['fonts']) {
+          loader.addFont(rootBundle.load(font['asset']));
+        }
+        await loader.load();
+      }
+    });
+    final backend = FakeWalletBackend();
+    final app = CryptopowerApp(backend: backend);
+    await tester.pumpWidget(app);
+    final theme = tester.widget<MaterialApp>(find.byType(MaterialApp)).theme;
+    Future<void> snap(String name) async {
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await Future.wait(
+          imageCache.pendingImageCount == 0
+              ? <Future<void>>[]
+              : [Future<void>.delayed(const Duration(milliseconds: 200))],
+        );
+      });
+      await tester.pumpAndSettle();
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('../build/gio-screens/$name.png'),
+      );
+    }
+
+    Future<void> tap(String s) async {
+      await tester.tap(find.text(s));
+      await tester.pumpAndSettle();
+    }
+
+    await snap('01-onboarding');
+    await tap('Next');
+    await snap('02-platform');
+    await tap('Next');
+    await snap('03-exchange');
+    await tap('Get Started');
+    await snap('04-setup');
+    await tap('Next');
+    await snap('05-welcome');
+    await tap('Add wallet');
+    await snap('06-add');
+    await tap('New wallet');
+    await snap('07-create');
+    await tester.enterText(
+      find.byKey(const ValueKey('wallet-name')),
+      'Test DCR',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('wallet-passphrase')),
+      'test passphrase',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('wallet-passphrase-confirm')),
+      'test passphrase',
+    );
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Keep in mind'), findsOneWidget);
+    expect(find.byKey(const ValueKey('recovery-phrase')), findsNothing);
+    Future<void> press(Finder target) async {
+      await tester.scrollUntilVisible(
+        target,
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await snap('47-instructions');
+    for (var i = 0; i < 5; i++) {
+      await press(find.byKey(ValueKey('warning-$i')));
+    }
+    await press(find.text('View seed phrase'));
+    expect(find.byKey(const ValueKey('recovery-phrase')), findsOneWidget);
+    await snap('48-sample-words');
+    await press(find.text('I have written down all 6 words'));
+    await snap('49-verification');
+    for (final (i, word)
+        in 'alpha beta gamma delta epsilon zeta'.split(' ').indexed) {
+      await press(
+        find.descendant(
+          of: find.byKey(ValueKey('word-$i')),
+          matching: find.text(word),
+        ),
+      );
+    }
+    await press(find.text('Verify'));
+    await tester.enterText(find.byType(TextField), 'test passphrase');
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    await snap('50-verified');
+    await press(find.text('Back to Wallets'));
+    await snap('08-dashboard');
+    await tap('Wallets');
+    await snap('14-wallets');
+    await tap('Test DCR');
+    await snap('29-info');
+    await tester.ensureVisible(find.text('Statistics'));
+    await tester.pumpAndSettle();
+    await tap('Statistics');
+    await snap('51-statistics');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap('Governance');
+    await snap('15-governance');
+    await tap('Fetch proposals');
+    await snap('16-proposals');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap('Trade');
+    await snap('17-trade');
+    await tap('Centralized Exchange');
+    await snap('18-cex');
+    await tap('Trade History');
+    await snap('64-trade-history');
+    await tester.tap(find.byTooltip('Settings'));
+    await snap('19-settings');
+
+    Future<void> show(Widget w, String name) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          theme: theme,
+          debugShowCheckedModeBanner: false,
+          home: w,
+        ),
+      );
+      await snap(name);
+    }
+
+    await show(
+      SendScreen(backend: backend, walletId: 42, asset: 'DCR'),
+      '09-send',
+    );
+    await tap('Add recipient');
+    await snap('69-recipients');
+    await tester.tap(find.byTooltip('Remove recipient'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('send-address')),
+      'DsExampleDestination',
+    );
+    await tester.enterText(find.byKey(const ValueKey('send-amount')), '0.25');
+    await tester.enterText(
+      find.byKey(const ValueKey('send-passphrase')),
+      'sample',
+    );
+    await press(find.byKey(const ValueKey('send-confirm')));
+    await snap('70-review');
+
+    await show(
+      ReceiveScreen(backend: backend, walletId: 42, asset: 'DCR'),
+      '10-receive',
+    );
+    await show(
+      AccountsScreen(
+        backend: backend,
+        walletId: 42,
+        asset: 'DCR',
+        watchOnly: false,
+      ),
+      '11-accounts',
+    );
+    await show(
+      TransactionHistoryScreen(backend: backend, walletId: 42, asset: 'DCR'),
+      '12-history',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('transaction-abcdef0123456789')),
+    );
+    await snap('13-details');
+    await show(const HelpPage(), '20-help');
+    await show(const AboutPage(), '21-about');
+    await show(const Staking(), '22-stake');
+    await show(const MixerIntro(), '23-mixer');
+    await show(const MixerSetup(), '24-setup');
+    await show(const DexSetup(), '25-dex');
+    await show(const MessagePage(MessageTool.verify), '26-verify');
+    await show(const ExchangeOrder(), '27-exchange');
+    await show(const AppLicense(), '28-license');
+    await show(const CoinSelection(), '30-coins');
+    await show(const MigrationPage(['Sample DCR']), '31-migrate');
+    await show(const LogPage(log: '[INF] Wallet opened'), '32-log');
+    await show(
+      const DexMarket(server: 'Example', pair: 'DCR/BTC'),
+      '33-market',
+    );
+    await show(
+      const AccountMixer(
+        mixed: '0.75 DCR',
+        unmixed: '0.25 DCR',
+        progress: 0.75,
+        mixedAccount: 'Mixed',
+        unmixedAccount: 'Unmixed',
+      ),
+      '34-mixed',
+    );
+    await show(
+      const ProposalDetails(
+        title: 'Sample proposal',
+        version: '1',
+        published: 'Today',
+        token: 'example',
+        yes: 75,
+        no: 25,
+        quorum: '20%',
+        discussions: 1,
+      ),
+      '35-proposal',
+    );
+    await tap('Vote');
+    await snap('36-vote');
+    await show(
+      const OrderDetails(
+        sending: '1 DCR',
+        receiving: '0.1 LTC',
+        status: 'Pending',
+        expires: '10m',
+      ),
+      '37-order',
+    );
+    await show(const MessagePage(MessageTool.sign), '38-sign');
+    await show(const MessagePage(MessageTool.validate), '39-validate');
+    await show(const Staking(), '40-staking');
+    await press(find.text('Auto ticket purchase'));
+    await snap('41-tickets');
+    await show(const Scaffold(body: GovernanceTabs()), '42-governance');
+    await tap('Consensus Changes');
+    await snap('43-consensus');
+    await tap('Treasury Spending');
+    await snap('44-treasury');
+    await show(const MixerSetup(), '45-mixer');
+    await tap('Manual Setup');
+    await snap('46-manual');
+    await show(
+      WalletSetupScreen(backend: backend, restore: true),
+      '52-restore',
+    );
+    await tap('Hex');
+    await snap('73-hex');
+    await show(
+      WalletSetupScreen(backend: backend, watchOnly: true),
+      '53-watch',
+    );
+    await show(
+      WalletUnlockScreen(
+        backend: backend,
+        walletId: 42,
+        name: 'Test DCR',
+        asset: 'DCR',
+      ),
+      '54-unlock',
+    );
+    await show(
+      WalletSettingsScreen(
+        backend: backend,
+        walletId: 42,
+        name: 'Test DCR',
+        asset: 'DCR',
+        watchOnly: false,
+      ),
+      '55-wallet-settings',
+    );
+    await tap('Spending password');
+    await snap('65-change-password');
+    await tap('Cancel');
+    await tap('Rename wallet');
+    await snap('66-rename');
+    await tap('Cancel');
+    await press(find.text('Delete wallet'));
+    await snap('67-delete');
+    await tap('Cancel');
+    for (final ticker in ['DCR', 'BTC', 'LTC']) {
+      await show(
+        AccountDetailsScreen(
+          backend: backend,
+          walletId: 42,
+          account: const {
+            'number': 0,
+            'name': 'Default',
+            'total': '1.00000000',
+            'spendable': '0.75000000',
+            'locked': '0.25000000',
+          },
+          asset: ticker,
+        ),
+        '56-account-$ticker',
+      );
+    }
+    await show(const ExchangeOrder(), '57-order-form');
+    await tap('Order scheduler');
+    await snap('58-scheduler');
+    await tap('Cancel');
+    await tap('Settings');
+    await snap('59-order-settings');
+    await show(const DexSetup(), '60-password');
+    await tap('Select Server');
+    await snap('61-server');
+    await tap('Add server');
+    await snap('68-add-server');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap('Post Bond');
+    await snap('62-bond');
+    await tester.pumpWidget(
+      CryptopowerApp(
+        key: UniqueKey(),
+        backend: backend,
+        themeMode: ThemeMode.dark,
+        home: WalletHomeScreen(
+          backend: backend,
+          walletId: 42,
+          name: 'Test DCR',
+          asset: 'DCR',
+        ),
+      ),
+    );
+    await snap('71-dark');
+    await tap('Wallets');
+    await snap('72-dark-wallets');
+    tester.view.physicalSize = const Size(1100, 780);
+    await show(
+      WalletHomeScreen(
+        quotes: const {
+          'DCR': (price: r'$15.00', change: '+2.0%'),
+          'BTC': (price: r'$65,000', change: '-0.7%'),
+          'LTC': (price: r'$72.00', change: '+1.2%'),
+        },
+        backend: backend,
+        walletId: 42,
+        name: 'Test DCR',
+        asset: 'DCR',
+      ),
+      '63-desktop',
+    );
+  });
+}

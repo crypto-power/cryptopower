@@ -59,6 +59,7 @@ flutter:
   uses-material-design: true
 
   assets:
+    - assets/gio/
     - assets/appicon.png
     - assets/ic_multi_wallet.png
     - assets/ic_cross_platform.png
