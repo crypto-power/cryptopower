@@ -11,8 +11,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"gioui.org/app"
 )
 
 type ProposalStatus int
@@ -189,16 +187,13 @@ func TrimNonAphaNumeric(text string) string {
 }
 
 // GetFreeDiskSpace returns the available disk space (in MB).
-func GetFreeDiskSpace() (uint64, error) {
+func GetFreeDiskSpace(rootDir string) (uint64, error) {
 	var path string
 	var err error
 	switch runtime.GOOS {
 	case "android", "ios", "linux", "darwin", "windows":
 		if runtime.GOOS == "android" || runtime.GOOS == "ios" {
-			path, err = app.DataDir()
-			if err != nil {
-				return 0, err
-			}
+			path = rootDir
 		} else {
 			path, err = os.UserHomeDir()
 			if err != nil {

@@ -14,8 +14,8 @@ abstract interface class WalletBackend {
   Future<void> close();
 
   factory WalletBackend.platform() {
-    if (Platform.isAndroid) {
-      return _AndroidWalletBackend();
+    if (Platform.isAndroid || Platform.isIOS) {
+      return _MobileWalletBackend();
     }
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       return DesktopWalletBackend();
@@ -33,11 +33,12 @@ class WalletBackendException implements Exception {
   String toString() => message;
 }
 
-class _AndroidWalletBackend implements WalletBackend {
+class _MobileWalletBackend implements WalletBackend {
   static const _channel = MethodChannel(
     'com.dreacotdigital.cryptopower_flutter/wallet',
   );
   bool _initialized = false;
+  int _nextID = 0;
 
   @override
   Future<Map<String, dynamic>> initialize(String network) async {
@@ -58,7 +59,7 @@ class _AndroidWalletBackend implements WalletBackend {
       'call',
       jsonEncode({
         'version': 1,
-        'id': 'flutter',
+        'id': (++_nextID).toString(),
         'method': method,
         'params': params,
       }),

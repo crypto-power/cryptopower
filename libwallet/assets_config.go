@@ -368,7 +368,7 @@ func (mgr *AssetsManager) IsInternalStorageSufficient(assetType utils.AssetType,
 	estimatedHeadersSize := blocksSinceGenesis / 1000
 
 	// Get free internal memory in MB
-	freeInternalMemory, err := utils.GetFreeDiskSpace()
+	freeInternalMemory, err := utils.GetFreeDiskSpace(mgr.RootDir())
 	if err != nil {
 		log.Infof("Error checking free disk space: %v", err)
 		return false, 0, 0

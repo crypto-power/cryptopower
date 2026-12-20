@@ -16,9 +16,17 @@ import (
 )
 
 type Service struct {
-	mu      sync.Mutex
-	manager *libwallet.AssetsManager
-	closed  bool
+	dexReview     *dexReview
+	dexCancel     func()
+	mu            sync.Mutex
+	manager       *libwallet.AssetsManager
+	closed        bool
+	startupLocked bool
+	activity      map[int]*activity
+	job           *operation
+	sequence      uint64
+	draft         *sendDraft
+	quote         *quote
 }
 
 type request struct {
@@ -63,21 +71,22 @@ type walletResult struct {
 }
 
 type walletOverview struct {
-	ID           int    `json:"id"`
-	Name         string `json:"name"`
-	Asset        string `json:"asset"`
-	WatchOnly    bool   `json:"watchOnly"`
-	BackupNeeded bool   `json:"backupNeeded"`
-	Opened       bool   `json:"opened"`
-	Locked       bool   `json:"locked"`
-	AutoSync     bool   `json:"autoSync"`
-	Synced       bool   `json:"synced"`
-	Syncing      bool   `json:"syncing"`
-	Peers        int32  `json:"peers"`
-	BlockHeight  int32  `json:"blockHeight"`
-	Total        string `json:"total"`
-	Spendable    string `json:"spendable"`
-	LockedFunds  string `json:"lockedFunds"`
+	ActivitySupported bool   `json:"activitySupported"`
+	ID                int    `json:"id"`
+	Name              string `json:"name"`
+	Asset             string `json:"asset"`
+	WatchOnly         bool   `json:"watchOnly"`
+	BackupNeeded      bool   `json:"backupNeeded"`
+	Opened            bool   `json:"opened"`
+	Locked            bool   `json:"locked"`
+	AutoSync          bool   `json:"autoSync"`
+	Synced            bool   `json:"synced"`
+	Syncing           bool   `json:"syncing"`
+	Peers             int32  `json:"peers"`
+	BlockHeight       int32  `json:"blockHeight"`
+	Total             string `json:"total"`
+	Spendable         string `json:"spendable"`
+	LockedFunds       string `json:"lockedFunds"`
 }
 
 type transactionInfo struct {
@@ -198,7 +207,7 @@ func NewService(rootDir, network string) (*Service, error) {
 		return nil, fmt.Errorf("initialize wallet backend: %w", err)
 	}
 
-	return &Service{manager: manager}, nil
+	return &Service{manager: manager, startupLocked: manager.VerifyStartupPassphrase("") != nil, activity: make(map[int]*activity)}, nil
 }
 
 // Call dispatches a versioned JSON request and returns a JSON response.
@@ -223,6 +232,12 @@ func (s *Service) Call(payload string) string {
 		return encodeResponse(response{ID: req.ID, Error: "wallet service is closed"})
 	}
 
+	if s.startupLocked && req.Method != "status" && req.Method != "openWallets" && req.Method != "close" {
+		return encodeResponse(response{ID: req.ID, Error: "startup password required"})
+	}
+	if s.job != nil && req.Method != "operation" && req.Method != "cancelOperation" && req.Method != "close" && req.Method != "walletActivity" && req.Method != "status" {
+		return encodeResponse(response{ID: req.ID, Error: "a wallet operation is in progress"})
+	}
 	var result any
 	var err error
 	switch req.Method {
@@ -269,6 +284,7 @@ func (s *Service) Call(payload string) string {
 	case "openWallets":
 		err = s.openWallets(req.Params)
 		if err == nil {
+			s.startupLocked = false
 			result, err = s.status()
 		}
 	case "createWallet":
@@ -284,11 +300,11 @@ func (s *Service) Call(payload string) string {
 	case "getSeed":
 		result, err = s.getSeed(req.Params)
 	case "close":
-		s.manager.Shutdown()
+		s.shutdown()
 		s.closed = true
 		result = map[string]bool{"closed": true}
 	default:
-		err = fmt.Errorf("unknown method %q", req.Method)
+		result, err = s.feature(req)
 	}
 	if err != nil {
 		return encodeResponse(response{ID: req.ID, Error: err.Error()})
@@ -346,7 +362,7 @@ func (s *Service) accounts(params json.RawMessage) (map[string]any, error) {
 	for _, account := range accounts.Accounts {
 		result = append(result, summarizeAccount(wallet, account))
 	}
-	return map[string]any{"accounts": result}, nil
+	return map[string]any{"accounts": result, "reviewedSend": true}, nil
 }
 
 func (s *Service) createAccount(params json.RawMessage) (accountInfo, error) {
@@ -476,120 +492,6 @@ func parseCoinAmount(amount string) (int64, error) {
 	return value.Int64(), nil
 }
 
-func (s *Service) sendPrepare(params json.RawMessage) (map[string]any, error) {
-	var input struct {
-		WalletID      *int   `json:"walletId"`
-		AccountNumber *int32 `json:"accountNumber"`
-		Address       string `json:"address"`
-		Amount        string `json:"amount"`
-		SendMax       bool   `json:"sendMax"`
-	}
-	if err := json.Unmarshal(params, &input); err != nil {
-		return nil, errors.New("invalid sendPrepare parameters")
-	}
-	wallet, err := s.getLoadedWallet(input.WalletID)
-	if err != nil {
-		return nil, err
-	}
-	if wallet.IsWatchingOnlyWallet() {
-		return nil, errors.New("cannot send from a watch-only wallet")
-	}
-	if input.AccountNumber == nil {
-		return nil, errors.New("source account is required")
-	}
-	address := strings.TrimSpace(input.Address)
-	if address == "" {
-		return nil, errors.New("destination address is required")
-	}
-	unitAmount := int64(0)
-	if !input.SendMax {
-		unitAmount, err = parseCoinAmount(input.Amount)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if err := wallet.NewUnsignedTx(*input.AccountNumber, nil); err != nil {
-		return nil, fmt.Errorf("initialize transaction: %w", err)
-	}
-	if err := wallet.AddSendDestination(0, address, unitAmount, input.SendMax); err != nil {
-		return nil, fmt.Errorf("add send destination: %w", err)
-	}
-	fee, err := wallet.EstimateFeeAndSize()
-	if err != nil {
-		return nil, fmt.Errorf("estimate transaction: %w", err)
-	}
-	if input.SendMax {
-		account, err := wallet.GetAccount(*input.AccountNumber)
-		if err != nil {
-			return nil, fmt.Errorf("get source account: %w", err)
-		}
-		maxUnitAmount := account.Balance.Spendable.ToInt() - fee.Fee.UnitValue
-		if maxUnitAmount < 0 {
-			maxUnitAmount = 0
-		}
-		return map[string]any{
-			"amount":        wallet.ToAmount(maxUnitAmount).String(),
-			"fee":           wallet.ToAmount(fee.Fee.UnitValue).String(),
-			"estimatedSize": fee.EstimatedSignedSize,
-		}, nil
-	}
-	return map[string]any{
-		"amount":        wallet.ToAmount(unitAmount).String(),
-		"fee":           wallet.ToAmount(fee.Fee.UnitValue).String(),
-		"estimatedSize": fee.EstimatedSignedSize,
-	}, nil
-}
-
-func (s *Service) sendBroadcast(params json.RawMessage) (map[string]string, error) {
-	var input struct {
-		WalletID      *int   `json:"walletId"`
-		AccountNumber *int32 `json:"accountNumber"`
-		Address       string `json:"address"`
-		Amount        string `json:"amount"`
-		SendMax       bool   `json:"sendMax"`
-		Passphrase    string `json:"passphrase"`
-		Label         string `json:"label"`
-	}
-	if err := json.Unmarshal(params, &input); err != nil {
-		return nil, errors.New("invalid sendBroadcast parameters")
-	}
-	wallet, err := s.getLoadedWallet(input.WalletID)
-	if err != nil {
-		return nil, err
-	}
-	if wallet.IsWatchingOnlyWallet() {
-		return nil, errors.New("cannot send from a watch-only wallet")
-	}
-	if input.AccountNumber == nil {
-		return nil, errors.New("source account is required")
-	}
-	address := strings.TrimSpace(input.Address)
-	if address == "" {
-		return nil, errors.New("destination address is required")
-	}
-	if input.Passphrase == "" {
-		return nil, errors.New("wallet passphrase is required")
-	}
-	unitAmount := int64(0)
-	if !input.SendMax {
-		unitAmount, err = parseCoinAmount(input.Amount)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if err := wallet.NewUnsignedTx(*input.AccountNumber, nil); err != nil {
-		return nil, fmt.Errorf("initialize transaction: %w", err)
-	}
-	if err := wallet.AddSendDestination(0, address, unitAmount, input.SendMax); err != nil {
-		return nil, fmt.Errorf("add send destination: %w", err)
-	}
-	hash, err := wallet.Broadcast(input.Passphrase, strings.TrimSpace(input.Label))
-	if err != nil {
-		return nil, fmt.Errorf("broadcast transaction: %w", err)
-	}
-	return map[string]string{"hash": hash}, nil
-}
-
 func (s *Service) receiveAddress(params json.RawMessage) (map[string]string, error) {
 	var input struct {
 		WalletID      *int   `json:"walletId"`
@@ -683,6 +585,7 @@ func (s *Service) deleteWallet(params json.RawMessage) error {
 	if input.WalletID == nil || *input.WalletID < 0 {
 		return errors.New("wallet id is required")
 	}
+	s.unwatch(*input.WalletID)
 	if err := s.manager.DeleteWallet(*input.WalletID, input.Passphrase); err != nil {
 		return fmt.Errorf("delete wallet: %w", err)
 	}
@@ -852,11 +755,14 @@ func (s *Service) Close() {
 	if s.closed {
 		return
 	}
-	s.manager.Shutdown()
+	s.shutdown()
 	s.closed = true
 }
 
 func (s *Service) status() (map[string]any, error) {
+	if s.startupLocked {
+		return object{"network": s.manager.NetType(), "startupSecuritySet": true, "startupLocked": true, "wallets": []walletInfo{}}, nil
+	}
 	wallets := s.manager.AllWallets()
 	infos := make([]walletInfo, 0, len(wallets))
 	for _, w := range wallets {
@@ -871,8 +777,8 @@ func (s *Service) status() (map[string]any, error) {
 	}
 	return map[string]any{
 		"network":            string(s.manager.NetType()),
-		"startupSecuritySet": s.manager.IsStartupSecuritySet(),
-		"wallets":            infos,
+		"startupSecuritySet": s.manager.IsStartupSecuritySet(), "startupLocked": false, "settings": s.settings(),
+		"wallets": infos,
 	}, nil
 }
 
@@ -895,7 +801,7 @@ func (s *Service) walletOverviewFor(walletID int) (walletOverview, error) {
 		return walletOverview{}, errors.New("wallet not found")
 	}
 
-	overview := walletOverview{
+	overview := walletOverview{ActivitySupported: true,
 		ID:           wallet.GetWalletID(),
 		Name:         wallet.GetWalletName(),
 		Asset:        wallet.GetAssetType().String(),

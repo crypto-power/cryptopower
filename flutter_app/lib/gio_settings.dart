@@ -1,3 +1,4 @@
+import 'seed_backup.dart';
 import 'backend/wallet_backend.dart';
 import 'ui_session.dart';
 import 'gio_preferences.dart';
@@ -134,12 +135,73 @@ class AppSettings extends StatefulWidget {
 
 class _AppSettingsState extends State<AppSettings> {
   late final status = widget.backend?.call('status');
+  Map? updated;
+  bool saving = false;
+  Future<void> save(String name, Object value) async {
+    if (saving) return;
+    setState(() => saving = true);
+    try {
+      final result = await widget.backend!.call('setPreference', {
+        'name': name,
+        if (value is bool)
+          'enabled': value
+        else if (value is String)
+          'value': value
+        else if (value is Map<String, String>)
+          ...value,
+      });
+      if (mounted) setState(() => updated = result);
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<void> security(bool enabled) async {
+    Future<String?> password(String label) => showDialog<String>(
+      context: context,
+      builder: (_) => BackupPassword(title: 'Startup security', label: label),
+    );
+    final old = enabled ? await password('Current startup password') : '';
+    if (old == null || !mounted) return;
+    final next = enabled ? '' : await password('New startup password');
+    if (next == null || !mounted) return;
+    if (!enabled) {
+      final repeat = await password('Confirm new startup password');
+      if (!mounted || repeat == null) return;
+      if (next != repeat) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Passwords do not match')));
+        return;
+      }
+    }
+    await save('startup', <String, String>{
+      'passphrase': old,
+      'newPassphrase': next,
+    });
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder(
     future: status,
     builder: (context, snapshot) {
       final session = PreviewScope.of(context);
       final data = snapshot.data;
+      final Map? prefs = session == null
+          ? (updated ?? data?['settings'])
+          : null;
+      Widget liveToggle(String title, String key, {bool disabled = false}) =>
+          SwitchListTile(
+            title: Text(translate(context, title)),
+            value: prefs?[key] == true,
+            onChanged: saving || disabled ? null : (v) => save(key, v),
+          );
       final network = data?['network'] as String?;
       final display = network == null || network.isEmpty
           ? widget.backend == null
@@ -269,10 +331,39 @@ class _AppSettingsState extends State<AppSettings> {
             ),
             trailing: const SizedBox(width: 112, child: LanguageMenu()),
           ),
-          toggle('Transaction Notification'),
+          if (prefs == null)
+            toggle('Transaction Notification')
+          else
+            liveToggle('Transaction Notification', 'notifications'),
         ]),
         group('Network Privacy', [
-          if (session == null)
+          if (prefs != null) liveToggle('Block external APIs', 'privacy'),
+          if (prefs != null)
+            ListTile(
+              title: const Text('Fetch Exchange Rate'),
+              trailing: DropdownButton<String>(
+                value: prefs['exchange'],
+                items: [
+                  for (final k in {
+                    'none',
+                    'binance',
+                    'binanceus',
+                    'coinpaprika',
+                    'messari',
+                    'kucoin',
+                    if (prefs['exchange'] is String)
+                      prefs['exchange'] as String,
+                  })
+                    DropdownMenuItem(value: k, child: Text(k)),
+                ],
+                onChanged: saving || prefs['privacy'] == true
+                    ? null
+                    : (v) {
+                        if (v != null) save('exchange', v);
+                      },
+              ),
+            )
+          else if (session == null)
             valueRow('Fetch Exchange Rate', 'None')
           else
             const SessionChoice('Fetch Exchange Rate', ['Disabled', 'Enabled']),
@@ -283,7 +374,9 @@ class _AppSettingsState extends State<AppSettings> {
             'VSP API',
             'Check for Update API',
           ])
-            if (session != null)
+            if (prefs != null)
+              liveToggle(name, name, disabled: prefs["privacy"] == true)
+            else if (session != null)
               toggle(name)
             else
               ListTile(
@@ -349,6 +442,14 @@ class _AppSettingsState extends State<AppSettings> {
         group('Security', [
           if (session != null)
             toggle('Startup Password')
+          else if (prefs != null)
+            SwitchListTile(
+              title: const Text('Startup Password'),
+              value: prefs['startup'] == true,
+              onChanged: saving
+                  ? null
+                  : (_) => security(prefs['startup'] == true),
+            )
           else if (data?['startupSecuritySet'] case final bool enabled)
             SwitchListTile(
               title: const Text(

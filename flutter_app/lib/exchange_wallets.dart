@@ -1,3 +1,5 @@
+import 'live_trade.dart';
+import 'gio_settings.dart';
 import 'package:flutter/material.dart';
 import 'backend/wallet_backend.dart';
 
@@ -103,6 +105,17 @@ class _ExchangeWalletsState extends State<ExchangeWallets> {
               destinations,
               destination ?? destinations.first.id,
               (id) => setState(() => destination = id),
+            ),
+            FilledButton(
+              onPressed: () => openPage(
+                context,
+                LiveTrade(
+                  widget.backend,
+                  from: from.id,
+                  to: destination ?? destinations.first.id,
+                ),
+              ),
+              child: const Text('Live exchange'),
             ),
             _Estimate(
               key: ValueKey((from.id, destination)),
