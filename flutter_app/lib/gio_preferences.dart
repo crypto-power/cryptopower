@@ -11,24 +11,33 @@ class DisplayPreferences extends StatefulWidget {
 }
 
 class DisplayPreferencesState extends State<DisplayPreferences> {
+  ThemeMode? theme;
+  void setDark(bool enabled) =>
+      setState(() => theme = enabled ? ThemeMode.dark : ThemeMode.light);
   int language = 0;
   void select(int value) => setState(() => language = value);
   @override
-  Widget build(BuildContext context) =>
-      _DisplayScope(state: this, language: language, child: widget.child);
+  Widget build(BuildContext context) => _DisplayScope(
+    state: this,
+    theme: theme,
+    language: language,
+    child: widget.child,
+  );
 }
 
 class _DisplayScope extends InheritedWidget {
   const _DisplayScope({
+    required this.theme,
     required this.language,
     required this.state,
     required super.child,
   });
+  final ThemeMode? theme;
   final int language;
   final DisplayPreferencesState state;
   @override
   bool updateShouldNotify(_DisplayScope oldWidget) =>
-      language != oldWidget.language;
+      theme != oldWidget.theme || language != oldWidget.language;
 }
 
 class LanguageMenu extends StatelessWidget {
@@ -40,6 +49,7 @@ class LanguageMenu extends StatelessWidget {
       child: DropdownButton<int>(
         value: prefs?.language ?? 0,
         isDense: true,
+        isExpanded: true,
         items: [
           for (final (i, name) in const [
             'English',
@@ -49,7 +59,10 @@ class LanguageMenu extends StatelessWidget {
           ].indexed)
             DropdownMenuItem(
               value: i,
-              child: Text(name, style: const TextStyle(fontSize: 15)),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(name, style: const TextStyle(fontSize: 15)),
+              ),
             ),
         ],
         onChanged: prefs == null

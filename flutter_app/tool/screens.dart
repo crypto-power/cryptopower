@@ -206,6 +206,23 @@ void main() {
       find.byKey(const ValueKey('transaction-abcdef0123456789')),
     );
     await snap('13-details');
+    // Compare the same isolated page bodies that the Gio harness renders.
+    await show(
+      const Scaffold(body: Governance()),
+      'gio-15-governance',
+      sample: false,
+    );
+    await show(
+      Scaffold(body: Builder(builder: Trade.dex)),
+      'gio-17-trade',
+      sample: false,
+    );
+    await show(
+      Scaffold(body: Builder(builder: Trade.centralized)),
+      'gio-18-cex',
+      sample: false,
+    );
+    await show(const AppSettings(), 'gio-19-settings', sample: false);
     await show(const HelpPage(), '20-help');
     await show(const AboutPage(), '21-about');
     await show(const StakingPreview(), '22-stake');

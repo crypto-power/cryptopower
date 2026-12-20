@@ -153,13 +153,21 @@ void main() {
     await tester.tap(find.text('Restore existing wallet'));
     await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.byKey(const ValueKey('wallet-name')),
-      'Restored DCR',
-    );
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('33-word seed'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('12-word seed').last);
+    await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const ValueKey('wallet-seed')),
       'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu',
+    );
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('wallet-name')),
+      'Restored DCR',
     );
     await tester.enterText(
       find.byKey(const ValueKey('wallet-passphrase')),

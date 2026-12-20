@@ -7,6 +7,7 @@ import 'package:cryptopower_flutter/wallet_screens.dart';
 import 'package:flutter/material.dart';
 import '../test/fake_wallet_backend.dart';
 import 'staking_preview.dart';
+import 'package:cryptopower_flutter/gio_preferences.dart';
 import 'package:cryptopower_flutter/governance_views.dart';
 import 'package:cryptopower_flutter/trade_views.dart';
 import 'package:cryptopower_flutter/ui_session.dart';
@@ -21,7 +22,7 @@ class Preview extends StatefulWidget {
 
 class _PreviewState extends State<Preview> {
   final backend = FakeWalletBackend();
-  bool dark = false;
+
   final session = UiSession(staking: const StakingPreview());
   @override
   void dispose() {
@@ -34,9 +35,10 @@ class _PreviewState extends State<Preview> {
     session: session,
     child: wallet.CryptopowerApp(
       backend: backend,
-      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+
       home: Builder(
         builder: (context) {
+          final dark = Theme.of(context).brightness == Brightness.dark;
           final routes = <String, Widget>{
             'Onboarding': wallet.OnboardingScreen(backend: backend),
             'Wallet overview': wallet.WalletHomeScreen(
@@ -147,7 +149,8 @@ class _PreviewState extends State<Preview> {
                 IconButton(
                   tooltip: 'Switch theme',
                   icon: Icon(dark ? Icons.light_mode : Icons.dark_mode),
-                  onPressed: () => setState(() => dark = !dark),
+                  onPressed: () =>
+                      DisplayPreferences.of(context)?.setDark(!dark),
                 ),
               ],
             ),
