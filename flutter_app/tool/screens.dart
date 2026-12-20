@@ -2,6 +2,7 @@ import 'package:cryptopower_flutter/gio_details.dart';
 import 'package:flutter/services.dart';
 import 'dart:convert';
 import '../test/fake_wallet_backend.dart';
+import 'staking_preview.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -249,7 +250,7 @@ void main() {
     );
     await show(const MessagePage(MessageTool.sign), '38-sign');
     await show(const MessagePage(MessageTool.validate), '39-validate');
-    await show(const Staking(), '40-staking');
+    await show(const StakingPreview(), '40-staking');
     await press(find.text('Auto ticket purchase'));
     await snap('41-tickets');
     await show(const Scaffold(body: GovernanceTabs()), '42-governance');
