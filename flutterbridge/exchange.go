@@ -29,7 +29,7 @@ type exchangeRequest struct {
 
 // The stored order contains provider credentials. Never marshal it to Flutter.
 func orderView(o *swap.Order) object {
-	return object{"id": o.UUID, "status": o.Status.String(), "server": o.ExchangeServer.Server, "from": o.FromCurrency, "to": o.ToCurrency, "amount": o.InvoicedAmount, "receive": o.ReceiveAmount, "address": o.DepositAddress, "destination": o.DestinationAddress, "refund": o.RefundAddress, "txid": o.TxID, "extraID": o.ExtraID, "expiry": o.ExpiryTime}
+	return object{"id": o.UUID, "completed": o.Status == api.OrderStatusCompleted, "status": o.Status.String(), "server": o.ExchangeServer.Server, "from": o.FromCurrency, "to": o.ToCurrency, "amount": o.InvoicedAmount, "receive": o.ReceiveAmount, "address": o.DepositAddress, "destination": o.DestinationAddress, "refund": o.RefundAddress, "txid": o.TxID, "extraID": o.ExtraID, "expiry": o.ExpiryTime}
 }
 func networkFor(symbol string, currencies []api.Currency) (string, error) {
 	for _, c := range currencies {

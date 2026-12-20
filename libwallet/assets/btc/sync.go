@@ -81,6 +81,8 @@ func (asset *Asset) initSyncProgressData() {
 }
 
 func (asset *Asset) resetSyncProgressData() {
+	asset.syncData.mu.Lock()
+	defer asset.syncData.mu.Unlock()
 	asset.syncData.syncing = false
 	asset.syncData.synced = false
 	asset.syncData.isRescan = false
@@ -176,6 +178,8 @@ func (asset *Asset) updateSyncProgress(rawBlockHeight int32) {
 	}
 
 	// publish the sync progress results to all listeners.
+	asset.syncData.mu.RLock()
+	defer asset.syncData.mu.RUnlock()
 	for _, listener := range asset.syncData.syncProgressListeners {
 		if listener.OnHeadersFetchProgress != nil {
 			listener.OnHeadersFetchProgress(headersFetchProgress)
@@ -497,6 +501,9 @@ func (asset *Asset) waitForSyncCompletion() {
 			if err != nil {
 				log.Error("GetBestBlock hash for BTC failed, Err: ", err)
 			}
+			if block == nil {
+				continue
+			}
 			asset.updateSyncProgress(block.Height)
 			asset.updateRescanProgress(block.Height)
 
@@ -548,14 +555,16 @@ func (asset *Asset) SpvSync() (err error) {
 	// as synced with the network.
 	go asset.waitForSyncCompletion()
 
+	asset.syncData.mu.RLock()
 	for _, listener := range asset.syncData.syncProgressListeners {
 		if listener.OnSyncStarted != nil {
 			listener.OnSyncStarted()
 		}
 	}
 
+	asset.syncData.mu.RUnlock()
 	go func() {
-		err = asset.startWallet()
+		err := asset.startWallet()
 		if err != nil {
 			log.Warn("error occurred when starting BTC sync: ", err)
 		}
