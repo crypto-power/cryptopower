@@ -1,4 +1,5 @@
 import 'gio_preferences.dart';
+import 'ui_session.dart';
 import 'package:flutter/material.dart';
 import 'backend/wallet_backend.dart';
 import 'gio_settings.dart';
@@ -31,12 +32,15 @@ class _SeedBackupState extends State<SeedBackupScreen> {
   ];
   final checked = <int>{};
   late final words = widget.seed.trim().split(RegExp(r'\s+'));
+  late final quizOrder = PreviewScope.of(context)?.choiceShuffle;
   late final choices = [
     for (final word in words)
       [
         word,
-        ...(words.toSet().difference({word}).toList()..shuffle()).take(3),
-      ]..shuffle(),
+        ...(words.toSet().difference({
+          word,
+        }).toList()..shuffle(quizOrder)).take(3),
+      ]..shuffle(quizOrder),
   ];
   final selected = <int, String>{};
   var step = _Step.warnings;
@@ -183,20 +187,14 @@ class _SeedBackupState extends State<SeedBackupScreen> {
                           SizedBox(height: 24),
                           Text(
                             'Your seed phrase backup is verified',
-                            style: TextStyle(
-                              fontSize: 22,
-                              color: Color(0xff091440),
-                            ),
+                            style: TextStyle(fontSize: 22),
                             textAlign: TextAlign.center,
                           ),
                           SizedBox(height: 16),
                           Text(
                             'Be sure to store your seed phrase backup in a secure location.',
                             textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 16,
-                              color: Color(0xff3d5873),
-                            ),
+                            style: TextStyle(fontSize: 16),
                           ),
                         ],
                       ),

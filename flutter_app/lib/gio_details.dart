@@ -1,3 +1,6 @@
+import 'trade_views.dart';
+import 'ui_session.dart';
+import 'governance_views.dart';
 import 'gio_preferences.dart';
 // Views for optional wallet services. Keep actions disabled until the Go
 // service can supply and validate the corresponding transaction or vote.
@@ -53,7 +56,22 @@ class MigrationPage extends StatelessWidget {
           trailing: const Icon(Icons.lock_outline),
         ),
     ]),
-    const FilledButton(onPressed: null, child: Text('Migrate')),
+    FilledButton(
+      onPressed: PreviewScope.of(context) == null
+          ? null
+          : () async {
+              if (await reviewPreview(
+                    context,
+                    'Migrate Wallet',
+                    names.join('\n'),
+                    action: 'Migrate',
+                  ) &&
+                  context.mounted) {
+                Navigator.maybePop(context);
+              }
+            },
+      child: const Text('Migrate'),
+    ),
     OutlinedButton(
       onPressed: () => Navigator.maybePop(context),
       child: const Text('Do It later!'),
@@ -62,7 +80,12 @@ class MigrationPage extends StatelessWidget {
 }
 
 class CoinSelection extends StatefulWidget {
-  const CoinSelection({super.key, this.outputs = const []});
+  const CoinSelection({
+    super.key,
+    this.outputs = const [],
+    this.returnAmount = false,
+  });
+  final bool returnAmount;
   final List<
     ({
       String account,
@@ -126,7 +149,13 @@ class _CoinSelectionState extends State<CoinSelection> {
         FilledButton(
           onPressed: selected.isEmpty
               ? null
-              : () => Navigator.maybePop(context),
+              : () {
+                  if (widget.returnAmount) {
+                    Navigator.pop(context, total);
+                  } else {
+                    Navigator.maybePop(context);
+                  }
+                },
           child: const GioLabel('Done'),
         ),
       ],
@@ -159,15 +188,21 @@ class AccountMixer extends StatelessWidget {
           ],
         ),
       ),
-      const SwitchListTile(
-        title: GioLabel('Mix'),
-        value: false,
-        onChanged: null,
+      const SessionToggle(
+        'Mix',
+        warning: 'Change mixer status for these accounts?',
       ),
     ]),
     Group('Settings', [
-      valueRow('Mixed account', mixedAccount),
-      valueRow('Unmixed account', unmixedAccount),
+      valueRow(
+        'Mixed account',
+        PreviewScope.of(context)?.read('mixed', mixedAccount) ?? mixedAccount,
+      ),
+      valueRow(
+        'Unmixed account',
+        PreviewScope.of(context)?.read('unmixed', unmixedAccount) ??
+            unmixedAccount,
+      ),
     ]),
   ]);
 }
@@ -176,53 +211,55 @@ class DexMarket extends StatelessWidget {
   const DexMarket({super.key, required this.server, required this.pair});
   final String server, pair;
   @override
-  Widget build(BuildContext context) => PageList('DCRDEX', [
-    Group('', [
-      valueRow('Server', server),
-      valueRow('Currency pair', pair),
-      valueRow('Price'),
-      valueRow('Volume'),
-    ]),
-    LayoutBuilder(
-      builder: (context, box) {
-        final form = Group('', [
-          const _Options(['Buy', 'Sell']),
-          const _Options(['Market', 'Limit']),
-          for (final field in ['Price', 'Lots', 'Amount', 'Total'])
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: TextField(
-                enabled: false,
-                decoration: InputDecoration(labelText: field),
-              ),
-            ),
-          const CheckboxListTile(
-            title: GioLabel('Immediate'),
-            value: false,
-            onChanged: null,
+  Widget build(BuildContext context) => PreviewScope.of(context) != null
+      ? ExchangeForm(dex: true, server: server)
+      : PageList('DCRDEX', [
+          Group('', [
+            valueRow('Server', server),
+            valueRow('Currency pair', pair),
+            valueRow('Price'),
+            valueRow('Volume'),
+          ]),
+          LayoutBuilder(
+            builder: (context, box) {
+              final form = Group('', [
+                const _Options(['Buy', 'Sell']),
+                const _Options(['Market', 'Limit']),
+                for (final field in ['Price', 'Lots', 'Amount', 'Total'])
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: TextField(
+                      enabled: false,
+                      decoration: InputDecoration(labelText: field),
+                    ),
+                  ),
+                const CheckboxListTile(
+                  title: GioLabel('Immediate'),
+                  value: false,
+                  onChanged: null,
+                ),
+                valueRow('Available balance'),
+                valueRow('Estimated fee'),
+                const FilledButton(onPressed: null, child: GioLabel('Login')),
+              ]);
+              final book = Group('Order books', [
+                valueRow('Price', 'Amount'),
+                valueRow('Epoch'),
+              ]);
+              if (box.maxWidth < 600) return Column(children: [form, book]);
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: form),
+                  const SizedBox(width: 16),
+                  Expanded(child: book),
+                ],
+              );
+            },
           ),
-          valueRow('Available balance'),
-          valueRow('Estimated fee'),
-          const FilledButton(onPressed: null, child: GioLabel('Login')),
+          Group('Open orders', [valueRow('Pair', 'Status')]),
+          Group('Trade History', [valueRow('Type', 'Settled')]),
         ]);
-        final book = Group('Order books', [
-          valueRow('Price', 'Amount'),
-          valueRow('Epoch'),
-        ]);
-        if (box.maxWidth < 600) return Column(children: [form, book]);
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: form),
-            const SizedBox(width: 16),
-            Expanded(child: book),
-          ],
-        );
-      },
-    ),
-    Group('Open orders', [valueRow('Pair', 'Status')]),
-    Group('Trade History', [valueRow('Type', 'Settled')]),
-  ]);
 }
 
 class _Options extends StatefulWidget {
@@ -260,9 +297,11 @@ class ProposalDetails extends StatelessWidget {
     required this.no,
     required this.quorum,
     required this.discussions,
+    this.canVote = true,
   });
   final String title, version, published, token, quorum;
   final int yes, no, discussions;
+  final bool canVote;
   @override
   Widget build(BuildContext context) => PageList('Proposals', [
     Text(title, style: Theme.of(context).textTheme.titleLarge),
@@ -296,13 +335,18 @@ class ProposalDetails extends StatelessWidget {
       ),
       child: const Text('Copy Politeia link'),
     ),
-    FilledButton(
-      onPressed: () => showDialog<void>(
-        context: context,
-        builder: (_) => const VoteDialog(),
+    if (canVote)
+      FilledButton(
+        onPressed: () => showDialog<void>(
+          context: context,
+          builder: (_) => PreviewScope.of(context) == null
+              ? const VoteDialog()
+              : BallotDialog(title, Ballot.proposal),
+        ),
+        child: Text(
+          PreviewScope.of(context)?.read('vote/$title', 'Vote') ?? 'Vote',
+        ),
       ),
-      child: const GioLabel('Vote'),
-    ),
   ]);
 }
 
@@ -367,7 +411,17 @@ class OrderDetails extends StatelessWidget {
       ),
       valueRow('Expires in', expires),
     ]),
-    const FilledButton(onPressed: null, child: Text('Create new order')),
+    FilledButton(
+      onPressed: PreviewScope.of(context) == null
+          ? null
+          : () => Navigator.pushReplacement<void, void>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => ExchangeForm(dex: status.startsWith('DCRDEX')),
+              ),
+            ),
+      child: const Text('Create new order'),
+    ),
   ]);
 }
 
@@ -405,16 +459,6 @@ class OrderDialogs {
       decoration: InputDecoration(labelText: 'Spending password'),
     ),
   ]);
-  static Widget confirm(String sending, String receiving) =>
-      ActionDialog('Confirm your order', 'Confirm order', [
-        valueRow('Sending', sending),
-        valueRow('Receiving', receiving),
-        const TextField(
-          enabled: false,
-          obscureText: true,
-          decoration: InputDecoration(labelText: 'Spending password'),
-        ),
-      ]);
   static Widget tickets() => ActionDialog('Auto ticket purchase', 'Save', [
     valueRow('Select VSP'),
     const TextField(

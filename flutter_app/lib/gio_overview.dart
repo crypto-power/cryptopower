@@ -8,36 +8,125 @@ class MarketOverview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final compact = MediaQuery.sizeOf(context).width < 600;
+    const assets = [
+      ('DCR', 'Decred', 'logo_dcr_blue'),
+      ('BTC', 'Bitcoin', 'go_logo_btc'),
+      ('LTC', 'Litecoin', 'go_logo_ltc'),
+    ];
+    final heading = Text(
+      translate(context, 'Market Overview'),
+      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+    );
+    if (compact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          heading,
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final (ticker, name, image) in assets)
+                  if (quotes[ticker] case final quote?)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: Card(
+                        child: SizedBox(
+                          width: 150,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 12,
+                              horizontal: 8,
+                            ),
+                            child: Column(
+                              children: [
+                                Image.asset(
+                                  'assets/$image.png',
+                                  width: 48,
+                                  height: 48,
+                                ),
+                                const SizedBox(height: 8),
+                                Text('$name  $ticker'),
+                                const SizedBox(
+                                  width: 50,
+                                  child: Divider(height: 20),
+                                ),
+                                Text(
+                                  quote.price,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: quote.change.startsWith('-')
+                                        ? const Color(0x22ed6d47)
+                                        : const Color(0x2241bf53),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                      horizontal: 12,
+                                    ),
+                                    child: Text(
+                                      quote.change,
+                                      style: TextStyle(
+                                        color: quote.change.startsWith('-')
+                                            ? const Color(0xffed6d47)
+                                            : const Color(0xff00a05f),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+      );
+    }
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Market Overview',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-            ),
+            heading,
             const SizedBox(height: 12),
-            if (!compact)
-              const Row(
-                children: [
-                  Expanded(child: GioLabel('Name')),
-                  Expanded(child: Text('Price', textAlign: TextAlign.end)),
-                  Expanded(child: Text('24h Change', textAlign: TextAlign.end)),
-                ],
-              ),
-            for (final (ticker, name, image) in const [
-              ('DCR', 'Decred', 'logo_dcr_blue'),
-              ('BTC', 'Bitcoin', 'go_logo_btc'),
-              ('LTC', 'Litecoin', 'go_logo_ltc'),
-            ])
+            const Row(
+              children: [
+                Expanded(child: GioLabel('Name')),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: GioLabel('Price'),
+                  ),
+                ),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: GioLabel('24h Change'),
+                  ),
+                ),
+              ],
+            ),
+            for (final (ticker, name, image) in assets)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Row(
                   children: [
                     Expanded(
-                      flex: compact ? 3 : 2,
+                      flex: 2,
                       child: Row(
                         children: [
                           Image.asset(
