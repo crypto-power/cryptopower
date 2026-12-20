@@ -398,7 +398,9 @@ class MixerSetup extends StatelessWidget {
 }
 
 class Staking extends StatelessWidget {
-  const Staking({super.key});
+  const Staking({super.key, this.editTickets, this.ticketSummary});
+  final VoidCallback? editTickets;
+  final String? ticketSummary;
   @override
   Widget build(BuildContext context) => PageList('Staking', [
     Group('Staking Info', [
@@ -429,11 +431,14 @@ class Staking extends StatelessWidget {
     Group('Tickets', [
       ListTile(
         title: const GioLabel('Auto ticket purchase'),
+        subtitle: ticketSummary == null ? null : Text(ticketSummary!),
         trailing: const Icon(Icons.settings_outlined),
-        onTap: () => showDialog<void>(
-          context: context,
-          builder: (_) => OrderDialogs.tickets(),
-        ),
+        onTap:
+            editTickets ??
+            () => showDialog<void>(
+              context: context,
+              builder: (_) => OrderDialogs.tickets(),
+            ),
       ),
     ]),
   ]);

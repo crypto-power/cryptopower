@@ -6,6 +6,7 @@ import 'package:cryptopower_flutter/main.dart' as wallet;
 import 'package:cryptopower_flutter/wallet_screens.dart';
 import 'package:flutter/material.dart';
 import '../test/fake_wallet_backend.dart';
+import 'staking_preview.dart';
 
 void main() => runApp(const Preview());
 
@@ -89,7 +90,7 @@ class _PreviewState extends State<Preview> {
             mixedAccount: 'Mixed',
             unmixedAccount: 'Unmixed',
           ),
-          'Staking': const Staking(),
+          'Staking': const StakingPreview(),
           'Governance': const Scaffold(body: SafeArea(child: GovernanceTabs())),
           'Proposal details': const ProposalDetails(
             title: 'Example proposal',
@@ -139,7 +140,7 @@ class _PreviewState extends State<Preview> {
                     'Consensus vote': const VoteDialog(agenda: true),
                     'Confirm order': OrderDialogs.confirm('1 DCR', '0.1 LTC'),
                     'Order scheduler': OrderDialogs.scheduler(),
-                    'Auto ticket purchase': OrderDialogs.tickets(),
+                    'Auto ticket purchase': const TicketDialog(),
                   }.entries)
                     ListTile(
                       title: Text(entry.key),
