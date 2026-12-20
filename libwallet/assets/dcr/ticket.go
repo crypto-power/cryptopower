@@ -227,6 +227,18 @@ func (asset *Asset) VSPTicketInfo(hash string) (*VSPTicketInfo, error) {
 // should already be configured with the required parameters using
 // asset.SetAutoTicketsBuyerConfig().
 func (asset *Asset) StartTicketBuyer(passphrase string) error {
+	return asset.startTicketBuyer(passphrase, nil)
+}
+
+// StartTicketBuyerWithProvider uses the already verified fee and key.
+func (asset *Asset) StartTicketBuyerWithProvider(passphrase string, provider *VSP) error {
+	if provider == nil || provider.VspInfoResponse == nil {
+		return errors.New("missing verified VSP")
+	}
+	return asset.startTicketBuyer(passphrase, provider)
+}
+
+func (asset *Asset) startTicketBuyer(passphrase string, provider *VSP) error {
 	if !asset.WalletOpened() {
 		return utils.ErrDCRNotInitialized
 	}
@@ -249,6 +261,24 @@ func (asset *Asset) StartTicketBuyer(passphrase string) error {
 		return errors.New("Ticket buyer already running")
 	}
 
+	var key []byte
+	if provider != nil {
+		if provider.Host != cfg.VspHost {
+			return errors.New("VSP selection changed")
+		}
+		key = provider.PubKey
+	} else {
+		info, err := vspInfo(cfg.VspHost)
+		if err != nil {
+			return fmt.Errorf("error setting up vsp client: %w", err)
+		}
+		key = info.PubKey
+	}
+	client, err := asset.VSPClient(cfg.PurchaseAccount, cfg.VspHost, key)
+	if err != nil {
+		return err
+	}
+	cfg.VspClient = client
 	// Validate the passphrase.
 	if len(passphrase) > 0 && asset.IsLocked() {
 		err := asset.UnlockWallet(passphrase)
@@ -262,22 +292,10 @@ func (asset *Asset) StartTicketBuyer(passphrase string) error {
 	asset.cancelAutoTicketBuyer = cancel
 	asset.cancelAutoTicketBuyerMu.Unlock()
 
-	// Check the VSP.
-	vspInfo, err := vspInfo(cfg.VspHost)
-	if err != nil {
-		return fmt.Errorf("error setting up vsp client: %v", err)
-	}
-
-	cfg.VspClient, err = asset.VSPClient(cfg.PurchaseAccount, cfg.VspHost, vspInfo.PubKey)
-	if err != nil {
-		log.Errorf("[%d] VSP Client instance failed error: %v", asset.ID, err)
-		return errors.New("VSP Client failed to start due to incorrect configuration")
-	}
-
 	go func() {
 		log.Infof("[%d] Running ticket buyer", asset.ID)
 
-		if err = asset.runTicketBuyer(ctx, passphrase, cfg); err != nil {
+		if err := asset.runTicketBuyer(ctx, passphrase, cfg); err != nil {
 			if ctx.Err() != nil {
 				log.Errorf("[%d] Ticket buyer instance canceled", asset.ID)
 			} else {
@@ -285,7 +303,7 @@ func (asset *Asset) StartTicketBuyer(passphrase string) error {
 			}
 		}
 
-		if err = asset.StopAutoTicketsPurchase(); err != nil {
+		if err := asset.StopAutoTicketsPurchase(); err != nil {
 			log.Errorf("[%d] Stopping auto ticket purchase errored: %v", asset.ID, err)
 		}
 	}()

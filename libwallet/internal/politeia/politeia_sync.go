@@ -30,47 +30,54 @@ const (
 	VoteBitNo = tkv1.VoteOptionIDReject
 )
 
-// Sync fetches all proposals from the server and
+// Sync fetches all proposals from the server and retries until successful or canceled.
 func (p *Politeia) Sync(ctx context.Context) error {
-	p.mu.RLock()
+	return p.syncProposals(ctx, true)
+}
+
+// SyncOnce returns the remote error to interactive callers without holding
+// the wallet operation slot through repeated network retries.
+func (p *Politeia) SyncOnce(ctx context.Context) error {
+	return p.syncProposals(ctx, false)
+}
+
+func (p *Politeia) syncProposals(parent context.Context, retry bool) error {
+	p.syncMu.Lock()
 	if p.cancelSync != nil {
-		p.mu.RUnlock()
+		p.syncMu.Unlock()
 		return errors.New(ErrSyncAlreadyInProgress)
 	}
-
-	p.ctx, p.cancelSync = context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(parent)
+	p.cancelSync = cancel
+	p.syncMu.Unlock()
 	defer func() {
+		cancel()
+		p.syncMu.Lock()
 		p.cancelSync = nil
+		p.syncMu.Unlock()
 	}()
-	p.mu.RUnlock()
-
-	log.Info("Politeia sync: started")
 	for {
-		// Check if politeia has been shutdown and exit if true.
-		if p.ctx.Err() != nil {
-			return p.ctx.Err()
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-
 		err := p.getClient()
-		if err != nil {
-			log.Errorf("Error fetching for politeia server policy: %v", err)
-			time.Sleep(retryInterval * time.Second)
-			continue
+		if err == nil {
+			err = p.checkForUpdates(ctx)
 		}
-
-		log.Info("Politeia sync: checking for updates")
-
-		err = p.checkForUpdates()
-		if err != nil {
-			log.Errorf("Error checking for politeia updates: %v", err)
-			time.Sleep(retryInterval * time.Second)
-			continue
+		if err == nil {
+			p.saveLastSyncedTimestamp(time.Now().Unix())
+			p.publishSynced()
+			return nil
 		}
-
-		log.Info("Politeia sync: update complete")
-		p.saveLastSyncedTimestamp(time.Now().Unix())
-		p.publishSynced()
-		return nil
+		if !retry {
+			return err
+		}
+		log.Errorf("Politeia sync failed: %v", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retryInterval * time.Second):
+		}
 	}
 }
 
@@ -79,22 +86,21 @@ func (p *Politeia) GetLastSyncedTimeStamp() int64 {
 }
 
 func (p *Politeia) IsSyncing() bool {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
+	p.syncMu.RLock()
+	defer p.syncMu.RUnlock()
 	return p.cancelSync != nil
 }
 
 func (p *Politeia) StopSync() {
-	p.mu.RLock()
-	if p.cancelSync != nil {
-		p.cancelSync()
-		p.cancelSync = nil
+	p.syncMu.RLock()
+	cancel := p.cancelSync
+	p.syncMu.RUnlock()
+	if cancel != nil {
+		cancel()
 	}
-	p.mu.RUnlock()
-	log.Info("Politeia sync: stopped")
 }
 
-func (p *Politeia) checkForUpdates() error {
+func (p *Politeia) checkForUpdates(ctx context.Context) error {
 	// if server's policy is not set at this point the politeia server is not accessible
 	p.mu.RLock()
 	clientPolicy := p.client.policy
@@ -110,8 +116,8 @@ func (p *Politeia) checkForUpdates() error {
 
 	for {
 		// Check if politeia has been shutdown and exit if true.
-		if p.ctx.Err() != nil {
-			return p.ctx.Err()
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 
 		proposals, err := p.getProposalsRaw(ProposalCategoryAll, int32(offset), limit, true, true, "")
@@ -137,7 +143,7 @@ func (p *Politeia) checkForUpdates() error {
 		return err
 	}
 
-	err = p.handleNewProposals(allProposals)
+	err = p.handleNewProposals(ctx, allProposals)
 	if err != nil {
 		return err
 	}
@@ -145,7 +151,7 @@ func (p *Politeia) checkForUpdates() error {
 	return nil
 }
 
-func (p *Politeia) handleNewProposals(proposals []Proposal) error {
+func (p *Politeia) handleNewProposals(ctx context.Context, proposals []Proposal) error {
 	loadedTokens := make([]string, len(proposals))
 	for i := range proposals {
 		loadedTokens[i] = proposals[i].Token
@@ -158,7 +164,7 @@ func (p *Politeia) handleNewProposals(proposals []Proposal) error {
 		return err
 	}
 
-	return p.fetchAllUnfetchedProposals(tokenInventory, loadedTokens)
+	return p.fetchAllUnfetchedProposals(ctx, tokenInventory, loadedTokens)
 }
 
 func (p *Politeia) handleProposalsUpdate(proposals []Proposal) error {
@@ -246,7 +252,7 @@ func (p *Politeia) updateProposalDetails(oldProposal, updatedProposal Proposal) 
 	return nil
 }
 
-func (p *Politeia) fetchAllUnfetchedProposals(tokenInventory *www.TokenInventoryReply, savedTokens []string) error {
+func (p *Politeia) fetchAllUnfetchedProposals(ctx context.Context, tokenInventory *www.TokenInventoryReply, savedTokens []string) error {
 	broadcastNotification := len(savedTokens) > 0
 
 	approvedTokens, savedTokens := getUniqueTokens(tokenInventory.Approved, savedTokens)
@@ -276,12 +282,12 @@ func (p *Politeia) fetchAllUnfetchedProposals(tokenInventory *www.TokenInventory
 	}
 
 	// Check if politeia has been shutdown and exit if true.
-	if p.ctx.Err() != nil {
-		return p.ctx.Err()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 
 	for category, tokens := range inventoryMap {
-		err := p.fetchBatchProposals(category, tokens, broadcastNotification)
+		err := p.fetchBatchProposals(ctx, category, tokens, broadcastNotification)
 		if err != nil {
 			return err
 		}
@@ -290,19 +296,17 @@ func (p *Politeia) fetchAllUnfetchedProposals(tokenInventory *www.TokenInventory
 	return nil
 }
 
-func (p *Politeia) fetchBatchProposals(category int32, tokens []string, broadcastNotification bool) error {
+func (p *Politeia) fetchBatchProposals(ctx context.Context, category int32, tokens []string, broadcastNotification bool) error {
 	for {
 		if len(tokens) == 0 {
 			break
 		}
 
-		p.mu.RLock()
-
-		// Check if politeia has been shutdown and exit if true.
-		if p.ctx.Err() != nil {
-			return p.ctx.Err()
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 
+		p.mu.RLock()
 		limit := int(p.client.policy.ProposalListPageSize)
 		if len(tokens) <= limit {
 			limit = len(tokens)
@@ -319,8 +323,8 @@ func (p *Politeia) fetchBatchProposals(category int32, tokens []string, broadcas
 		}
 
 		// Check if politeia has been shutdown and exit if true.
-		if p.ctx.Err() != nil {
-			return p.ctx.Err()
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 
 		votesSummaries, err := p.client.batchVoteSummary(tokenBatch)
@@ -330,8 +334,8 @@ func (p *Politeia) fetchBatchProposals(category int32, tokens []string, broadcas
 
 		for i := range proposals {
 			// Check if politeia has been shutdown and exit if true.
-			if p.ctx.Err() != nil {
-				return p.ctx.Err()
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
 			proposals[i].Category = category
 			if voteSummary, ok := votesSummaries[proposals[i].Token]; ok {
@@ -362,15 +366,6 @@ func (p *Politeia) fetchBatchProposals(category int32, tokens []string, broadcas
 }
 
 func (p *Politeia) FetchProposalDescription(token string) (string, error) {
-	if p.ctx == nil {
-		p.ctx = context.Background()
-	}
-
-	// Check if politeia has been shutdown and exit if true.
-	if p.ctx.Err() != nil {
-		return "", p.ctx.Err()
-	}
-
 	proposal, err := p.GetProposalRaw(token)
 	if err != nil {
 		return "", err
@@ -414,13 +409,8 @@ func (p *Politeia) FetchProposalDescription(token string) (string, error) {
 }
 
 func (p *Politeia) ProposalVoteDetailsRaw(ctx context.Context, wallet *wallet.Wallet, token string) (*ProposalVoteDetails, error) {
-	if p.ctx == nil {
-		p.ctx = context.Background()
-	}
-
-	// Check if politeia has been shutdown and exit if true.
-	if p.ctx.Err() != nil {
-		return nil, p.ctx.Err()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 
 	p.mu.RLock()

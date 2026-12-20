@@ -1,11 +1,14 @@
 package dcr
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"decred.org/dcrwallet/v5/wallet"
@@ -27,7 +30,13 @@ func (asset *Asset) VSPClient(account int32, host string, pubKey []byte) (*walle
 
 	asset.vspMu.Lock()
 	defer asset.vspMu.Unlock()
-	if client, ok := asset.vspClients[host]; ok {
+	// Fee and change policy belongs to the selected account. Never reuse
+	// a client configured for a different account or server key.
+	if account == -1 && asset.IsTicketBuyerAccountSet() {
+		account = asset.AutoTicketsBuyerConfig().PurchaseAccount
+	}
+	cacheKey := fmt.Sprintf("%s|%d|%x", host, account, pubKey)
+	if client, ok := asset.vspClients[cacheKey]; ok {
 		return client, nil
 	}
 
@@ -36,7 +45,7 @@ func (asset *Asset) VSPClient(account int32, host string, pubKey []byte) (*walle
 		return nil, err
 	}
 
-	asset.vspClients[host] = client
+	asset.vspClients[cacheKey] = client
 	return client, nil
 }
 
@@ -46,16 +55,8 @@ func (asset *Asset) createVspClient(account int32, host string, pubKey []byte) (
 		PubKey: base64.StdEncoding.EncodeToString(pubKey),
 	}
 
-	// When the account number provided is greater than -1, the provided account
-	// will be used to purchase tickets otherwise the default tickets purchase
-	// account will be used.
-	if account != -1 {
-		if !asset.IsTicketBuyerAccountSet() {
-			return nil, utils.ErrTicketPurchaseAccMissing
-		}
-		account = asset.AutoTicketsBuyerConfig().PurchaseAccount
-	}
-
+	// The -1 sentinel is used for lookup-only operations on existing
+	// tickets. Purchases always provide an explicit account.
 	cfg.Policy = &wallet.VSPPolicy{
 		MaxFee:     0.2e8,
 		FeeAcct:    uint32(account),
@@ -203,6 +204,10 @@ func vspInfo(vspHost string) (*vspd.VspInfoResponse, error) {
 		return nil, err
 	}
 
+	// The signature verifier requires a correctly sized Ed25519 key.
+	if len(vspInfoResponse.PubKey) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("invalid VSP public key length")
+	}
 	// Validate server response.
 	err = vspdClient.ValidateServerSignature(resp, respBytes, vspInfoResponse.PubKey)
 	return vspInfoResponse, err
@@ -222,4 +227,37 @@ func defaultVSPs() (map[string]*vspd.VspInfoResponse, error) {
 
 	// The above API does not return the pubKeys for the VSPs.
 	return vspInfoResponse, nil
+}
+
+// VerifiedProvider checks the user's selected directory entry against the
+// provider's signed response. Directory entries can omit the public key.
+func (asset *Asset) VerifiedProvider(selected *VSP) (*VSP, error) {
+	if selected == nil || selected.VspInfoResponse == nil {
+		return nil, fmt.Errorf("missing provider")
+	}
+	u, err := url.Parse(selected.Host)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
+		return nil, fmt.Errorf("invalid VSP host")
+	}
+	live, err := vspInfo(selected.Host)
+	if err != nil {
+		return nil, fmt.Errorf("could not verify VSP information, refresh providers or choose another VSP")
+	}
+	if err := checkProvider(selected, live, asset.chainParams.Name); err != nil {
+		return nil, err
+	}
+	return &VSP{Host: selected.Host, VspInfoResponse: live}, nil
+}
+
+func checkProvider(selected *VSP, live *vspd.VspInfoResponse, network string) error {
+	if live == nil || live.Network != network || live.VspClosed || len(live.PubKey) != ed25519.PublicKeySize {
+		return fmt.Errorf("VSP is unavailable on this network")
+	}
+	if len(selected.PubKey) > 0 && !bytes.Equal(selected.PubKey, live.PubKey) {
+		return fmt.Errorf("VSP key changed, refresh and review again")
+	}
+	if live.FeePercentage != selected.FeePercentage || live.FeePercentage < 0 || live.FeePercentage > 100 {
+		return fmt.Errorf("VSP fee changed, refresh and review again")
+	}
+	return nil
 }

@@ -26,8 +26,9 @@ type Politeia struct {
 
 	// TODO: Check usages of mu, seems not to always be unlocked.
 	mu         *sync.RWMutex // Pointer required to avoid copying literal values.
-	ctx        context.Context
+	syncMu     sync.RWMutex
 	cancelSync context.CancelFunc
+	clientMu   sync.Mutex
 	client     *politeiaClient
 
 	syncCallbacksMtx *sync.RWMutex // Pointer required to avoid copying literal values.

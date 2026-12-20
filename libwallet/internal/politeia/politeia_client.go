@@ -34,15 +34,21 @@ const (
 var apiPath = www.PoliteiaWWWAPIRoute
 
 func (p *Politeia) getClient() error {
+	p.clientMu.Lock()
+	defer p.clientMu.Unlock()
 	if p.client == nil {
-		p.client = &politeiaClient{host: p.host}
-		if err := p.client.serverVersion(); err != nil {
+		candidate := &politeiaClient{host: p.host}
+		if err := candidate.serverVersion(); err != nil {
 			return err
 		}
 
-		if err := p.client.serverPolicy(); err != nil {
+		if err := candidate.serverPolicy(); err != nil {
 			return err
 		}
+		if candidate.policy.ProposalListPageSize == 0 {
+			return errors.New("invalid proposal page size")
+		}
+		p.client = candidate
 	}
 	return nil
 }
