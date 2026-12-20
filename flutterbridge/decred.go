@@ -89,10 +89,17 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 			return nil, err
 		}
 		return s.start(func(ctx context.Context) (any, error) {
-			if err := m.Politeia.Sync(ctx); err != nil {
-				return nil, err
+			var failures []error
+			if err := m.Politeia.SyncOnce(ctx); err != nil {
+				failures = append(failures, errors.New("proposal service unavailable"))
 			}
-			return nil, m.ConsensusAgenda.Sync(ctx)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err := m.ConsensusAgenda.Sync(ctx); err != nil {
+				failures = append(failures, errors.New("agenda service unavailable"))
+			}
+			return nil, errors.Join(failures...)
 		})
 	case "vspRefresh":
 		if err := gate(utils.VspAPI); err != nil {
@@ -146,7 +153,7 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 			return nil, errors.New("check the account and ticket buyer status")
 		}
 		for _, v := range a.KnownVSPs() {
-			if v == nil || v.Host != p.Host || v.VspInfoResponse == nil || len(v.PubKey) == 0 {
+			if v == nil || v.Host != p.Host || v.VspInfoResponse == nil {
 				continue
 			}
 			if method == "autoBuyer" {
@@ -154,13 +161,20 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 				if e != nil {
 					return nil, e
 				}
-				return s.start(func(context.Context) (any, error) {
+				return s.start(func(ctx context.Context) (any, error) {
+					provider, e := a.VerifiedProvider(v)
+					if e != nil {
+						return nil, e
+					}
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
 					if e := a.UnlockWallet(p.Passphrase); e != nil {
 						return nil, e
 					}
 					a.LockWallet()
 					a.SetAutoTicketsBuyerConfig(v.Host, *p.Account, reserve)
-					return nil, a.StartTicketBuyer(p.Passphrase)
+					return nil, a.StartTicketBuyerWithProvider(p.Passphrase, provider)
 				})
 			}
 			if p.Count < 1 || p.Count > 64 {
@@ -173,8 +187,22 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 			if price.TicketPrice != p.Price {
 				return nil, errors.New("ticket price changed, refresh and review again")
 			}
-			return s.start(func(context.Context) (any, error) {
-				hashes, e := a.PurchaseTickets(*p.Account, p.Count, v.Host, p.Passphrase, v.PubKey)
+			return s.start(func(ctx context.Context) (any, error) {
+				provider, e := a.VerifiedProvider(v)
+				if e != nil {
+					return nil, e
+				}
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				latest, e := a.TicketPrice()
+				if e != nil {
+					return nil, e
+				}
+				if latest.TicketPrice != p.Price {
+					return nil, errors.New("ticket price changed, refresh and review again")
+				}
+				hashes, e := a.PurchaseTickets(*p.Account, p.Count, provider.Host, p.Passphrase, provider.PubKey)
 				if e != nil {
 					return nil, e
 				}

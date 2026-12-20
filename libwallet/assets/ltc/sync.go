@@ -1,7 +1,9 @@
 package ltc
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -326,16 +328,13 @@ func (asset *Asset) loadChainService() (chainService *neutrino.ChainService, err
 		return chainService, errors.New(utils.ErrInvalidPeers)
 	}
 
-	// Add xurious DNS seed if it is TestNet4
-	if asset.chainParams.Net.String() == chaincfg.TestNet4Params.Name {
-		asset.chainParams.DNSSeeds = append(asset.chainParams.DNSSeeds, chaincfg.DNSSeed{Host: "testnet-seed.ltc.xurious.com", HasFiltering: true})
-	}
+	params := chainServiceParams(asset.chainParams)
 
 	asset.dailerCtx, asset.dailerCancel = asset.ShutdownContextWithCancel()
 	chainService, err = neutrino.NewChainService(neutrino.Config{
 		DataDir:       asset.DataDir(),
 		Database:      asset.GetWalletDataDb().LTC,
-		ChainParams:   *asset.chainParams,
+		ChainParams:   params,
 		PersistToDisk: true, // keep cfilter headers on disk for efficient rescanning
 		ConnectPeers:  validPeerAddresses,
 		AddPeers:      asset.setSeedPeers(),
@@ -479,6 +478,13 @@ func (asset *Asset) startSync() error {
 	log.Infof("Synchronizing wallet (%s) with network...", asset.GetWalletName())
 	// Initializes the goroutines handling chain notifications, rescan progress and handlers.
 	asset.Internal().LTC.SynchronizeRPC(asset.chainClient)
+	// Testnet's fixed peers and service-filtered seed records may be stale.
+	// Resolve the network's standard seeds only after the user starts sync.
+	if asset.chainParams.Net == ltcwire.TestNet4 && asset.ReadStringConfigValueForKey(sharedW.SpvPersistentPeerAddressesConfigKey, "") == "" {
+		if cs, ok := asset.chainClient.CS.(*neutrino.ChainService); ok {
+			go connectTestnetSeeds(asset.syncCtx, cs, chainServiceParams(asset.chainParams))
+		}
+	}
 
 	return nil
 }
@@ -684,4 +690,48 @@ func (asset *Asset) IsConnectedToBitcoinNetwork() bool {
 
 	isSyncing := asset.syncData.syncing || asset.syncData.synced
 	return isSyncing || asset.syncData.isRescan
+}
+
+// Connect through Neutrino so normal service and chain checks still apply.
+// This does not persist DNS results or replace manual peers.
+func connectTestnetSeeds(ctx context.Context, cs *neutrino.ChainService, params chaincfg.Params) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(15 * time.Second):
+	}
+	if cs.ConnectedCount() > 0 {
+		return
+	}
+	lookup, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	seen := make(map[string]bool)
+	for _, seed := range params.DNSSeeds {
+		ips, err := net.DefaultResolver.LookupIPAddr(lookup, seed.Host)
+		if err != nil {
+			continue
+		}
+		for _, candidate := range ips {
+			if lookup.Err() != nil || len(seen) >= 8 {
+				return
+			}
+			ip := candidate.IP
+			if !ip.IsGlobalUnicast() || ip.IsPrivate() || seen[ip.String()] {
+				continue
+			}
+			seen[ip.String()] = true
+			if err := cs.ConnectNode(net.JoinHostPort(ip.String(), params.DefaultPort), true); err != nil {
+				log.Debugf("Testnet seed connection: %v", err)
+			}
+		}
+	}
+}
+
+// Keep global chain parameters immutable across wallet restarts.
+func chainServiceParams(base *chaincfg.Params) chaincfg.Params {
+	params := *base
+	if params.Net == ltcwire.TestNet4 {
+		params.DNSSeeds = append(append([]chaincfg.DNSSeed(nil), base.DNSSeeds...), chaincfg.DNSSeed{Host: "testnet-seed.ltc.xurious.com", HasFiltering: true})
+	}
+	return params
 }
