@@ -1,3 +1,4 @@
+import 'ui_session.dart';
 import 'gio_preferences.dart';
 import 'gio_details.dart';
 import 'package:flutter/material.dart';
@@ -66,22 +67,40 @@ Widget link(BuildContext context, String label, Widget page, {Widget? icon}) =>
       trailing: const Icon(Icons.chevron_right),
       onTap: () => openPage(context, page),
     );
-Widget valueRow(String title, [String value = '—']) =>
-    ListTile(title: Text(title), trailing: Text(value));
+Widget valueRow(String title, [String value = '—']) => Builder(
+  builder: (context) => ListTile(
+    title: Text(translate(context, title)),
+    trailing: ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.sizeOf(context).width * .4,
+      ),
+      child: Text(
+        value,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 14,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+    ),
+  ),
+);
 
 class AppSettings extends StatelessWidget {
   const AppSettings({super.key, this.onContinue});
   final VoidCallback? onContinue;
   @override
   Widget build(BuildContext context) {
-    Widget toggle(String label) => SwitchListTile(
-      title: Text(translate(context, label)),
-      value: false,
-      onChanged: null,
+    final session = PreviewScope.of(context);
+    Widget toggle(String label) => SessionToggle(
+      label,
+      warning: label == 'Startup Password'
+          ? 'Change startup protection for the sample wallet?'
+          : null,
     );
     return PageList(onContinue == null ? 'Settings' : 'Advanced', [
       Group('General', [
-        valueRow('Network', 'Mainnet'),
+        const SessionChoice('Network', ['Mainnet', 'Testnet']),
         ListTile(
           title: Text(translate(context, 'Language')),
           trailing: const LanguageMenu(),
@@ -89,7 +108,10 @@ class AppSettings extends StatelessWidget {
         toggle('Transaction Notification'),
       ]),
       Group('Network Privacy', [
-        valueRow('Fetch Exchange Rate'),
+        if (session == null)
+          valueRow('Fetch Exchange Rate')
+        else
+          const SessionChoice('Fetch Exchange Rate', ['Disabled', 'Enabled']),
         for (final name in [
           'Governance API(s)',
           'Exchange API',
@@ -100,15 +122,57 @@ class AppSettings extends StatelessWidget {
           toggle(name),
       ]),
       if (Theme.of(context).platform != TargetPlatform.iOS)
-        Group('DEX', [valueRow('Backup DEX Seed'), valueRow('Reset DEX data')]),
+        Group('DEX', [
+          ListTile(
+            title: const Text('Backup DEX Seed'),
+            onTap: session == null
+                ? null
+                : () => reviewPreview(
+                    context,
+                    'Backup DEX Seed',
+                    'Sample seed hidden. No real seed is available.',
+                    action: 'Got it',
+                  ),
+          ),
+          ListTile(
+            title: const Text('Reset DEX data'),
+            onTap: session == null
+                ? null
+                : () async {
+                    if (await reviewPreview(
+                          context,
+                          'Reset DEX data',
+                          'Reset the sample server selection?',
+                          action: 'Reset',
+                        ) &&
+                        context.mounted) {
+                      session.set('server', '');
+                    }
+                  },
+          ),
+        ]),
       Group('Security', [toggle('Startup Password')]),
       Group('Info', [
         link(context, 'Help', const HelpPage()),
         link(context, 'About', const AboutPage()),
       ]),
       Group('Debug', [
-        valueRow('Log Level'),
-        link(context, 'View Application Log', const LogPage()),
+        if (session == null)
+          valueRow('Log Level')
+        else
+          const SessionChoice('Log Level', [
+            'Info',
+            'Trace',
+            'Debug',
+            'Warn',
+            'Error',
+            'Critical',
+          ]),
+        link(
+          context,
+          'View Application Log',
+          LogPage(log: session == null ? null : '[INF] Preview wallet opened'),
+        ),
       ]),
       if (onContinue != null)
         FilledButton(onPressed: onContinue, child: const GioLabel('Continue')),
@@ -180,7 +244,10 @@ class AboutPage extends StatelessWidget {
         'Build date',
         const String.fromEnvironment('BUILD_DATE', defaultValue: '—'),
       ),
-      valueRow('Network', 'Mainnet'),
+      valueRow(
+        'Network',
+        PreviewScope.of(context)?.read('/Network', 'Mainnet') ?? 'Mainnet',
+      ),
       link(context, 'License', const AppLicense()),
     ]),
   ]);

@@ -1,3 +1,4 @@
+import 'ui_session.dart';
 import 'gio_preferences.dart';
 import 'gio_features.dart';
 import 'gio_details.dart';
@@ -884,6 +885,37 @@ class _SendScreenState extends State<SendScreen> {
   // The existing bridge accepts one destination. Keep additional rows
   // local and prevent the first destination from being submitted alone.
   final _additionalRecipients = <UniqueKey>[];
+  final _addresses = <UniqueKey, String>{}, _amounts = <UniqueKey, String>{};
+  String? _coins;
+  void _reviewRecipients() {
+    final entries = [
+      (_addressController.text, _amountController.text),
+      for (final k in _additionalRecipients)
+        (_addresses[k] ?? '', _amounts[k] ?? ''),
+    ];
+    if (entries.any(
+      (e) =>
+          e.$1.trim().isEmpty ||
+          !RegExp(r'^\d+(\.\d{1,8})?$').hasMatch(e.$2) ||
+          (double.tryParse(e.$2) ?? 0) <= 0,
+    )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Enter an address and positive amount for each recipient.',
+          ),
+        ),
+      );
+      return;
+    }
+    reviewPreview(
+      context,
+      'Review transaction',
+      entries.map((e) => '${e.$1} · ${e.$2} ${widget.asset}').join('\n'),
+      action: 'Done',
+    );
+  }
+
   bool _sendMax = false;
   bool _isLoading = true;
   bool _isSubmitting = false;
@@ -1070,7 +1102,33 @@ class _SendScreenState extends State<SendScreen> {
           IconButton(
             tooltip: 'Coin selection',
             icon: const Icon(Icons.tune),
-            onPressed: () => openPage(context, const CoinSelection()),
+            onPressed: () async {
+              if (PreviewScope.of(context) == null) {
+                await openPage(context, const CoinSelection());
+                return;
+              }
+              final selection = await Navigator.push<String>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => CoinSelection(
+                    outputs: [
+                      for (final n in [1, 2])
+                        (
+                          account: 'Default',
+                          address: 'Sample output $n',
+                          amount: '${n * .25} ${widget.asset}',
+                          confirmations: n * 6,
+                          date: 'Today',
+                        ),
+                    ],
+                    returnAmount: true,
+                  ),
+                ),
+              );
+              if (mounted && selection != null) {
+                setState(() => _coins = selection);
+              }
+            },
           ),
         ],
       ),
@@ -1138,6 +1196,7 @@ class _SendScreenState extends State<SendScreen> {
                             if (!_sendMax) _amountController.clear();
                           }),
                         ),
+                      if (_coins != null) Text('Selected UTXOs · $_coins'),
                       for (final key in _additionalRecipients)
                         Card(
                           key: key,
@@ -1154,21 +1213,27 @@ class _SendScreenState extends State<SendScreen> {
                                     ),
                                     IconButton(
                                       tooltip: 'Remove recipient',
-                                      onPressed: () => setState(
-                                        () => _additionalRecipients.remove(key),
-                                      ),
+                                      onPressed: () => setState(() {
+                                        _additionalRecipients.remove(key);
+                                        _addresses.remove(key);
+                                        _amounts.remove(key);
+                                      }),
                                       icon: const Icon(Icons.close),
                                     ),
                                   ],
                                 ),
-                                const TextField(
+                                TextFormField(
+                                  initialValue: _addresses[key],
+                                  onChanged: (v) => _addresses[key] = v,
                                   autocorrect: false,
-                                  decoration: InputDecoration(
+                                  decoration: const InputDecoration(
                                     labelText: 'Destination address',
                                   ),
                                 ),
                                 const SizedBox(height: 12),
-                                TextField(
+                                TextFormField(
+                                  initialValue: _amounts[key],
+                                  onChanged: (v) => _amounts[key] = v,
                                   keyboardType:
                                       const TextInputType.numberWithOptions(
                                         decimal: true,
@@ -1194,7 +1259,13 @@ class _SendScreenState extends State<SendScreen> {
                           label: const Text('Add recipient'),
                         ),
                       ),
-                      if (_additionalRecipients.isNotEmpty)
+                      if (_additionalRecipients.isNotEmpty &&
+                          PreviewScope.of(context) != null)
+                        OutlinedButton(
+                          onPressed: _reviewRecipients,
+                          child: const Text('Review transaction'),
+                        )
+                      else if (_additionalRecipients.isNotEmpty)
                         const Padding(
                           padding: EdgeInsets.only(bottom: 12),
                           child: Text(
@@ -1982,22 +2053,19 @@ class _WalletSettingsScreenState extends State<WalletSettingsScreen> {
             onTap: widget.backup,
             trailing: const Icon(Icons.chevron_right),
           ),
-          const SwitchListTile(
-            title: Text('Spend unconfirmed funds'),
-            value: false,
-            onChanged: null,
+          SessionToggle(
+            'Spend unconfirmed funds',
+            group: widget.walletId.toString(),
           ),
           if (widget.asset == 'DCR')
-            const SwitchListTile(
-              title: GioLabel('Allow spending from unmixed account'),
-              value: false,
-              onChanged: null,
+            SessionToggle(
+              'Allow spending from unmixed account',
+              group: widget.walletId.toString(),
             ),
         ],
-        const SwitchListTile(
-          title: GioLabel('Connect to specific peer'),
-          value: false,
-          onChanged: null,
+        SessionToggle(
+          'Connect to specific peer',
+          group: widget.walletId.toString(),
         ),
         if (!widget.watchOnly)
           OutlinedButton.icon(
@@ -2007,8 +2075,23 @@ class _WalletSettingsScreenState extends State<WalletSettingsScreen> {
           ),
       ]),
       Group('Debug', [
-        const ListTile(enabled: false, title: GioLabel('Rescan blockchain')),
-        const ListTile(enabled: false, title: Text('Set gap limit')),
+        ListTile(
+          title: const GioLabel('Rescan blockchain'),
+          onTap: PreviewScope.of(context) == null
+              ? null
+              : () => reviewPreview(
+                  context,
+                  'Rescan blockchain',
+                  _name,
+                  action: 'Rescan',
+                ),
+        ),
+        SessionChoice('Set gap limit', const [
+          '20',
+          '50',
+          '100',
+          '200',
+        ], group: widget.walletId.toString()),
         link(context, 'View log', const LogPage(title: 'Wallet log')),
         if (widget.statistics != null)
           link(context, 'View statistics', widget.statistics!),

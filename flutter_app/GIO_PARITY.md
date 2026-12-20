@@ -9,7 +9,26 @@ still contains the separate Flutter starter project.
 Run `flutter run -t tool/ui_preview.dart` from `flutter_app/` on a configured
 desktop or mobile target. This entry point injects a fake wallet and lets
 you browse views that require optional services. The toolbar switches
-between light and dark themes. Only use the included sample data.
+between light and dark themes. Only use the included sample data. All changes made through the preview
+are temporary. Restart it to reset the session. The normal entry point does
+not install a preview session.
+
+### Walk through the interactive states
+
+- Open Trade, choose DCRDEX and continue through the sample password,
+  server and bond steps. Choose Limit, enter two lots and review the order.
+  Cancel leaves history untouched. Confirm adds a sample row to Trade History.
+- Open Centralized Exchange, pick a destination and enter an amount. The
+  scheduler and account preferences live only in the preview session.
+- In Governance, search or sort the proposals. Choose a vote in an open
+  proposal, a consensus change or a treasury policy. Save updates the row.
+- In StakeShuffle, choose Auto Setup or select distinct accounts in Manual
+  Setup. Confirm Mix and return to Wallet overview to see progress.
+- In Staking, explore ticket details and review the automatic purchase settings.
+- In Send, select sample outputs or add recipients and review their amounts.
+  A multi-recipient preview cannot broadcast a transaction.
+- Change the network in Settings and open About to verify the selection.
+  Changing API switches does not enable real network connections.
 
 ## Reproduce the captures
 
@@ -20,6 +39,7 @@ flutter pub get
 flutter analyze
 flutter test
 flutter test --update-goldens tool/screens.dart
+flutter test tool/screens.dart
 ```
 
 The capture tool loads the bundled fonts and a fake wallet. Its output is
@@ -41,15 +61,16 @@ Run `go test ./flutterbridge` from the repository root.
 | --- | --- | --- |
 | start_page, components, root | main.dart, gio_shell.dart, wallet_list.dart | Live market data, aggregate balances, migration service and desktop spacing |
 | wallet, accounts, transaction | main.dart, wallet_screens.dart | Search and category filters cover loaded rows only. Export needs a service implementation |
-| send, receive | wallet_screens.dart, gio_details.dart | Additional recipients disable sending until the bridge accepts multiple destinations. Coin selection and advanced fees need service support |
+| send, receive | wallet_screens.dart, gio_details.dart | Review only for additional recipients. Coin selection and advanced fees still need service support |
 | seedbackup, security | seed_backup.dart, gio_features.dart, flutterbridge/service.go | Hex restore is preview only. Signing uses the existing wallet ownership check |
-| staking, privacy | gio_features.dart, gio_details.dart | Service calls, VSP selection, tickets and mixer operations |
-| governance | gio_features.dart, gio_details.dart | Live proposal data, votes, consensus and treasury services |
-| exchange, dcrdex | gio_features.dart, gio_details.dart | Server discovery, rates, order book, orders, bonding and scheduling |
+| staking, privacy | gio_features.dart, setup_views.dart, tool/staking_preview.dart | Live VSP, tickets and mixer operations |
+| governance | governance_views.dart, gio_details.dart | Live proposal data, votes, consensus and treasury services |
+| exchange, dcrdex | trade_views.dart, setup_views.dart | Server discovery, rates, order book, orders, bonding and scheduling |
 | settings | gio_settings.dart, wallet_screens.dart | Persisted settings, privacy APIs, logging, network selection and full translations |
 
-Migration, populated mixer, market, proposal and order detail examples use
-fixtures in the capture tool. They are not connected to live services.
-Disabled controls do not change wallet preferences or submit operations.
-Theme and language previews cover only part of the app. Physical phone validation,
-iOS transport and pixel-level comparison against Gio remain outstanding.
+The source comparison covers the page structure, control labels, shared
+colors, card and button dimensions, and responsive overview layout. The
+capture tests compare two Flutter runs. They cannot establish a pixel match
+to Gio. Localization is partial, and several previews use simplified data,
+fixed sample credentials or confirmation dialogs. Native integration and
+physical device comparisons are outside the scope of these UI changes.

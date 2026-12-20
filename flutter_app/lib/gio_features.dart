@@ -1,3 +1,7 @@
+import 'trade_views.dart';
+import 'setup_views.dart';
+import 'ui_session.dart';
+import 'governance_views.dart';
 import 'gio_preferences.dart';
 import 'gio_details.dart';
 import 'backend/wallet_backend.dart';
@@ -103,31 +107,46 @@ class Governance extends StatelessWidget {
 class GovernanceTabs extends StatelessWidget {
   const GovernanceTabs({super.key});
   @override
-  Widget build(BuildContext context) => const Column(
-    children: [
-      Align(alignment: Alignment.centerLeft, child: BackButton()),
-      Expanded(
-        child: FeatureTabs({
-          'Proposals': FilteredList([
-            'All',
-            'Under Review',
-            'Approved',
-            'Rejected',
-            'Abandoned',
-          ]),
-          'Consensus Changes': FilteredList([
-            'All',
-            'Upcoming',
-            'In Progress',
-            'Failed',
-            'Locked In',
-            'Finished',
-          ]),
-          'Treasury Spending': Center(child: ApiSettingsButton('Governance')),
-        }),
-      ),
-    ],
-  );
+  Widget build(BuildContext context) => PreviewScope.of(context) != null
+      ? const Column(
+          children: [
+            Align(alignment: Alignment.centerLeft, child: BackButton()),
+            Expanded(
+              child: FeatureTabs({
+                'Proposals': BallotList(Ballot.proposal),
+                'Consensus Changes': BallotList(Ballot.consensus),
+                'Treasury Spending': BallotList(Ballot.treasury),
+              }),
+            ),
+          ],
+        )
+      : const Column(
+          children: [
+            Align(alignment: Alignment.centerLeft, child: BackButton()),
+            Expanded(
+              child: FeatureTabs({
+                'Proposals': FilteredList([
+                  'All',
+                  'Under Review',
+                  'Approved',
+                  'Rejected',
+                  'Abandoned',
+                ]),
+                'Consensus Changes': FilteredList([
+                  'All',
+                  'Upcoming',
+                  'In Progress',
+                  'Failed',
+                  'Locked In',
+                  'Finished',
+                ]),
+                'Treasury Spending': Center(
+                  child: ApiSettingsButton('Governance'),
+                ),
+              }),
+            ),
+          ],
+        );
 }
 
 class ApiSettingsButton extends StatelessWidget {
@@ -194,7 +213,15 @@ class Trade extends StatelessWidget {
       'What is Decred Decentralized Exchange?',
       'The Decred Decentralized Exchange (DEX) is a system that enables exchange of different types of blockchain assets via a familiar market-based API. DEX uses atomic swap technology to match trading parties and facilitates price discovery while communicating swap details.',
       'Start trading',
-      onPressed: () => openPage(context, const DexSetup()),
+      onPressed: () {
+        final server = PreviewScope.of(context)?.read('server') ?? '';
+        openPage(
+          context,
+          server.isEmpty
+              ? const DexSetup()
+              : DexMarket(server: server, pair: 'DCR/BTC'),
+        );
+      },
     ),
     'Centralized Exchange': FeatureIntro(
       gioImage('ic_trade_exchange', 100),
@@ -203,131 +230,145 @@ class Trade extends StatelessWidget {
       'Start trading',
       onPressed: () => openPage(context, const ExchangeOrder()),
     ),
-    'Trade History': const FilteredList([
-      'All servers',
-    ], message: 'Orders you create will be shown here.'),
+    'Trade History': PreviewScope.of(context) != null
+        ? const TradeHistory()
+        : const FilteredList([
+            'All servers',
+          ], message: 'Orders you create will be shown here.'),
   });
 }
 
 class DexSetup extends StatelessWidget {
   const DexSetup({super.key});
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('DCRDEX')),
-    body: SafeArea(
-      child: FeatureTabs({
-        'Set Password': ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            gioImage('logo_dcrdex', 100),
-            const Text(
-              'Welcome to DCR Decentralized Exchange!',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 22),
-            ),
-            const Text(
-              'Please set a trading password to start.',
-              textAlign: TextAlign.center,
-            ),
-            for (final label in [
-              'New Password',
-              'Confirm Password',
-              'Restoration Seed (optional)',
-            ])
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: TextField(
-                  enabled: false,
-                  obscureText: true,
-                  decoration: InputDecoration(labelText: label),
-                ),
-              ),
-            const FilledButton(onPressed: null, child: GioLabel('Next')),
-          ],
-        ),
-        'Select Server': ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            const Text(
-              'Please select a server or add a DEX server you would like to trade in.',
-            ),
-            valueRow('Server'),
-            OutlinedButton(
-              onPressed: () => openPage(
-                context,
-                const PageList('Add server', [
-                  TextField(
-                    decoration: InputDecoration(labelText: 'Server URL'),
+  Widget build(BuildContext context) => PreviewScope.of(context) != null
+      ? const DexWizard()
+      : Scaffold(
+          appBar: AppBar(title: const Text('DCRDEX')),
+          body: SafeArea(
+            child: FeatureTabs({
+              'Set Password': ListView(
+                padding: const EdgeInsets.all(20),
+                children: [
+                  gioImage('logo_dcrdex', 100),
+                  const Text(
+                    'Welcome to DCR Decentralized Exchange!',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 22),
                   ),
-                  SizedBox(height: 12),
-                  TextField(
-                    maxLines: 4,
-                    decoration: InputDecoration(
-                      labelText: 'Certificate (Optional)',
+                  const Text(
+                    'Please set a trading password to start.',
+                    textAlign: TextAlign.center,
+                  ),
+                  for (final label in [
+                    'New Password',
+                    'Confirm Password',
+                    'Restoration Seed (optional)',
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: TextField(
+                        enabled: false,
+                        obscureText: true,
+                        decoration: InputDecoration(labelText: label),
+                      ),
                     ),
-                  ),
-                  FilledButton(onPressed: null, child: GioLabel('Add')),
-                ]),
+                  const FilledButton(onPressed: null, child: GioLabel('Next')),
+                ],
               ),
-              child: const Text('Add server'),
-            ),
-          ],
-        ),
-        'Post Bond': ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            const Text(
-              'Posting bonds help you increase your trading account Tier. In order to trade, you need to have a minimum of 1 Tier.',
-            ),
-            Group('Payment details', [
-              for (final field in [
-                'Account',
-                'Bond Strength',
-                'Current Tier',
-                'New Tier',
-                'Currency',
-                'Total Cost',
-              ])
-                valueRow(field),
-            ]),
-            const FilledButton(onPressed: null, child: GioLabel('Post Bond')),
-          ],
-        ),
-      }),
-    ),
-  );
+              'Select Server': ListView(
+                padding: const EdgeInsets.all(20),
+                children: [
+                  const Text(
+                    'Please select a server or add a DEX server you would like to trade in.',
+                  ),
+                  valueRow('Server'),
+                  OutlinedButton(
+                    onPressed: () => openPage(
+                      context,
+                      const PageList('Add server', [
+                        TextField(
+                          decoration: InputDecoration(labelText: 'Server URL'),
+                        ),
+                        SizedBox(height: 12),
+                        TextField(
+                          maxLines: 4,
+                          decoration: InputDecoration(
+                            labelText: 'Certificate (Optional)',
+                          ),
+                        ),
+                        FilledButton(onPressed: null, child: GioLabel('Add')),
+                      ]),
+                    ),
+                    child: const Text('Add server'),
+                  ),
+                ],
+              ),
+              'Post Bond': ListView(
+                padding: const EdgeInsets.all(20),
+                children: [
+                  const Text(
+                    'Posting bonds help you increase your trading account Tier. In order to trade, you need to have a minimum of 1 Tier.',
+                  ),
+                  Group('Payment details', [
+                    for (final field in [
+                      'Account',
+                      'Bond Strength',
+                      'Current Tier',
+                      'New Tier',
+                      'Currency',
+                      'Total Cost',
+                    ])
+                      valueRow(field),
+                  ]),
+                  const FilledButton(
+                    onPressed: null,
+                    child: GioLabel('Post Bond'),
+                  ),
+                ],
+              ),
+            }),
+          ),
+        );
 }
 
 class ExchangeOrder extends StatelessWidget {
   const ExchangeOrder({super.key});
   @override
-  Widget build(BuildContext context) => PageList('Centralized Exchange', [
-    Group('Create order', [
-      valueRow('Exchange'),
-      for (final label in ['From', 'To'])
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: TextField(
-            enabled: false,
-            decoration: InputDecoration(labelText: label, hintText: '0.00'),
-          ),
-        ),
-      valueRow('Exchange rate'),
-    ]),
-    Group('', [
-      for (final (name, dialog) in [
-        ('Settings', OrderDialogs.settings),
-        ('Order scheduler', OrderDialogs.scheduler),
-      ])
-        ListTile(
-          title: Text(name),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () =>
-              showDialog<void>(context: context, builder: (_) => dialog()),
-        ),
-    ]),
-    const ApiSettingsButton('Exchange'),
-  ]);
+  Widget build(BuildContext context) => PreviewScope.of(context) != null
+      ? const ExchangeForm()
+      : PageList('Centralized Exchange', [
+          Group('Create order', [
+            valueRow('Exchange'),
+            for (final label in ['From', 'To'])
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: TextField(
+                  enabled: false,
+                  decoration: InputDecoration(
+                    labelText: label,
+                    hintText: '0.00',
+                  ),
+                ),
+              ),
+            valueRow('Exchange rate'),
+          ]),
+          Group('', [
+            for (final (name, dialog) in [
+              ('Settings', OrderDialogs.settings),
+              ('Order scheduler', OrderDialogs.scheduler),
+            ])
+              ListTile(
+                title: Text(name),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => dialog(),
+                ),
+              ),
+          ]),
+          const ApiSettingsButton('Exchange'),
+        ]);
 }
 
 class MixerIntro extends StatelessWidget {
@@ -364,10 +405,14 @@ class MixerSetup extends StatelessWidget {
     ),
     const SizedBox(height: 20),
     Group('', [
-      const ListTile(
-        title: GioLabel('Auto Setup'),
-        subtitle: GioLabel('Create and setup the needed accounts for you.'),
-        enabled: false,
+      ListTile(
+        title: const GioLabel('Auto Setup'),
+        subtitle: const GioLabel(
+          'Create and setup the needed accounts for you.',
+        ),
+        onTap: PreviewScope.of(context) == null
+            ? null
+            : () => setupMixer(context, 'Mixed', 'Unmixed'),
       ),
       ListTile(
         title: const GioLabel('Manual Setup'),
@@ -377,20 +422,28 @@ class MixerSetup extends StatelessWidget {
         trailing: const Icon(Icons.chevron_right),
         onTap: () => openPage(
           context,
-          PageList('Manual Setup', [
-            Group('', [valueRow('Mixed account'), valueRow('Unmixed account')]),
-            const Text(
-              'Account Selection Warning',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: Color(0xffd34a21),
-              ),
-            ),
-            const Text(
-              'Make sure to select the corresponding accounts to the previous setup. Failing to do so could damage wallet privacy.',
-            ),
-            const FilledButton(onPressed: null, child: GioLabel('Set up')),
-          ]),
+          PreviewScope.of(context) != null
+              ? const ManualMixer()
+              : PageList('Manual Setup', [
+                  Group('', [
+                    valueRow('Mixed account'),
+                    valueRow('Unmixed account'),
+                  ]),
+                  const Text(
+                    'Account Selection Warning',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xffd34a21),
+                    ),
+                  ),
+                  const Text(
+                    'Make sure to select the corresponding accounts to the previous setup. Failing to do so could damage wallet privacy.',
+                  ),
+                  const FilledButton(
+                    onPressed: null,
+                    child: GioLabel('Set up'),
+                  ),
+                ]),
         ),
       ),
     ]),
@@ -410,8 +463,23 @@ class Staking extends StatelessWidget {
         'Time Left',
         'Can Buy',
       ])
-        valueRow(key),
-      const ApiSettingsButton('VSP'),
+        valueRow(
+          key,
+          editTickets == null
+              ? '—'
+              : const {
+                  'Ticket Price': '125 DCR',
+                  'Live Tickets': '2',
+                  'Time Left': '3h 20m',
+                  'Can Buy': '1',
+                }[key]!,
+        ),
+      if (editTickets == null)
+        const ApiSettingsButton('VSP')
+      else ...[
+        valueRow('Staked', '250 DCR'),
+        valueRow('Spendable', '130 DCR'),
+      ],
     ]),
     Group('Statistics', [
       for (final (label, icon) in const [
@@ -425,7 +493,16 @@ class Staking extends StatelessWidget {
         ListTile(
           leading: gioImage('ic_$icon'),
           title: Text(label),
-          trailing: const Text('—'),
+          trailing: Text(
+            editTickets == null
+                ? '—'
+                : const {
+                        'Total Reward': '2.45 DCR',
+                        'Voted': '3',
+                        'Immature': '1',
+                      }[label] ??
+                      '0',
+          ),
         ),
     ]),
     Group('Tickets', [
@@ -440,6 +517,30 @@ class Staking extends StatelessWidget {
               builder: (_) => OrderDialogs.tickets(),
             ),
       ),
+      if (editTickets != null)
+        for (final (status, date) in const [
+          ('Live', 'Today'),
+          ('Live', 'Yesterday'),
+          ('Immature', 'Yesterday'),
+          ('Voted', 'June 12'),
+        ])
+          ListTile(
+            title: Text(status),
+            subtitle: Text(date),
+            trailing: const Text('125 DCR'),
+            onTap: () => openPage(
+              context,
+              PageList('Ticket details', [
+                Group('Ticket', [
+                  valueRow('Status', status),
+                  valueRow('Date', date),
+                  valueRow('Amount', '125 DCR'),
+                  valueRow('Account', 'Default'),
+                  valueRow('VSP', 'vsp1.example'),
+                ]),
+              ]),
+            ),
+          ),
     ]),
   ]);
 }

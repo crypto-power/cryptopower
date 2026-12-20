@@ -1,3 +1,5 @@
+import 'trade_views.dart';
+import 'ui_session.dart';
 import 'gio_preferences.dart';
 import 'package:flutter/material.dart';
 
@@ -15,6 +17,114 @@ part 'wallet_list.dart';
 const _pageBackground = Color(0xFFF3F5F6);
 const _navy = Color(0xFF091440);
 const _primary = Color(0xFF2970FF);
+
+ThemeData _theme(bool dark) {
+  final surface = dark ? const Color(0xff252525) : Colors.white;
+  final background = dark ? const Color(0xff121212) : _pageBackground;
+  final primary = dark ? const Color(0xff57b6ff) : _primary;
+  final text = dark ? const Color(0xdeffffff) : _navy;
+  final divider = dark ? const Color(0xff3d3d3d) : const Color(0xffe6eaed);
+  final scheme = ColorScheme.fromSeed(
+    seedColor: primary,
+    brightness: dark ? Brightness.dark : Brightness.light,
+    primary: primary,
+    onPrimary: dark ? _navy : Colors.white,
+    onSurface: text,
+    onSurfaceVariant: dark ? const Color(0x99ffffff) : const Color(0xff3d5873),
+    error: const Color(0xffed6d47),
+    secondaryContainer: dark
+        ? const Color(0xff363636)
+        : const Color(0xffe4f6ff),
+    onSecondaryContainer: primary,
+    surface: surface,
+    outlineVariant: divider,
+  );
+  const buttonShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.all(Radius.circular(8)),
+  );
+  const cardShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.all(Radius.circular(14)),
+  );
+  const buttonText = TextStyle(
+    fontFamily: 'Source Sans 3',
+    fontSize: 16,
+    fontWeight: FontWeight.w600,
+  );
+  final border = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(8),
+    borderSide: BorderSide(color: divider),
+  );
+  return ThemeData(
+    fontFamily: 'Source Sans 3',
+    colorScheme: scheme,
+    scaffoldBackgroundColor: background,
+    dividerColor: divider,
+    appBarTheme: AppBarTheme(
+      backgroundColor: background,
+      foregroundColor: text,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      centerTitle: false,
+      titleTextStyle: TextStyle(
+        fontFamily: 'Source Sans 3',
+        color: text,
+        fontWeight: FontWeight.w600,
+        fontSize: 20,
+      ),
+    ),
+    cardTheme: CardThemeData(
+      color: surface,
+      elevation: 0,
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      shape: cardShape,
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: surface,
+      shape: cardShape,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        shape: buttonShape,
+        textStyle: buttonText,
+        minimumSize: const Size(80, 44),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        shape: buttonShape,
+        textStyle: buttonText,
+        minimumSize: const Size(80, 44),
+        side: BorderSide(color: primary),
+      ),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: surface,
+      border: border,
+      enabledBorder: border,
+      focusedBorder: border.copyWith(borderSide: BorderSide(color: primary)),
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith(
+        (s) => s.contains(WidgetState.selected) ? Colors.white : null,
+      ),
+      trackColor: WidgetStateProperty.resolveWith(
+        (s) => s.contains(WidgetState.selected) ? primary : null,
+      ),
+    ),
+    listTileTheme: const ListTileThemeData(
+      minVerticalPadding: 10,
+      horizontalTitleGap: 12,
+    ),
+    tabBarTheme: TabBarThemeData(
+      labelColor: primary,
+      indicatorColor: primary,
+      dividerColor: divider,
+      labelStyle: buttonText,
+    ),
+  );
+}
 
 void main() {
   runApp(CryptopowerApp());
@@ -39,79 +149,8 @@ class CryptopowerApp extends StatelessWidget {
       builder: (context, child) => DisplayPreferences(child: child!),
       debugShowCheckedModeBanner: false,
       themeMode: themeMode,
-      darkTheme: ThemeData(
-        brightness: Brightness.dark,
-        fontFamily: 'Source Sans 3',
-        scaffoldBackgroundColor: const Color(0xff121212),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xff57b6ff),
-          surface: Color(0xff252525),
-        ),
-        cardTheme: const CardThemeData(elevation: 0, color: Color(0xff252525)),
-        inputDecorationTheme: const InputDecorationTheme(
-          filled: true,
-          fillColor: Color(0xff252525),
-          border: OutlineInputBorder(),
-        ),
-      ),
-      theme: ThemeData(
-        fontFamily: 'Source Sans 3',
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: _primary,
-          primary: _primary,
-          onSurface: _navy,
-          surface: Colors.white,
-        ),
-        scaffoldBackgroundColor: _pageBackground,
-        dividerColor: const Color(0xffe6eaed),
-        cardTheme: const CardThemeData(
-          color: Colors.white,
-          elevation: 0,
-          margin: EdgeInsets.symmetric(vertical: 4),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(8)),
-          ),
-        ),
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            backgroundColor: _primary,
-            foregroundColor: Colors.white,
-            minimumSize: const Size(80, 44),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-          ),
-        ),
-        outlinedButtonTheme: OutlinedButtonThemeData(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: _primary,
-            side: const BorderSide(color: _primary),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-          ),
-        ),
-
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: Colors.white,
-          hintStyle: const TextStyle(color: Color(0xFF8997A5)),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: const BorderSide(color: Color(0xFFE6EAED)),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: const BorderSide(color: Color(0xFFE6EAED)),
-          ),
-        ),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: _pageBackground,
-          foregroundColor: _navy,
-          elevation: 0,
-        ),
-        useMaterial3: true,
-      ),
+      darkTheme: _theme(true),
+      theme: _theme(false),
       home: home ?? OnboardingScreen(backend: backend),
     );
   }
@@ -789,7 +828,9 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
                         ),
                       ),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF4B5568),
+                        foregroundColor: Theme.of(
+                          context,
+                        ).colorScheme.onSurfaceVariant,
                         side: BorderSide.none,
                         padding: const EdgeInsets.symmetric(vertical: 16),
                       ),
@@ -1050,7 +1091,16 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
                                 : (v) => setState(() => _hexPreview = v.first),
                           ),
                           const SizedBox(height: 12),
-                          if (_hexPreview)
+                          if (_hexPreview && PreviewScope.of(context) != null)
+                            TextFormField(
+                              readOnly: true,
+                              initialValue: '00112233445566778899aabbccddeeff',
+                              decoration: const InputDecoration(
+                                labelText: 'Enter wallet hex',
+                                helperText: 'Sample only',
+                              ),
+                            )
+                          else if (_hexPreview)
                             const TextField(
                               enabled: false,
                               maxLines: 3,
@@ -1174,9 +1224,18 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
                         ],
                         const SizedBox(height: 24),
                         FilledButton(
-                          onPressed: _submitting || _hexPreview
+                          onPressed: _submitting
                               ? null
-                              : _submit,
+                              : !_hexPreview
+                              ? _submit
+                              : PreviewScope.of(context) == null
+                              ? null
+                              : () => reviewPreview(
+                                  context,
+                                  'Restore wallet',
+                                  'Sample hex · $_asset',
+                                  action: 'Restore wallet',
+                                ),
                           child: _submitting
                               ? const SizedBox.square(
                                   dimension: 20,
@@ -1594,7 +1653,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                           ),
                         if (dcr)
                           TextButton(
-                            onPressed: () => openPage(context, const Staking()),
+                            onPressed: () => openPage(
+                              context,
+                              PreviewScope.of(context)?.staking ??
+                                  const Staking(),
+                            ),
                             child: const GioLabel('Staking'),
                           ),
                         TextButton(
@@ -1623,77 +1686,131 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                 Expanded(child: walletInfo),
               ],
             );
+            final mobile = MediaQuery.sizeOf(context).width < 600;
+            final preview = PreviewScope.of(context);
+            final price = double.tryParse(
+              widget.quotes[widget.asset]?.price.replaceAll(
+                    RegExp(r'[^0-9.]'),
+                    '',
+                  ) ??
+                  '',
+            );
+            final amount = double.tryParse(balance);
+            final converted = opened && price != null && amount != null
+                ? r'$ ' + (price * amount).toStringAsFixed(2)
+                : r'$ --';
+            final balanceCard = ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                height: mobile ? 198 : 202,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.asset(backgroundAsset, fit: BoxFit.cover),
+                    Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          assetName,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Image.asset(
+                          widget.asset.toUpperCase() == 'DCR'
+                              ? 'assets/go_logo_dcr_slide.png'
+                              : widget.asset.toUpperCase() == 'BTC'
+                              ? 'assets/go_logo_btc.png'
+                              : 'assets/go_logo_ltc.png',
+                          width: mobile ? 61 : 65,
+                          height: mobile ? 61 : 65,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          opened
+                              ? formatWalletAmount(balance, widget.asset)
+                              : 'Locked',
+                          key: const ValueKey('wallet-total-balance'),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0x33000000),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            converted,
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+            final mixer = Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    gioImage('ic_mixer', 48),
+                    const GioLabel('Mixer'),
+                    const SizedBox(height: 12),
+                    const LinearProgressIndicator(value: .75),
+                    const Text('75% mixed'),
+                    TextButton(
+                      onPressed: () => openPage(
+                        context,
+                        const AccountMixer(
+                          mixed: '0.75 DCR',
+                          unmixed: '0.25 DCR',
+                          progress: .75,
+                          mixedAccount: 'Mixed',
+                          unmixedAccount: 'Unmixed',
+                        ),
+                      ),
+                      child: const Text('View mixer'),
+                    ),
+                  ],
+                ),
+              ),
+            );
             final dashboard = Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 940),
                 child: RefreshIndicator(
                   onRefresh: _refresh,
                   child: ListView(
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+                    padding: mobile
+                        ? const EdgeInsets.fromLTRB(16, 5, 16, 0)
+                        : const EdgeInsets.fromLTRB(24, 15, 24, 24),
                     children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: SizedBox(
-                          height: 198,
-                          child: Stack(
-                            fit: StackFit.expand,
+                      if (dcr && preview?.enabled('/Mix') == true) ...[
+                        if (mobile) ...[
+                          balanceCard,
+                          const SizedBox(height: 16),
+                          mixer,
+                        ] else
+                          Row(
                             children: [
-                              Image.asset(backgroundAsset, fit: BoxFit.cover),
-                              Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    assetName,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 16,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Image.asset(
-                                    widget.asset.toUpperCase() == 'DCR'
-                                        ? 'assets/go_logo_dcr_slide.png'
-                                        : widget.asset.toUpperCase() == 'BTC'
-                                        ? 'assets/go_logo_btc.png'
-                                        : 'assets/go_logo_ltc.png',
-                                    width: 60,
-                                    height: 60,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    opened
-                                        ? formatWalletAmount(
-                                            balance,
-                                            widget.asset,
-                                          )
-                                        : 'Locked',
-                                    key: const ValueKey('wallet-total-balance'),
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 18,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 3,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0x55000000),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: const Text(
-                                      r'$ --',
-                                      style: TextStyle(color: Colors.white),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                              Expanded(child: balanceCard),
+                              const SizedBox(width: 10),
+                              Expanded(child: mixer),
                             ],
                           ),
-                        ),
-                      ),
+                      ] else
+                        balanceCard,
                       const SizedBox(height: 20),
                       Container(
                         padding: const EdgeInsets.all(16),
@@ -1733,10 +1850,12 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                                 ),
                                 if (watchOnly) ...[
                                   const SizedBox(width: 8),
-                                  const Text(
+                                  Text(
                                     'Watch-only',
                                     style: TextStyle(
-                                      color: Color(0xFF687C93),
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
                                       fontSize: 12,
                                     ),
                                   ),
@@ -1776,9 +1895,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                                     () => _section = Section.wallets,
                                   ),
                                   visualDensity: VisualDensity.compact,
-                                  icon: const Icon(
+                                  icon: Icon(
                                     Icons.arrow_forward,
-                                    color: Color(0xFF405A72),
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
                                   ),
                                 ),
                               ],
@@ -1909,8 +2030,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                           child: ListTile(
                             title: const GioLabel('Staking Activities'),
                             trailing: TextButton(
-                              onPressed: () =>
-                                  openPage(context, const Staking()),
+                              onPressed: () => openPage(
+                                context,
+                                PreviewScope.of(context)?.staking ??
+                                    const Staking(),
+                              ),
                               child: const Text('View all'),
                             ),
                           ),
@@ -1926,6 +2050,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                             ),
                           ),
                         ),
+                      if (preview != null &&
+                          Theme.of(context).platform != TargetPlatform.iOS)
+                        for (final order in preview.orders.take(3))
+                          orderTile(context, order),
                       Card(
                         child: ListTile(
                           title: const GioLabel('Recent Proposals'),
@@ -2087,12 +2215,38 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             tooltip: 'Export transactions',
             onPressed: () => showDialog<void>(
               context: context,
-              builder: (_) =>
-                  const ActionDialog('Export transactions', 'Export', [
-                    Text(
-                      'Export the selected wallet transactions to a CSV file.',
-                    ),
-                  ]),
+              builder: (ctx) => PreviewScope.of(context) != null
+                  ? AlertDialog(
+                      scrollable: true,
+                      title: const Text('Export transactions'),
+                      content: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('CSV preview · loaded rows only'),
+                          SelectableText(
+                            [
+                              'Type,Amount,Hash',
+                              for (final tx in _transactions.where(_matches))
+                                [
+                                  for (final key in ['type', 'amount', 'hash'])
+                                    '"${(tx[key] ?? '').toString().replaceAll('"', '""')}"',
+                                ].join(','),
+                            ].join('\n'),
+                          ),
+                        ],
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('Done'),
+                        ),
+                      ],
+                    )
+                  : const ActionDialog('Export transactions', 'Export', [
+                      Text(
+                        'Export the selected wallet transactions to a CSV file.',
+                      ),
+                    ]),
             ),
             icon: const Icon(Icons.ios_share),
           ),
@@ -2355,7 +2509,10 @@ class _GoStatusLine extends StatelessWidget {
             child: Text(
               label,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Color(0xFF687C93), fontSize: 13),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontSize: 13,
+              ),
             ),
           ),
           const SizedBox(width: 8),
