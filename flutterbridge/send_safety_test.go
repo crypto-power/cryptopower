@@ -1,8 +1,12 @@
 package flutterbridge
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/crypto-power/cryptopower/libwallet/assets/dcr"
+	w "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
 )
 
 func TestCoinAmountDecimalOnly(t *testing.T) {
@@ -25,5 +29,21 @@ func TestBroadcastRequiresTransactionID(t *testing.T) {
 	}
 	if !validTxID(strings.Repeat("a1", 32)) {
 		t.Error("valid transaction ID rejected")
+	}
+}
+
+func TestFeeEstimateError(t *testing.T) {
+	cause := errors.New("inputs have less than 2 confirmations")
+	b := &w.Balance{Total: dcr.Amount(0), Spendable: dcr.Amount(0)}
+	if !strings.Contains(feeEstimateError(b, cause).Error(), "empty") {
+		t.Fatal("empty account")
+	}
+	b.Total = dcr.Amount(10)
+	if !strings.Contains(feeEstimateError(b, cause).Error(), "locked") {
+		t.Fatal("unavailable outputs")
+	}
+	b.Spendable = b.Total
+	if feeEstimateError(b, cause) != cause || feeEstimateError(nil, cause) != cause {
+		t.Fatal("lost original error")
 	}
 }

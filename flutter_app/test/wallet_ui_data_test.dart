@@ -59,7 +59,13 @@ class ReadOnlyWallet extends FakeWalletBackend {
             'canSendReceive': true,
             'votingAuthority': '8 DCR',
           },
-          {'name': 'Imported', 'canSendReceive': false},
+          {
+            'name': 'Imported',
+            'canSendReceive': false,
+            'number': 2147483647,
+            'importedKeyCount': 0,
+            'total': '0.00000000 DCR',
+          },
         ],
       };
     }
@@ -304,6 +310,7 @@ void main() {
         MaterialApp(home: wallet.WalletStaking(backend: backend, walletId: 11)),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Imported'), findsNothing);
       expect(find.text('7 DCR'), findsOneWidget);
       expect(find.text('8 DCR'), findsOneWidget);
       await tester.ensureVisible(find.text('Staking Transactions'));
