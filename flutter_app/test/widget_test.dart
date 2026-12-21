@@ -187,6 +187,7 @@ void main() {
       'verifySeed',
       'walletOverview',
       'transactions',
+      'exchangeHistory',
     ]);
   });
 
@@ -250,7 +251,12 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Restore wallet').last);
     await tester.pumpAndSettle();
 
-    expect(backend.calls, ['restoreWallet', 'walletOverview', 'transactions']);
+    expect(backend.calls, [
+      'restoreWallet',
+      'walletOverview',
+      'transactions',
+      'exchangeHistory',
+    ]);
     expect(find.text('RESTORED DCR'), findsOneWidget);
     expect(find.text('DECRED'), findsOneWidget);
     expect(find.text('Complete'), findsOneWidget);
@@ -282,6 +288,7 @@ void main() {
       'importWatchOnly',
       'walletOverview',
       'transactions',
+      'exchangeHistory',
     ]);
     expect(find.text('READ-ONLY DCR'), findsOneWidget);
     expect(find.textContaining('Watch-only'), findsOneWidget);

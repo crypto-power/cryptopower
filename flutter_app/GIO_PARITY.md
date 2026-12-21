@@ -85,19 +85,42 @@ The desktop integration test uses a temporary wallet directory and needs
 `libwallet/instantswap/instant.json`, use the repository's CI example file.
 Run `go test ./flutterbridge` from the repository root.
 
-## Current scope
+## Connected features and remaining work
 
-| Gio source under ui/page | Flutter implementation | Remaining work |
+The following table covers the regular app. Preview screens use sample data
+and can expose controls ahead of the live implementation.
+
+| Area | Connected to Go | Remaining work |
 | --- | --- | --- |
-| start_page, components, root | main.dart, gio_shell.dart, wallet_list.dart | Aggregate balances, migration service and desktop spacing |
-| wallet, accounts, transaction | main.dart, wallet_screens.dart | Search, categories and CSV preview use loaded rows. File export is unavailable |
-| send, receive | wallet_screens.dart, gio_details.dart | Custom fees and funded transaction verification |
-| seedbackup, security | seed_backup.dart, gio_features.dart, flutterbridge/service.go | Hex restore is preview only. Signing uses the existing wallet ownership check |
-| staking, privacy | staking_activity.dart, wallet_services.dart | Verify VSP, ticket and mixer operations with funded test wallets |
-| governance | wallet_services.dart, governance_views.dart | Verify ballot submission against a test service |
-| exchange, dcrdex | exchange_wallets.dart, live_trade.dart | Live order, market depth, schedule and bond validation |
-| settings | gio_settings.dart, wallet_screens.dart | Logging, network selection and full translations |
+| Startup and overview | Saved launch state, startup authentication, wallet reopening, balances across open wallets, sync, recent transactions, cached proposals and local exchange orders | Verify upgrades from shipping builds and desktop layouts. Transaction alerts currently appear inside the app for the active wallet. |
+| Wallet and account settings | Wallet selection, rename, lock, passphrase, deletion, accounts, peer preferences, stats, blockchain rescan and cancellation, Decred address discovery and spending preferences | Validate a full rescan on each chain with a known history. |
+| Transactions and transfers | Search and filter, details, explorer links, address generation, QR code, inputs, multiple recipients, internal destinations, fee review and broadcast | Search and CSV preview use loaded rows. File export, rebroadcast and manual BTC/LTC fees remain open. Validate funded sends separately. |
+| Backup and security | Seed backup, word recovery, watch-only import, message signing and verification | Hex restore remains in preview. |
+| Staking and privacy | VSP selection, ticket purchases, automatic buyer, balances, mixer setup, account reassignment and progress | Verify funded ticket and mixer workflows and complete ticket-specific details. |
+| Governance | Cached proposals and details, agenda choices, treasury policies and voting with eligible wallets | Verify a ballot against a compatible service. |
+| Trading on supported platforms | Provider history, sync, filters, quotes and order creation. DCRDEX setup, bond and trade review, fee estimates, market books, orders, backup and reset | Book refresh is every 15 seconds. Quote volume is estimated. Validate live providers, bonds, order lifecycle and scheduling. Automatic server discovery and bond renewal remain open. |
+| App settings | Per-API permissions, exchange rates, preferences, log levels and the latest 200 session events | Full log files, runtime network switching, update checks and complete translations remain open. |
 
-The comparison shows remaining differences in text, controls, spacing
-and content. Routes without Gio captures, desktop and dark-mode comparisons,
-physical-device testing and full localization remain unverified.
+### Verify launch, About and rescan
+
+1. In an empty test installation, quit during onboarding and relaunch. The
+   wallet setup page should open. With an existing wallet, complete startup
+   authentication if configured and confirm that Overview opens directly.
+2. In Settings → About, tap Version five times with less than five seconds
+   between taps. Dismiss Stakey and verify that pausing for more than five
+   seconds resets the count.
+3. On a synced disposable wallet, open its Settings tab and choose Rescan
+   blockchain. Cancel the confirmation first, then repeat and confirm. Check
+   progress on Info, cancel, and verify that a second rescan can finish.
+   Send must stay blocked while a rescan is active.
+4. On Android, open Recent Trades → View all. Confirm that Trade History
+   uses local orders and the server selector filters them. Trading is
+   unavailable on iOS. Testnet cannot request live centralized quotes.
+
+The iOS progress tests cover temporary status loss, retry limits, parallel
+wallets, time estimates and rescans. The operating system can still end a
+background task. Device tests should cover expiration and cancellation.
+
+Use the HTML report to inspect differences in text, controls, spacing and
+content. The 19 reference views omit populated wallet states, dark mode,
+desktop layouts and most interactions. See the widget tests for those flows.

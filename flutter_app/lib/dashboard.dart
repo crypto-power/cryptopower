@@ -9,6 +9,7 @@ String _age(int seconds, {bool short = false}) {
     (60, 'minute', 'Min'),
     (1, 'second', 'Sec'),
   ]) {
+    if (short && unit > 86400) continue;
     if (seconds >= unit || unit == 1) {
       final n = seconds ~/ unit;
       return '$n ${short ? abbr : label}${n == 1 ? '' : 's'}';
@@ -495,7 +496,9 @@ class _AssetSlide extends StatelessWidget {
 }
 
 class _ProposalFeed extends StatelessWidget {
-  const _ProposalFeed(this.items, this.open);
+  const _ProposalFeed(this.items, this.open, {this.header, this.onProposal});
+  final Widget? header;
+  final ValueChanged<Params>? onProposal;
   final List<Map<String, dynamic>> items;
   final VoidCallback open;
   @override
@@ -506,29 +509,33 @@ class _ProposalFeed extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: Column(
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Flexible(
-                  child: Text(
-                    'Recent Proposals',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                  ),
-                ),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    padding: EdgeInsets.zero,
-                    textStyle: const TextStyle(
-                      fontFamily: 'Source Sans 3',
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
+            header ??
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Flexible(
+                      child: Text(
+                        'Recent Proposals',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
                     ),
-                  ),
-                  onPressed: open,
-                  child: const Text('View All'),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        textStyle: const TextStyle(
+                          fontFamily: 'Source Sans 3',
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      onPressed: open,
+                      child: const Text('View All'),
+                    ),
+                  ],
                 ),
-              ],
-            ),
             for (final p in items)
               Builder(
                 builder: (context) {
@@ -560,7 +567,7 @@ class _ProposalFeed extends StatelessWidget {
                     ),
                   );
                   return InkWell(
-                    onTap: open,
+                    onTap: onProposal == null ? open : () => onProposal!(p),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [

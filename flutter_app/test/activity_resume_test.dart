@@ -6,7 +6,7 @@ import 'fake_wallet_backend.dart';
 class ActivityBackend extends FakeWalletBackend {
   bool enabled = true;
   bool connected = false;
-  int revision = 0;
+  int revision = 0, secondRevision = 0;
   @override
   Future<Map<String, dynamic>> call(
     String method, [
@@ -39,6 +39,7 @@ class ActivityBackend extends FakeWalletBackend {
       if (params['walletId'] == 43) {
         return {
           'syncing': true,
+          'revision': secondRevision,
           'syncProgressUnits': 42000,
           'syncTarget': 100,
           'syncHeight': 42,
@@ -85,6 +86,9 @@ void main() {
     backend.revision++;
     await tester.pump(const Duration(seconds: 3));
     expect(count('dashboard'), 2);
+    backend.secondRevision++;
+    await tester.pump(const Duration(seconds: 3));
+    expect(count('dashboard'), 3);
     expect(find.text('1 DCR'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.chevron_right).last);
     await tester.pumpAndSettle();

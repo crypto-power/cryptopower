@@ -4,6 +4,153 @@ import 'backend/wallet_backend.dart';
 import 'backend/operations.dart';
 import 'gio_settings.dart';
 import 'wallet_services.dart';
+import 'gio_preferences.dart';
+import 'exchange_wallets.dart';
+
+part 'live_market.dart';
+part 'live_exchange.dart';
+
+/// Only the visible tab owns a native operation, book timer or schedule.
+class LiveTradeTabs extends StatefulWidget {
+  const LiveTradeTabs({
+    super.key,
+    required this.backend,
+    this.estimates,
+    this.showHistory = false,
+  });
+  final bool showHistory;
+  final WalletBackend backend;
+  final ValueNotifier<List<String>>? estimates;
+  @override
+  State<LiveTradeTabs> createState() => _LiveTradeTabsState();
+}
+
+class _LiveTradeTabsState extends State<LiveTradeTabs> {
+  late int tab = widget.showHistory ? 2 : 0;
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      GioSegments(
+        const ['DCRDEX', 'Centralized Exchange', 'Trade History'],
+        tab,
+        (i) => setState(() => tab = i),
+      ),
+      Expanded(
+        child: LiveTrade(
+          widget.backend,
+          key: ValueKey(tab),
+          dex: tab == 0,
+          embedded: true,
+          history: tab == 2,
+          estimates: widget.estimates,
+          viewAll: () => setState(() => tab = 2),
+        ),
+      ),
+    ],
+  );
+}
+
+class GioSegments extends StatelessWidget {
+  const GioSegments(this.items, this.selected, this.onChange, {super.key});
+  final List<String> items;
+  final int selected;
+  final ValueChanged<int> onChange;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: dark ? colors.surfaceContainerHigh : const Color(0xffe8ebef),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          for (final (i, title) in items.indexed)
+            Expanded(
+              flex: 6 + translate(context, title).length,
+              child: Semantics(
+                selected: i == selected,
+                button: true,
+                child: Material(
+                  color: i == selected ? colors.surface : Colors.transparent,
+                  borderRadius: BorderRadius.circular(11),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(11),
+                    onTap: () => onChange(i),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 9,
+                        horizontal: 3,
+                      ),
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            translate(context, title),
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: i == selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: i == selected
+                                  ? colors.onSurface
+                                  : colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+Widget _coin(String symbol) => Image.asset(
+  symbol == 'DCR'
+      ? 'assets/logo_dcr_blue.png'
+      : 'assets/go_logo_${symbol.toLowerCase()}.png',
+  width: 20,
+  height: 20,
+  errorBuilder: (_, _, _) => const Icon(Icons.currency_exchange, size: 18),
+);
+Widget _panel(BuildContext context, List<Widget> children) => Container(
+  margin: const EdgeInsets.only(bottom: 12),
+  padding: const EdgeInsets.all(14),
+  decoration: BoxDecoration(
+    color: Theme.of(context).colorScheme.surface,
+    borderRadius: BorderRadius.circular(12),
+    border: Border.all(
+      color: Theme.of(context).dividerColor.withValues(alpha: .25),
+    ),
+  ),
+  child: Material(
+    type: MaterialType.transparency,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
+  ),
+);
+const _heading = TextStyle(fontSize: 17, fontWeight: FontWeight.w600);
+const _gap = SizedBox(height: 12);
+String _decimal(num? value) => value == null
+    ? '—'
+    : value.toStringAsFixed(8).replaceFirst(RegExp(r'\.?0+$'), '');
+String _date(int? seconds) => seconds == null || seconds == 0
+    ? '—'
+    : DateTime.fromMillisecondsSinceEpoch(
+        seconds * 1000,
+      ).toLocal().toString().substring(0, 16);
 
 /// Reuse the same review and native operation handling for both trade routes.
 class LiveTrade extends StatefulWidget {
@@ -13,9 +160,15 @@ class LiveTrade extends StatefulWidget {
     this.dex = false,
     this.from,
     this.to,
+    this.embedded = false,
+    this.history = false,
+    this.estimates,
+    this.viewAll,
   });
   final WalletBackend backend;
-  final bool dex;
+  final bool dex, embedded, history;
+  final ValueNotifier<List<String>>? estimates;
+  final VoidCallback? viewAll;
   final int? from, to;
   @override
   State<LiveTrade> createState() => _TradeState();
@@ -24,7 +177,7 @@ class LiveTrade extends StatefulWidget {
 class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
   int intervalHours = 0;
   Timer? timer;
-  int generation = 0;
+  int generation = 0, seedGeneration = 0;
   bool foreground = true;
   String? schedule;
 
@@ -35,6 +188,7 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  void cancelSchedule() => setState(() => stopSchedule('Schedule stopped.'));
   void stopSchedule([String? reason]) {
     generation++;
     timer?.cancel();
@@ -47,6 +201,7 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     foreground = state == AppLifecycleState.resumed;
+    if (!foreground) seedGeneration++;
     if (!foreground && intervalHours > 0) {
       setState(
         () =>
@@ -117,19 +272,12 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
     });
   }
 
-  bool busy = false, sell = true, marketOrder = false;
-  String budget = '';
-  Map data = {}, server = {}, book = {};
+  bool busy = false, setup = false;
+  Map data = {}, server = {};
   List accounts = [], targets = [], wallets = [];
   int? source, destination, wallet;
   String? provider, error, message;
-  String host = '',
-      certificate = '',
-      amount = '',
-      bondLots = '1',
-      lots = '1',
-      rate = '';
-  Map? market;
+  String host = '', certificate = '', amount = '', bondLots = '1';
   WalletBackend get backend => widget.backend;
   @override
   void initState() {
@@ -154,20 +302,51 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
     }
   }
 
-  Future<List> eligible(int id) async =>
+  Future<List> eligible(int id, {bool spending = false}) async =>
       ((await backend.call('accounts', {'walletId': id}))['accounts'] as List)
-          .where((a) => a['canSendReceive'] == true)
+          .where(
+            (a) =>
+                a['canSendReceive'] == true &&
+                (!spending || a['canSend'] != false),
+          )
           .toList();
+  // Switching tabs can overlap the previous tab's final order-book request.
+  // Retry only read operations rejected before a native job could start.
+  Future<Map> _snapshot(String method) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await backend.perform(method);
+      } on WalletBackendException catch (error) {
+        if (!mounted ||
+            attempt >= 12 ||
+            error.message != 'a wallet operation is in progress') {
+          rethrow;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (!mounted) rethrow;
+      }
+    }
+  }
+
   Future<void> load() async {
+    if (!mounted) return;
     if (widget.dex) {
-      data = await backend.perform('dexOpen');
+      data = await _snapshot('dexOpen');
+      if (!mounted) return;
       wallets = ((await backend.call('status'))['wallets'] as List)
           .where((w) => w['opened'] == true && w['watchOnly'] != true)
           .toList();
     } else {
-      data = await backend.call('exchangeHistory');
+      data = await _snapshot('exchangeHistory');
+      if (!mounted) return;
+      if (widget.embedded && !widget.history) {
+        final status = await backend.call('status');
+        wallets = (status['wallets'] as List)
+            .where((w) => w['opened'] == true)
+            .toList();
+      }
       if (widget.from != null) {
-        accounts = await eligible(widget.from!);
+        accounts = await eligible(widget.from!, spending: true);
         targets = await eligible(widget.to!);
         source = accounts.firstOrNull?['number'];
         destination = targets.firstOrNull?['number'];
@@ -175,16 +354,18 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> quote() async {
+  Future<void> quote([Map<String, Object?>? chosen]) async {
     final token = generation;
-    final params = <String, Object?>{
-      'walletId': widget.from,
-      'destinationId': widget.to,
-      'account': source,
-      'destinationAccount': destination,
-      'server': provider,
-      'amount': amount,
-    };
+    final params =
+        chosen ??
+        <String, Object?>{
+          'walletId': widget.from,
+          'destinationId': widget.to,
+          'account': source,
+          'destinationAccount': destination,
+          'server': provider,
+          'amount': amount,
+        };
     final q = await backend.perform('exchangeQuote', params);
     final note = intervalHours == 0
         ? ''
@@ -326,7 +507,16 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
   ];
   Future<String?> dexPassword() =>
       passwordFor(context, 'DCRDEX', label: 'Trading password');
-  Future<void> login() async {
+  Future<void> login({bool restore = false}) async {
+    String? seed;
+    if (restore) {
+      seed = await passwordFor(
+        context,
+        'Restore DCRDEX',
+        label: 'DEX restoration seed',
+      );
+      if (seed == null || !mounted) return;
+    }
     final pw = await dexPassword();
     if (pw == null || !mounted) return;
     final init = data['initialized'] != true;
@@ -343,6 +533,7 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
     }
     data = await backend.perform(init ? 'dexInit' : 'dexLogin', {
       'password': pw,
+      if (seed != null) 'seed': seed.trim(),
     });
   }
 
@@ -366,33 +557,41 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
       'walletPassword': spending,
     });
     message = 'Wallet linked.';
+    await load();
   }
 
-  Future<void> review(Map row, {bool bond = false}) async {
-    final result = await backend.perform(bond ? 'dexBondReview' : 'dexReview', {
-      'host': bond ? host : row['host'],
-      'certificate': certificate,
-      'asset': row['asset'],
-      'marketOrder': !bond && marketOrder,
-      if (!bond && marketOrder && !sell)
-        'quoteBudget': int.tryParse(budget)
-      else
-        'lots': int.tryParse(bond ? bondLots : lots),
-      if (!bond && !marketOrder) 'rate': int.tryParse(rate),
-      'sell': sell,
-      'market': row['market'],
-    });
+  Future<void> review(Map row, {Map<String, Object?>? order}) async {
+    final bond = order == null;
+    final result = await backend.perform(
+      bond ? 'dexBondReview' : 'dexReview',
+      order ??
+          {
+            'host': host,
+            'certificate': certificate,
+            'asset': row['asset'],
+            'lots': int.tryParse(bondLots),
+          },
+    );
+    final market = result['marketOrder'] == true;
+    final sell = result['sell'] == true;
+    final side = sell ? 'Sell' : 'Buy';
+    final qty = _coins(result['quantity']);
+    final base = row['base'], quote = row['quote'];
+    final amount = market && !sell
+        ? 'Spend up to $qty $quote'
+        : '$side $qty $base';
+    final duration = result['immediate'] == true
+        ? 'Any unmatched quantity will be canceled immediately.'
+        : 'This order stays open until filled or canceled.';
     final summary = bond
-        ? "${result['host']}\nLock ${result['amount']} atomic units of ${result['asset']} as a fidelity bond.\nFee buffer ${result['buffer']} atomic units. Automatic renewal is off."
-        : result['marketOrder'] == true
-        ? "${result['host']} · ${result['market']}\n${result['sell'] == true ? 'Sell ${result['quantity']} base atoms' : 'Spend up to ${result['quantity']} quote atoms'} at market. Fees are additional. There is no price limit and execution can differ from the estimate.\nMaximum swap fees ${result['estimate']?['swap']?['estimate']?['maxFees'] ?? 'unavailable'}"
-        : "${result['host']} · ${result['market']}\n${result['sell'] == true ? 'Sell' : 'Buy'} ${result['quantity']} base atomic units\nLimit rate ${result['rate']} (× 10⁻⁸)\nMaximum swap fees ${result['estimate']?['swap']?['estimate']?['maxFees']} atomic units. Redemption fees also apply.\nThis order stays open until filled or canceled.";
+        ? "${result['host']}\nLock ${_coins(result['amount'])} ${result['asset']} as a fidelity bond.\nFee buffer ${_coins(result['buffer'])} ${result['asset']}. Automatic renewal is off."
+        : "${result['host']} · $base/$quote\n$amount ${market ? 'at market. There is no price limit. The execution price can differ from the estimate.' : 'at ${_coins(result['rate'])} $quote per $base.\n$duration'}\n\n${_fees(result['estimate'], sell, base, quote)}";
     if (!mounted ||
         !await confirmAction(
           context,
           bond
               ? 'Post bond'
-              : marketOrder
+              : market
               ? 'Submit market order'
               : 'Submit limit order',
           summary,
@@ -401,7 +600,7 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
       return;
     }
     final pw = await dexPassword();
-    if (pw == null) return;
+    if (pw == null || !mounted || !foreground) return;
     final placed = await backend.perform('dexConfirm', {
       'review': result['review'],
       'password': pw,
@@ -411,38 +610,51 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
   }
 
   Future<void> backup() async {
+    final token = seedGeneration;
     final pw = await dexPassword();
-    if (pw == null) return;
+    if (pw == null || !mounted || token != seedGeneration || !foreground) {
+      return;
+    }
     final res = await backend.perform('dexSeed', {'password': pw});
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        scrollable: true,
-        title: const Text('Backup DEX seed'),
-        content: Text(
-          'Write this down privately and store it offline.\n\n${res["seed"]}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Done'),
-          ),
-        ],
-      ),
-    );
+    if (!mounted || token != seedGeneration || !foreground) return;
+    await showDexSeed(context, res['seed']);
   }
 
   List<Widget> dex() => [
     if (data['loggedIn'] != true) ...[
-      const Text('Use a separate trading password for your DCRDEX account.'),
+      const SizedBox(height: 28),
+      Image.asset('assets/gio/logo_dcrdex.png', height: 94),
+      const Center(
+        child: Text(
+          'DCRDEX',
+          style: TextStyle(fontSize: 25, fontWeight: FontWeight.w600),
+        ),
+      ),
+      const Text(
+        'Use a separate trading password for your DCRDEX account.',
+        textAlign: TextAlign.center,
+      ),
+      if (data['initialized'] != true)
+        OutlinedButton(
+          onPressed: () => run(() => login(restore: true)),
+          child: const Text('Restore with DEX seed'),
+        ),
       FilledButton(
         onPressed: () => run(login),
         child: Text(
           data['initialized'] == true ? 'Sign in' : 'Set trading password',
         ),
       ),
+    ] else if ((data['markets'] as List).isNotEmpty && !setup) ...[
+      _DexMarket(parent: this, settings: () => setState(() => setup = true)),
     ] else ...[
+      if ((data['markets'] as List).isNotEmpty)
+        TextButton.icon(
+          onPressed: () => setState(() => setup = false),
+          icon: const Icon(Icons.arrow_back),
+          label: const Text('Back to market'),
+        ),
+      const Text('DCRDEX settings', style: _heading),
       OutlinedButton(
         onPressed: () => run(backup),
         child: const Text('Backup DEX seed'),
@@ -461,7 +673,7 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
           wallet = v;
           accounts = [];
           source = null;
-          accounts = await eligible(v!);
+          accounts = await eligible(v!, spending: true);
           source = accounts.firstOrNull?['number'];
         }),
       ),
@@ -500,132 +712,76 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
         field('Bond strength', (v) => bondLots = v, initial: '1', number: true),
         for (final row in server['bonds'])
           OutlinedButton(
-            onPressed: () => run(() => review(row, bond: true)),
+            onPressed: () => run(() => review(row)),
             child: Text(
               "Review ${row['symbol']} bond · ${row['amount']} atoms per tier",
             ),
           ),
       ],
-      Group('Markets', [
-        if ((data['markets'] as List).isEmpty)
-          const ListTile(title: Text('No connected markets')),
-        for (final row in data['markets'])
-          ListTile(
-            title: Text(row['market']),
-            subtitle: Text(row['host']),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => run(() async {
-              book = await backend.perform('dexBook', {
-                'host': row['host'],
-                'market': row['market'],
-              });
-              market = row;
-            }),
-          ),
-      ]),
-      if (market != null) ...[
-        Group("${market!['market']} · Order book", [
-          for (final o in book['orders'])
-            valueRow(
-              "${o['sell'] == true ? 'Ask' : 'Bid'} ${o['quantity']}",
-              o['rate'].toString(),
-            ),
-        ]),
-        Text(
-          "Lot size ${market!['lot']} base atoms · Rate step ${market!['step']}",
-        ),
-        SwitchListTile(
-          title: Text(sell ? 'Sell' : 'Buy'),
-          value: sell,
-          onChanged: (v) => setState(() => sell = v),
-        ),
-        SwitchListTile(
-          title: const Text('Market order'),
-          value: marketOrder,
-          onChanged: (v) => setState(() => marketOrder = v),
-        ),
-        if (marketOrder && !sell)
-          field(
-            'Maximum spend (quote atoms, excluding fees)',
-            (v) => budget = v,
-            number: true,
-          )
-        else
-          field('Lots', (v) => lots = v, initial: '1', number: true),
-        if (!marketOrder)
-          field(
-            'Limit rate (price × 100000000)',
-            (v) => rate = v,
-            number: true,
-          ),
-        FilledButton(
-          onPressed: () => run(() => review(market!)),
-          child: Text(
-            marketOrder ? 'Review market order' : 'Review limit order',
-          ),
-        ),
-      ],
-      Group('Orders', [
-        for (final order in data['orders'])
-          ExpansionTile(
-            title: Text("${order['market']} · ${order['status']}"),
-            subtitle: Text(
-              "${order['host']} · ${order['filled']}/${order['quantity']}",
-            ),
-            children: [
-              SelectableText(order['id']),
-              if (order['active'] == true)
-                TextButton(
-                  onPressed: () => run(() async {
-                    if (await confirmAction(
-                      context,
-                      'Cancel order?',
-                      order['id'],
-                    )) {
-                      await backend.perform('dexCancel', {
-                        'orderID': order['id'],
-                      });
-                      await load();
-                    }
-                  }),
-                  child: const Text('Cancel order'),
-                ),
-            ],
-          ),
-      ]),
     ],
   ];
+
   @override
-  Widget build(BuildContext context) => PageList(
-    widget.dex ? 'DCRDEX' : 'Centralized Exchange',
-    [
+  Widget build(BuildContext context) {
+    final content = <Widget>[
       if (busy) const LinearProgressIndicator(),
-      if (error != null)
+      if (error != null) ...[
         SelectableText(
           error!,
           style: TextStyle(color: Theme.of(context).colorScheme.error),
         ),
+        OutlinedButton(
+          onPressed: busy ? null : () => run(load),
+          child: const Text('Retry'),
+        ),
+        if (widget.dex && error!.contains('privacy'))
+          TextButton(
+            onPressed: () async {
+              await openPage(context, AppSettings(backend: backend));
+              if (mounted) run(load);
+            },
+            child: const Text('Network Privacy'),
+          ),
+      ],
       if (message != null) SelectableText(message!),
       if (data.isNotEmpty)
         AbsorbPointer(
+          key: const ValueKey('trade-content'),
           absorbing: busy,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final w in widget.dex ? dex() : exchange())
-                Padding(padding: const EdgeInsets.only(top: 12), child: w),
+              if (widget.embedded && !widget.dex)
+                if (widget.history) _History(this) else _Exchange(this)
+              else
+                for (final w in widget.dex ? dex() : exchange())
+                  Padding(padding: const EdgeInsets.only(top: 12), child: w),
             ],
           ),
         ),
-    ],
-    actions: [
-      IconButton(
-        onPressed: busy ? null : () => run(load),
-        tooltip: 'Refresh',
-        icon: const Icon(Icons.refresh),
-      ),
-    ],
-  );
+    ];
+    if (widget.embedded) {
+      return RefreshIndicator(
+        onRefresh: () => run(load),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+          children: content,
+        ),
+      );
+    }
+    return PageList(
+      widget.dex ? 'DCRDEX' : 'Centralized Exchange',
+      content,
+      actions: [
+        IconButton(
+          onPressed: busy ? null : () => run(load),
+          tooltip: 'Refresh',
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    );
+  }
 }
 
 @visibleForTesting

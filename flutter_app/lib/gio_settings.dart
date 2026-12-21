@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'seed_backup.dart';
 import 'backend/wallet_backend.dart';
+import 'backend/operations.dart';
 import 'ui_session.dart';
 import 'gio_preferences.dart';
 import 'gio_details.dart';
@@ -129,6 +131,123 @@ Widget valueRow(String title, [String value = '—']) => Builder(
   ),
 );
 
+/// Display a recovery phrase only for the current foreground session.
+Future<void> showDexSeed(BuildContext context, String seed) async {
+  final nav = Navigator.of(context, rootNavigator: true);
+  late final DialogRoute<void> route;
+  route = DialogRoute<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: const Text('DEX Seed'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Write down the DEX seed in order. Keep it offline and never share it.',
+          ),
+          const SizedBox(height: 16),
+          Text(
+            seed,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 17),
+          ),
+        ],
+      ),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const GioLabel('Done'),
+        ),
+      ],
+    ),
+  );
+  final lifecycle = AppLifecycleListener(
+    onHide: () {
+      if (route.isActive) nav.removeRoute(route);
+    },
+  );
+  try {
+    await nav.push(route);
+  } finally {
+    lifecycle.dispose();
+  }
+}
+
+/// Read only the active service's bounded, redacted events.
+class SessionLogPage extends StatefulWidget {
+  const SessionLogPage({super.key, required this.backend, this.walletId});
+  final WalletBackend backend;
+  final int? walletId;
+
+  @override
+  State<SessionLogPage> createState() => _SessionLogPageState();
+}
+
+class _SessionLogPageState extends State<SessionLogPage> {
+  Timer? _timer;
+  String? _log;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _read() async {
+    try {
+      final data = await widget.backend.call(
+        widget.walletId == null ? 'applicationLog' : 'walletLog',
+        {'walletId': ?widget.walletId},
+      );
+      if (!mounted) return;
+      final text = data['log'] as String;
+      if (_log != text || _failed) {
+        setState(() {
+          _log = text;
+          _failed = false;
+        });
+      }
+      _timer = Timer(const Duration(seconds: 2), _read);
+    } on Object {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.walletId == null ? 'Application log' : 'Wallet log';
+    if (_failed) {
+      return PageList(title, [
+        const Text('Could not read the session log.'),
+        TextButton(
+          onPressed: () {
+            setState(() => _failed = false);
+            _read();
+          },
+          child: const Text('Retry'),
+        ),
+      ]);
+    }
+    if (_log == null) {
+      return PageList(title, const [
+        Center(child: CircularProgressIndicator()),
+      ]);
+    }
+    if (_log!.isEmpty) {
+      return PageList(title, const [Text('No events logged this session.')]);
+    }
+    return LogPage(title: translate(context, title), log: _log);
+  }
+}
+
 class AppSettings extends StatefulWidget {
   const AppSettings({super.key, this.onContinue, this.backend});
   final WalletBackend? backend;
@@ -162,6 +281,154 @@ class _AppSettingsState extends State<AppSettings> {
         ).showSnackBar(SnackBar(content: Text(e.toString())));
       }
     } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  static const _exchangeSources = {
+    'none': 'None',
+    'binance': 'USD (Binance)',
+    'binanceus': 'USD (Binance US)',
+    'coinpaprika': 'USD (Coinpaprika)',
+    'messari': 'USD (Messari)',
+    'kucoin': 'USD (Kucoin)',
+  };
+
+  static const _logLevels = {
+    'trace': 'Trace',
+    'debug': 'Debug',
+    'info': 'Info',
+    'warn': 'Warn',
+    'error': 'Error',
+    'critical': 'Critical',
+  };
+
+  Future<void> _selectOption(
+    String key,
+    String title,
+    String current,
+    Map<String, String> options,
+  ) async {
+    final source = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: GioLabel(title),
+        children: [
+          for (final item in options.entries)
+            ListTile(
+              selected: item.key == current,
+              title: Text(item.value),
+              trailing: item.key == current ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(context, item.key),
+            ),
+        ],
+      ),
+    );
+    if (source != null && source != current && mounted) {
+      await save(key, source);
+    }
+  }
+
+  Future<bool> _confirmReset() async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const GioLabel('Reset DEX data'),
+          scrollable: true,
+          content: const Text(
+            'This permanently deletes your local DEX database, including connected servers and pending bond records. Finish active trades and back up your DEX seed first.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const GioLabel('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error,
+              ),
+              onPressed: () => Navigator.pop(context, true),
+              child: const GioLabel('Reset'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  Future<void> _dexAction(Map prefs, {required bool reset}) async {
+    if (saving) return;
+    if (reset && !await _confirmReset()) return;
+    if (!mounted) return;
+    final password = await showDialog<String>(
+      context: context,
+      builder: (_) => BackupPassword(
+        title: reset ? 'Confirm DEX reset' : 'Backup DEX Seed',
+        label: 'DCRDEX password',
+      ),
+    );
+    if (!mounted || password == null) return;
+    final backend = widget.backend!;
+    final auth = {'password': password};
+    // A login can take several seconds. Never act on a stale authorization
+    // after the user leaves settings or backgrounds the app.
+    var expired = false;
+    final lifecycle = AppLifecycleListener(onHide: () => expired = true);
+    bool current() =>
+        mounted && !expired && ModalRoute.of(context)?.isCurrent == true;
+    void notify(String message) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    }
+
+    setState(() => saving = true);
+    try {
+      var dex = await backend.perform('dexOpen');
+      if (!current()) return;
+      if (dex['initialized'] != true) {
+        notify('Set up DCRDEX in Trade first.');
+        return;
+      }
+      if (dex['loggedIn'] != true) {
+        dex = await backend.perform('dexLogin', auth);
+        if (!current()) return;
+        if (dex['loggedIn'] != true) {
+          notify('Could not sign in to DCRDEX.');
+          return;
+        }
+      }
+      if (reset) {
+        if ((dex['orders'] as List? ?? const []).any(
+          (o) => o['active'] == true,
+        )) {
+          notify('Finish all active trades before resetting DCRDEX.');
+          return;
+        }
+        await backend.perform('dexReset', auth);
+        if (!mounted) return;
+        setState(() => updated = {...prefs, 'dexConfigured': false});
+        notify('DEX data reset successfully.');
+      } else {
+        final response = await backend.perform('dexSeed', auth);
+        if (!current()) return;
+        final seed = response['seed'];
+        if (seed is! String || seed.trim().isEmpty) {
+          notify('No DEX seed is available.');
+          return;
+        }
+        if (mounted) unawaited(showDexSeed(context, seed));
+      }
+    } on Object {
+      // Never echo raw provider errors, passwords or recovery phrases.
+      if (current()) {
+        notify(
+          reset
+              ? 'DEX reset failed. Check your trading password and finish all active trades.'
+              : 'Could not retrieve the DEX seed. Check your trading password.',
+        );
+      }
+    } finally {
+      lifecycle.dispose();
       if (mounted) setState(() => saving = false);
     }
   }
@@ -206,6 +473,8 @@ class _AppSettingsState extends State<AppSettings> {
             value: prefs?[key] == true,
             onChanged: saving || disabled ? null : (v) => save(key, v),
           );
+      final level = prefs?['logLevel'] as String? ?? 'info';
+      final exchange = prefs?['exchange'] as String? ?? 'none';
       final network = data?['network'] as String?;
       final display = network == null || network.isEmpty
           ? widget.backend == null
@@ -367,28 +636,34 @@ class _AppSettingsState extends State<AppSettings> {
         group('Network Privacy', [
           if (prefs != null)
             ListTile(
-              title: const Text('Fetch Exchange Rate'),
-              trailing: DropdownButton<String>(
-                value: prefs['exchange'],
-                items: [
-                  for (final k in {
-                    'none',
-                    'binance',
-                    'binanceus',
-                    'coinpaprika',
-                    'messari',
-                    'kucoin',
-                    if (prefs['exchange'] is String)
-                      prefs['exchange'] as String,
-                  })
-                    DropdownMenuItem(value: k, child: Text(k)),
+              title: const GioLabel('Fetch Exchange Rate'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: MediaQuery.sizeOf(context).width * .37,
+                    ),
+                    child: Text(
+                      _exchangeSources[exchange] ?? exchange,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right, size: 18),
                 ],
-                onChanged: saving || prefs['privacy'] == true
-                    ? null
-                    : (v) {
-                        if (v != null) save('exchange', v);
-                      },
               ),
+              onTap: saving || prefs['privacy'] == true
+                  ? null
+                  : () => _selectOption(
+                      'exchange',
+                      'Fetch Exchange Rate',
+                      exchange,
+                      _exchangeSources,
+                    ),
             )
           else if (session == null)
             valueRow('Fetch Exchange Rate', 'None')
@@ -433,32 +708,45 @@ class _AppSettingsState extends State<AppSettings> {
                 ),
               ),
         ]),
-        if (session != null &&
-            session.read('server').isNotEmpty &&
-            Theme.of(context).platform != TargetPlatform.iOS)
+        if (Theme.of(context).platform != TargetPlatform.iOS &&
+            (prefs?['dexConfigured'] == true ||
+                session?.read('server').isNotEmpty == true))
           group('DEX', [
+            if (saving) const LinearProgressIndicator(),
+            if (prefs?['privacy'] == true)
+              const Text('DCRDEX is unavailable in privacy mode.'),
             ListTile(
-              title: const Text('Backup DEX Seed'),
-              onTap: () => reviewPreview(
-                context,
-                'Backup DEX Seed',
-                'Sample seed hidden. No real seed is available.',
-                action: 'Got it',
-              ),
+              title: const GioLabel('Backup DEX Seed'),
+              trailing: const Icon(Icons.chevron_right, size: 18),
+              onTap: session != null
+                  ? () => reviewPreview(
+                      context,
+                      'Backup DEX Seed',
+                      'Sample seed hidden. No real seed is available.',
+                      action: 'Got it',
+                    )
+                  : saving || prefs?['privacy'] == true
+                  ? null
+                  : () => _dexAction(prefs!, reset: false),
             ),
             ListTile(
-              title: const Text('Reset DEX data'),
-              onTap: () async {
-                if (await reviewPreview(
-                      context,
-                      'Reset DEX data',
-                      'Reset the sample server selection?',
-                      action: 'Reset',
-                    ) &&
-                    context.mounted) {
-                  session.set('server', '');
-                }
-              },
+              title: const GioLabel('Reset DEX data'),
+              trailing: const Icon(Icons.chevron_right, size: 18),
+              onTap: session != null
+                  ? () async {
+                      if (await reviewPreview(
+                            context,
+                            'Reset DEX data',
+                            'Reset the sample server selection?',
+                            action: 'Reset',
+                          ) &&
+                          context.mounted) {
+                        session.set('server', '');
+                      }
+                    }
+                  : saving || prefs?['privacy'] == true
+                  ? null
+                  : () => _dexAction(prefs!, reset: true),
             ),
           ]),
         group('Security', [
@@ -489,7 +777,32 @@ class _AppSettingsState extends State<AppSettings> {
           link(context, 'About', AboutPage(network: display)),
         ]),
         group('Debug', [
-          if (session == null)
+          if (prefs != null)
+            ListTile(
+              title: const GioLabel('Log Level'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _logLevels[level] ?? level,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right, size: 18),
+                ],
+              ),
+              onTap: saving
+                  ? null
+                  : () => _selectOption(
+                      'logLevel',
+                      'Log Level',
+                      level,
+                      _logLevels,
+                    ),
+            )
+          else if (session == null)
             valueRow('Log Level')
           else
             const SessionChoice('Log Level', [
@@ -503,9 +816,11 @@ class _AppSettingsState extends State<AppSettings> {
           link(
             context,
             'View Application Log',
-            LogPage(
-              log: session == null ? null : '[INF] Preview wallet opened',
-            ),
+            widget.backend != null && session == null
+                ? SessionLogPage(backend: widget.backend!)
+                : LogPage(
+                    log: session == null ? null : '[INF] Preview wallet opened',
+                  ),
           ),
         ]),
         if (onContinue != null)
@@ -632,9 +947,46 @@ class HelpPage extends StatelessWidget {
   );
 }
 
-class AboutPage extends StatelessWidget {
+class AboutPage extends StatefulWidget {
   const AboutPage({super.key, this.network = 'Mainnet'});
   final String network;
+  @override
+  State<AboutPage> createState() => _AboutPageState();
+}
+
+class _AboutPageState extends State<AboutPage> {
+  Timer? _reset;
+  int _taps = 0;
+
+  void _tapVersion() {
+    _reset?.cancel();
+    if (++_taps < 5) {
+      _reset = Timer(const Duration(seconds: 5), () => _taps = 0);
+      return;
+    }
+    _taps = 0;
+    showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Image.asset(
+            'assets/gio/stakey_deal_with_it.png',
+            width: 200,
+            height: 200,
+            semanticLabel: 'Stakey',
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _reset?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => PageList('About', [
     ListTileTheme(
@@ -643,9 +995,12 @@ class AboutPage extends StatelessWidget {
         contentPadding: const EdgeInsets.symmetric(horizontal: 16),
       ),
       child: Group('', [
-        valueRow(
-          'Version',
-          const String.fromEnvironment('APP_VERSION', defaultValue: '—'),
+        InkWell(
+          onTap: _tapVersion,
+          child: valueRow(
+            'Version',
+            const String.fromEnvironment('APP_VERSION', defaultValue: '1.0.0'),
+          ),
         ),
         valueRow(
           'Build date',
@@ -653,7 +1008,8 @@ class AboutPage extends StatelessWidget {
         ),
         valueRow(
           'Network',
-          PreviewScope.of(context)?.read('/Network', network) ?? network,
+          PreviewScope.of(context)?.read('/Network', widget.network) ??
+              widget.network,
         ),
         link(context, 'License', const AppLicense()),
       ]),

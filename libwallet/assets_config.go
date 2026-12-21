@@ -212,11 +212,12 @@ func (mgr *AssetsManager) SetUserAgent(data string) {
 	mgr.SaveAppConfigValue(sharedW.UserAgentConfigKey, data)
 }
 
-// IsTransactionNotificationsOn checks if the transaction notifications is set.
+// IsTransactionNotificationsOn reads the local notification preference.
+// Network calls are gated separately by IsHTTPAPIPrivacyModeOff.
 func (mgr *AssetsManager) IsTransactionNotificationsOn() bool {
 	var data bool
 	mgr.ReadAppConfigValue(sharedW.TransactionNotificationConfigKey, &data)
-	return data && mgr.IsPrivacyModeOn()
+	return data
 }
 
 // SetTransactionsNotifications sets the transaction notifications for the app.

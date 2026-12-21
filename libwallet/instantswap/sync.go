@@ -22,16 +22,23 @@ const (
 // databse with the order returned from the order info query. MUST be called
 // from a goroutine.
 func (instantSwap *InstantSwap) Sync() {
+	if err := instantSwap.SyncContext(instantSwap.ctx); err != nil {
+		log.Errorf("Exchange sync failed: %v", err)
+	}
+}
+
+// SyncContext lets the bridge cancel pending retries and observe a failed sync.
+func (instantSwap *InstantSwap) SyncContext(ctx context.Context) error {
 	var syncCtx context.Context
 
 	instantSwap.syncMu.Lock()
 	if instantSwap.cancelSync == nil {
-		syncCtx, instantSwap.cancelSync = context.WithCancel(instantSwap.ctx)
+		syncCtx, instantSwap.cancelSync = context.WithCancel(ctx)
 	}
 	instantSwap.syncMu.Unlock()
 
 	if syncCtx == nil {
-		return // already syncing
+		return errors.New("already syncing")
 	}
 
 	defer func() {
@@ -46,31 +53,30 @@ func (instantSwap *InstantSwap) Sync() {
 	for _, exchangeServer := range exchangeServers {
 		// Stop syncing if the syncCtx has been canceled.
 		if syncCtx.Err() != nil {
-			return
+			return syncCtx.Err()
 		}
 
 		// Initialize the exchange server.
 		exchangeObject, err := instantSwap.NewExchangeServer(exchangeServer)
 		if err != nil {
-			log.Errorf("Error instantiating exchange server: %v", err)
-			continue // skip server if there was an error instantiating the server
+			return err
 		}
 
-		err = instantSwap.syncServer(exchangeServer, exchangeObject)
+		err = instantSwap.syncServer(syncCtx, exchangeServer, exchangeObject)
 		if err != nil {
-			log.Errorf("Error syncing exchange (%s) server: %v", exchangeServer.Server, err)
-			return
+			return err
 		}
 	}
 
 	log.Info("Exchange sync: completed")
 	instantSwap.saveLastSyncedTimestamp(time.Now().Unix())
 	instantSwap.publishSynced()
+	return nil
 }
 
-func (instantSwap *InstantSwap) syncServer(exchangeServer ExchangeServer, exchangeObject instantswap.IDExchange) error {
-	if instantSwap.ctx.Err() != nil {
-		return instantSwap.ctx.Err()
+func (instantSwap *InstantSwap) syncServer(ctx context.Context, exchangeServer ExchangeServer, exchangeObject instantswap.IDExchange) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 
 	log.Info("Exchange sync: checking for updates on", exchangeServer.Server.CapFirstLetter())
@@ -78,18 +84,22 @@ func (instantSwap *InstantSwap) syncServer(exchangeServer ExchangeServer, exchan
 	attempts := 0
 	for {
 		// Check if instantswap has been shutdown and exit if true.
-		if instantSwap.ctx.Err() != nil {
-			return instantSwap.ctx.Err()
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 
 		attempts++
 		if attempts > maxSyncRetries {
-			return errors.Errorf("failed to sync exchange server [%v] after 3 attempts", exchangeServer)
+			return errors.Errorf("failed to sync exchange server [%v] after 3 attempts", exchangeServer.Server)
 		}
-		err := instantSwap.checkForUpdates(exchangeObject, exchangeServer)
+		err := instantSwap.checkForUpdates(ctx, exchangeObject, exchangeServer)
 		if err != nil {
 			log.Errorf("Error checking for exchange updates: %v", err)
-			time.Sleep(retryInterval * time.Second) // delay for 15 seconds before retrying
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(retryInterval * time.Second):
+			}
 			continue
 		}
 		break
@@ -110,20 +120,19 @@ func (instantSwap *InstantSwap) StopSync() {
 	instantSwap.syncMu.Lock()
 	if instantSwap.cancelSync != nil {
 		instantSwap.cancelSync()
-		instantSwap.cancelSync = nil
 		log.Info("Exchange sync: stopped")
 	}
 	instantSwap.syncMu.Unlock()
 }
 
 // check all saved orders which status are not completed and update their status
-func (instantSwap *InstantSwap) checkForUpdates(exchangeObject instantswap.IDExchange, exchangeServer ExchangeServer) error {
+func (instantSwap *InstantSwap) checkForUpdates(ctx context.Context, exchangeObject instantswap.IDExchange, exchangeServer ExchangeServer) error {
 	offset := 0
 	limit := 20
 	for {
 		// Check if instantswap has been shutdown and exit if true.
-		if instantSwap.ctx.Err() != nil {
-			return instantSwap.ctx.Err()
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 
 		orders, err := instantSwap.GetOrdersRaw(int32(offset), int32(limit), true, "", "")
@@ -138,26 +147,22 @@ func (instantSwap *InstantSwap) checkForUpdates(exchangeObject instantswap.IDExc
 		offset += len(orders)
 
 		for _, order := range orders {
-			// if the order was created before the ExchangeServer field was added
-			// to the Order struct update it here. This prevents a crash when
-			// attempting to open legacy orders
-			nilExchangeServer := ExchangeServer{}
-			if order.ExchangeServer == nilExchangeServer {
-				privKey := privKeyMap[order.Server]
-				order.ExchangeServer.Server = order.Server
-				order.ExchangeServer.Config = ExchangeConfig{
-					APIKey: privKey,
-				}
-
-				err = instantSwap.updateOrder(order)
-				if err != nil {
-					log.Errorf("Error updating legacy order: %v", err)
-				}
+			// Flutter stores only a provider name. Never persist credentials or
+			// compare them against current keys when refreshing historical orders.
+			name := order.ExchangeServer.Server
+			if name == "" {
+				name = order.Server
 			}
-
-			if order.ExchangeServer == exchangeServer {
-				// delay for 5 seconds to avoid hitting the rate limit
-				time.Sleep(5 * time.Second)
+			if name == exchangeServer.Server {
+				switch order.Status {
+				case instantswap.OrderStatusCompleted, instantswap.OrderStatusRefunded, instantswap.OrderStatusCanceled, instantswap.OrderStatusExpired, instantswap.OrderStatusFailed:
+					continue
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(5 * time.Second):
+				}
 				_, err = instantSwap.GetOrderInfo(exchangeObject, order.UUID)
 				if err != nil {
 					log.Errorf("Error getting order info: %v", err)

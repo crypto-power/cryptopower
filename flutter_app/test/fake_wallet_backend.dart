@@ -4,6 +4,7 @@ class FakeWalletBackend implements WalletBackend {
   final List<String> calls = [];
   final Map<int, String> _walletNames = {};
   List<Map<String, Object?>> existingWallets = [];
+  bool launched = false;
   bool _watchOnly = false;
   bool verified = false;
   bool locked = false;
@@ -25,6 +26,12 @@ class FakeWalletBackend implements WalletBackend {
     Map<String, Object?> params = const {},
   ]) async {
     calls.add(method);
+    if (method == 'setPreference') return {};
+    if (method == 'recordLaunch') {
+      final first = !launched;
+      launched = true;
+      return {'firstLaunch': first};
+    }
     if (method == 'createWallet' ||
         method == 'restoreWallet' ||
         method == 'importWatchOnly') {
@@ -103,6 +110,8 @@ class FakeWalletBackend implements WalletBackend {
         'lockedFunds': '0.25000000',
       },
       'accounts' => {
+        'synced': synced,
+        'syncing': syncing,
         'accounts': [
           {
             'number': 0,
@@ -152,6 +161,11 @@ class FakeWalletBackend implements WalletBackend {
         'id': params['walletId'],
         'name': params['name'],
         'asset': 'DCR',
+      },
+      'exchangeHistory' => {
+        'servers': <String>[],
+        'orders': <Map<String, dynamic>>[],
+        'enabled': false,
       },
       'transactions' => {
         'transactions': [
@@ -211,6 +225,17 @@ class FakeWalletBackend implements WalletBackend {
         'votingAuthority': '0.00000000',
         'hdPath': "m / 44' / 42' / 0'",
         'extendedPublicKey': 'public-key-value',
+      },
+      'walletStats' => {
+        'network': 'testnet',
+        'peers': 4,
+        'height': 123,
+        'uptime': 360,
+      },
+      'walletSettings' => {
+        'database': 'badgerdb',
+        'canExportSeed': true,
+        'peer': '',
       },
       'status' => {'network': 'mainnet', 'wallets': <Object>[]},
       _ => throw WalletBackendException('Unexpected method: $method'),

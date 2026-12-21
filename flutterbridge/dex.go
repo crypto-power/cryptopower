@@ -7,11 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"decred.org/dcrdex/client/comms"
 	"decred.org/dcrdex/client/core"
 	"decred.org/dcrdex/dex"
+	"decred.org/dcrdex/dex/order"
 	"github.com/crypto-power/cryptopower/dexc"
 	"github.com/crypto-power/cryptopower/libwallet"
 )
@@ -22,7 +26,8 @@ type dexRequest struct {
 	WalletID                                                     *int
 	Asset                                                        *uint32
 	Sell                                                         bool
-	MarketOrder                                                  bool
+	MarketOrder, Immediate                                       bool
+	Seed                                                         *string
 	QuoteBudget                                                  uint64
 	Rate, Lots, Review                                           uint64
 }
@@ -73,7 +78,7 @@ func (s *Service) dexCall(req request) (any, error) {
 				if c.InitializedWithPassword() {
 					return nil, errors.New("already initialized")
 				}
-				if e := c.InitWithPassword([]byte(p.Password), nil); e != nil {
+				if e := c.InitWithPassword([]byte(p.Password), p.Seed); e != nil {
 					return nil, e
 				}
 			}
@@ -86,6 +91,26 @@ func (s *Service) dexCall(req request) (any, error) {
 			return nil, errors.New("sign in to DCRDEX first")
 		}
 		switch req.Method {
+		case "dexReset":
+			if p.Password == "" || c.Active() {
+				return nil, errors.New("provide the trading password and finish all active trades before resetting DCRDEX")
+			}
+			// Reauthenticate even if a trading session is already open.
+			if _, err := c.ExportSeed([]byte(p.Password)); err != nil {
+				return nil, errors.New("could not verify trading password")
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err := m.DeleteDEXData(); err != nil {
+				return nil, err
+			}
+			s.dexReview = nil
+			if s.dexCancel != nil {
+				s.dexCancel()
+				s.dexCancel = nil
+			}
+			return object{}, nil
 		case "dexSeed":
 			if p.Password == "" {
 				return nil, errors.New("trading password required")
@@ -100,7 +125,7 @@ func (s *Service) dexCall(req request) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			if a.IsWatchingOnlyWallet() || p.Account == nil || !accountCanSendReceive(a, *p.Account) || p.Password == "" || p.WalletPassword == "" {
+			if a.IsWatchingOnlyWallet() || p.Account == nil || !accountCanSendReceive(a, *p.Account) || !accountCanSpend(a, *p.Account) || p.Password == "" || p.WalletPassword == "" {
 				return nil, errors.New("select an eligible account and supply both passwords")
 			}
 			if _, err = a.GetAccount(*p.Account); err != nil {
@@ -144,7 +169,7 @@ func (s *Service) dexCall(req request) (any, error) {
 				return nil, errors.New("unsupported bond asset")
 			}
 			return object{"host": ex.Host, "bonds": bonds}, nil
-		case "dexBook", "dexReview":
+		case "dexBook", "dexEstimate", "dexReview":
 			ex, err := c.Exchange(p.Host)
 			if err != nil {
 				return nil, err
@@ -166,12 +191,13 @@ func (s *Service) dexCall(req request) (any, error) {
 						return nil, e
 					}
 					for _, o := range orders {
-						rows = append(rows, object{"sell": sell, "quantity": o.Quantity, "rate": o.Rate})
+						rows = append(rows, object{"sell": sell, "quantity": o.Quantity, "rate": o.Rate, "epoch": o.Epoch})
 					}
 				}
-				return object{"orders": rows}, nil
+				mid, _ := book.MidGap()
+				return object{"orders": rows, "epoch": book.CurrentEpoch(), "mid": mid, "market": dexMarket(c, p.Host, p.Market, ex, market)}, nil
 			}
-			qty, err := p.quantity(market.LotSize, market.RateStep)
+			f, err := p.tradeForm(ex, market)
 			if err != nil {
 				return nil, err
 			}
@@ -183,13 +209,18 @@ func (s *Service) dexCall(req request) (any, error) {
 				}
 				defer feed.Close()
 			}
-			f := &core.TradeForm{Host: p.Host, IsLimit: !p.MarketOrder, Sell: p.Sell, Base: market.BaseID, Quote: market.QuoteID, Qty: qty, Rate: p.Rate}
 			estimate, err := c.PreOrder(f)
 			if err != nil {
 				return nil, err
 			}
+			if estimate == nil || estimate.Swap == nil || estimate.Swap.Estimate == nil || estimate.Redeem == nil || estimate.Redeem.Estimate == nil {
+				return nil, errors.New("unable to estimate order fees")
+			}
+			if req.Method == "dexEstimate" {
+				return object{"estimate": estimate}, nil
+			}
 			s.dexReview = &dexReview{id: s.sequence, expires: time.Now().Add(time.Minute), trade: f}
-			return object{"review": s.sequence, "market": p.Market, "marketOrder": p.MarketOrder, "quantity": f.Qty, "rate": f.Rate, "sell": f.Sell, "host": f.Host, "estimate": estimate}, nil
+			return object{"review": s.sequence, "market": p.Market, "marketOrder": p.MarketOrder, "immediate": f.TifNow, "quantity": f.Qty, "rate": f.Rate, "sell": f.Sell, "host": f.Host, "estimate": estimate}, nil
 		case "dexConfirm":
 			r := s.dexReview
 			s.dexReview = nil
@@ -197,12 +228,22 @@ func (s *Service) dexCall(req request) (any, error) {
 				return nil, errors.New("review again before confirming")
 			}
 			if r.bond != nil {
+				if err := s.checkDexFunding(c, *r.bond.Asset); err != nil {
+					return nil, err
+				}
 				r.bond.AppPass = []byte(p.Password)
 				res, e := c.PostBond(r.bond)
 				if e != nil {
 					return nil, e
 				}
 				return object{"id": res.BondID}, nil
+			}
+			asset := r.trade.Quote
+			if r.trade.Sell {
+				asset = r.trade.Base
+			}
+			if err := s.checkDexFunding(c, asset); err != nil {
+				return nil, err
 			}
 			order, e := c.Trade([]byte(p.Password), r.trade)
 			if e != nil {
@@ -219,6 +260,28 @@ func (s *Service) dexCall(req request) (any, error) {
 		return nil, errors.New("unknown DEX command")
 	})
 }
+
+// The mixer policy can change while an account is linked or awaiting confirmation.
+func (s *Service) checkDexFunding(c libwallet.DEXClient, asset uint32) error {
+	settings, err := c.WalletSettings(asset)
+	if err != nil {
+		return err
+	}
+	id, err := strconv.Atoi(settings[dexc.WalletIDConfigKey])
+	if err != nil {
+		return errors.New("invalid trading wallet")
+	}
+	wallet, err := s.getLoadedWallet(&id)
+	if err != nil {
+		return err
+	}
+	account, err := strconv.ParseInt(settings[dexc.WalletAccountNumberConfigKey], 10, 32)
+	if err != nil || !accountCanSpend(wallet, int32(account)) {
+		return errors.New("the linked account cannot currently spend")
+	}
+	return nil
+}
+
 func supportedAsset(id uint32) bool { return id == 0 || id == 2 || id == 42 }
 func dexStatus(c libwallet.DEXClient) (object, error) {
 	out := object{"initialized": c.InitializedWithPassword(), "loggedIn": c.IsLoggedIn()}
@@ -229,21 +292,60 @@ func dexStatus(c libwallet.DEXClient) (object, error) {
 	for host, ex := range c.Exchanges() {
 		for id, m := range ex.Markets {
 			if supportedAsset(m.BaseID) && supportedAsset(m.QuoteID) {
-				markets = append(markets, object{"host": host, "market": id, "lot": m.LotSize, "step": m.RateStep})
+				markets = append(markets, dexMarket(c, host, id, ex, m))
 			}
 		}
 	}
+	sort.Slice(markets, func(i, j int) bool {
+		a, b := markets[i], markets[j]
+		if a["host"] != b["host"] {
+			return a["host"].(string) < b["host"].(string)
+		}
+		return a["market"].(string) < b["market"].(string)
+	})
 	orders, e := c.Orders(&core.OrderFilter{N: 100})
 	if e != nil {
 		return nil, e
 	}
 	rows := []object{}
 	for _, o := range orders {
-		rows = append(rows, object{"id": hex.EncodeToString(o.ID), "host": o.Host, "market": o.MarketID, "sell": o.Sell, "status": o.Status.String(), "quantity": o.Qty, "filled": o.Filled, "active": o.Status.IsActive()})
+		rows = append(rows, object{"id": hex.EncodeToString(o.ID), "host": o.Host, "market": o.MarketID, "sell": o.Sell, "status": o.Status.String(), "quantity": o.Qty, "filled": o.Filled, "active": o.Status.IsActive(),
+			"stamp": o.Stamp, "type": o.Type.String(), "rate": o.Rate, "immediate": o.TimeInForce == order.ImmediateTiF, "cancelling": o.Cancelling,
+			"canCancel": o.Status.IsActive() && !o.Cancelling && o.Type == order.LimitOrderType && o.TimeInForce == order.StandingTiF})
 	}
 	out["markets"] = markets
 	out["orders"] = rows
 	return out, nil
+}
+
+func dexMarket(c libwallet.DEXClient, host, name string, ex *core.Exchange, m *core.Market) object {
+	result := object{
+		"host": host, "market": name, "base": strings.ToUpper(dex.BipIDSymbol(m.BaseID)), "quote": strings.ToUpper(dex.BipIDSymbol(m.QuoteID)),
+		"lot": m.LotSize, "step": m.RateStep, "minRate": m.MinimumRate, "spot": m.SpotPrice, "buyBuffer": m.MarketBuyBuffer,
+		"tier": ex.Auth.EffectiveTier, "pending": ex.Auth.PendingStrength, "target": ex.Auth.TargetTier, "connected": ex.ConnectionStatus == comms.Connected && !ex.Disabled,
+	}
+	for key, id := range map[string]uint32{"base": m.BaseID, "quote": m.QuoteID} {
+		wallet := c.WalletState(id)
+		result[key+"Linked"] = wallet != nil && !wallet.Disabled
+		if wallet != nil && wallet.Balance != nil && wallet.Balance.Balance != nil {
+			result[key+"Available"] = wallet.Balance.Available
+		}
+	}
+	return result
+}
+
+func (p dexRequest) tradeForm(ex *core.Exchange, m *core.Market) (*core.TradeForm, error) {
+	if ex.Disabled || ex.ConnectionStatus != comms.Connected || ex.Auth.EffectiveTier < 1 {
+		return nil, errors.New("trading requires a connected server and an effective tier of at least 1")
+	}
+	if p.MarketOrder && p.Immediate || !p.MarketOrder && p.Rate < m.MinimumRate {
+		return nil, errors.New("invalid time in force or price below market minimum")
+	}
+	qty, err := p.quantity(m.LotSize, m.RateStep)
+	if err != nil {
+		return nil, err
+	}
+	return &core.TradeForm{Host: p.Host, IsLimit: !p.MarketOrder, Sell: p.Sell, Base: m.BaseID, Quote: m.QuoteID, Qty: qty, Rate: p.Rate, TifNow: p.Immediate}, nil
 }
 
 // Core takes quote atoms for market buys and base atoms for all other trades.

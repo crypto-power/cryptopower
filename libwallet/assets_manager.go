@@ -1020,7 +1020,10 @@ func (mgr *AssetsManager) InitializeDEX() {
 	go func() {
 		<-dexClient.WaitForShutdown()
 		mgr.dexcMtx.Lock()
-		mgr.dexc = nil
+		// A new client may already have been started after a reset.
+		if mgr.dexc == dexClient {
+			mgr.dexc = nil
+		}
 		mgr.dexcMtx.Unlock()
 	}()
 

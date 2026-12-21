@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'ui_session.dart';
 import 'gio_preferences.dart';
 import 'gio_features.dart';
@@ -7,6 +8,10 @@ import 'package:cryptopower_flutter/backend/wallet_backend.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+part 'wallet_settings.dart';
+part 'transfers.dart';
 
 class WalletUnlockScreen extends StatefulWidget {
   const WalletUnlockScreen({
@@ -141,7 +146,9 @@ class AccountsScreen extends StatefulWidget {
     required this.walletId,
     required this.asset,
     required this.watchOnly,
+    this.embedded = false,
   });
+  final bool embedded;
 
   final WalletBackend backend;
   final int walletId;
@@ -153,6 +160,7 @@ class AccountsScreen extends StatefulWidget {
 }
 
 class _AccountsScreenState extends State<AccountsScreen> {
+  bool _creating = false;
   late Future<List<Map<String, dynamic>>> _accounts;
   String? _error;
 
@@ -185,9 +193,10 @@ class _AccountsScreenState extends State<AccountsScreen> {
   Future<void> _createAccount() async {
     final form = await showDialog<_NewAccountInput>(
       context: context,
-      builder: (context) => const _NewAccountDialog(),
+      builder: (context) => _NewAccountDialog(embedded: widget.embedded),
     );
-    if (form == null) return;
+    if (!mounted || form == null || _creating) return;
+    setState(() => _creating = true);
 
     try {
       await widget.backend.call('createAccount', {
@@ -203,99 +212,176 @@ class _AccountsScreenState extends State<AccountsScreen> {
     } on Object catch (error) {
       if (!mounted) return;
       setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _creating = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const GioLabel('Accounts'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh accounts',
-            onPressed: _refresh,
-            icon: const Icon(Icons.refresh),
+    final colors = Theme.of(context).colorScheme;
+    final list = RefreshIndicator(
+      onRefresh: () async {
+        _refresh();
+        try {
+          await _accounts;
+        } on Object {
+          // The FutureBuilder displays the error and retry action.
+        }
+      },
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Accounts',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 19,
+                          ),
+                        ),
+                      ),
+                      if (!widget.watchOnly)
+                        TextButton.icon(
+                          key: const ValueKey('create-account'),
+                          onPressed: _creating ? null : _createAccount,
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('Add account'),
+                        ),
+                    ],
+                  ),
+                  if (_creating) const LinearProgressIndicator(),
+                  if (_error != null)
+                    Text(_error!, style: TextStyle(color: colors.error)),
+                  FutureBuilder<List<Map<String, dynamic>>>(
+                    future: _accounts,
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return _ScreenError(
+                          message: 'Could not load accounts: ${snapshot.error}',
+                          onRetry: _refresh,
+                        );
+                      }
+                      if (!snapshot.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      if (snapshot.data!.isEmpty) {
+                        return const Text('No accounts');
+                      }
+                      return Column(
+                        children: [
+                          for (final account in snapshot.data!)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () async {
+                                  await Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => AccountDetailsScreen(
+                                        backend: widget.backend,
+                                        walletId: widget.walletId,
+                                        account: account,
+                                        asset: widget.asset,
+                                      ),
+                                    ),
+                                  );
+                                  if (mounted) _refresh();
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.all(14),
+                                  decoration: BoxDecoration(
+                                    border: Border.all(
+                                      color: colors.outlineVariant,
+                                    ),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              account['name'] ?? 'Account',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 17,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Flexible(
+                                            child: Text(
+                                              formatWalletAmount(
+                                                account['total'] ?? '0',
+                                                widget.asset,
+                                              ),
+                                              textAlign: TextAlign.end,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 17,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const Divider(height: 22),
+                                      for (final (name, field) in const [
+                                        ('Spendable', 'spendable'),
+                                        ('Locked', 'locked'),
+                                      ])
+                                        _DetailBalanceRow(
+                                          label: name,
+                                          amount: formatWalletAmount(
+                                            account[field] ?? '0',
+                                            widget.asset,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
-      floatingActionButton: widget.watchOnly
-          ? null
-          : FloatingActionButton.extended(
-              key: const ValueKey('create-account'),
-              onPressed: _createAccount,
-              icon: const Icon(Icons.add),
-              label: const Text('New account'),
-            ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
-            child: FutureBuilder<List<Map<String, dynamic>>>(
-              future: _accounts,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return _ScreenError(
-                    message: 'Could not load accounts: ${snapshot.error}',
-                    onRetry: _refresh,
-                  );
-                }
-                return ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                  children: [
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(
-                          _error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ),
-                    for (final account in snapshot.data!)
-                      Card(
-                        child: ListTile(
-                          leading: const CircleAvatar(
-                            child: Icon(Icons.account_balance_wallet_outlined),
-                          ),
-                          title: Text(account['name'] as String? ?? 'Account'),
-                          subtitle: Text(
-                            'Spendable ${formatWalletAmount(account['spendable'] as String? ?? '0', widget.asset)}'
-                            '\nLocked ${formatWalletAmount(account['locked'] as String? ?? '0', widget.asset)}'
-                            '${widget.asset.toUpperCase() == 'DCR' ? '\nImmature ${formatWalletAmount(account['immatureReward'] as String? ?? '0', widget.asset)}' : ''}',
-                          ),
-                          isThreeLine: widget.asset.toUpperCase() == 'DCR',
-                          trailing: Text(
-                            formatWalletAmount(
-                              account['total'] as String? ?? '0',
-                              widget.asset,
-                            ),
-                            textAlign: TextAlign.end,
-                          ),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => AccountDetailsScreen(
-                                backend: widget.backend,
-                                walletId: widget.walletId,
-                                account: account,
-                                asset: widget.asset,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ),
+    );
+    final body = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: list,
       ),
     );
+    return widget.embedded
+        ? body
+        : Scaffold(
+            appBar: AppBar(
+              actions: [
+                IconButton(
+                  tooltip: 'Refresh accounts',
+                  onPressed: _refresh,
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            ),
+            body: SafeArea(child: body),
+          );
   }
 }
 
@@ -307,13 +393,16 @@ class _NewAccountInput {
 }
 
 class _NewAccountDialog extends StatefulWidget {
-  const _NewAccountDialog();
+  const _NewAccountDialog({required this.embedded});
+  final bool embedded;
 
   @override
   State<_NewAccountDialog> createState() => _NewAccountDialogState();
 }
 
 class _NewAccountDialogState extends State<_NewAccountDialog> {
+  bool _visible = false;
+  bool _invalid = false;
   final _nameController = TextEditingController();
   final _passphraseController = TextEditingController();
 
@@ -327,21 +416,40 @@ class _NewAccountDialogState extends State<_NewAccountDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Create account'),
+      scrollable: true,
+      title: const Text('Create new account'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
             key: const ValueKey('account-name'),
             controller: _nameController,
-            decoration: const InputDecoration(labelText: 'Account name'),
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'Account name',
+              errorText: _invalid && _nameController.text.trim().isEmpty
+                  ? 'Enter an account name'
+                  : null,
+            ),
           ),
           const SizedBox(height: 12),
           TextField(
             key: const ValueKey('account-passphrase'),
             controller: _passphraseController,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'Wallet passphrase'),
+            onChanged: (_) => setState(() {}),
+            obscureText: !_visible,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: InputDecoration(
+              labelText: 'Wallet passphrase',
+              errorText: _invalid && _passphraseController.text.isEmpty
+                  ? 'Enter the wallet passphrase'
+                  : null,
+              suffixIcon: _PasswordToggle(
+                visible: _visible,
+                toggle: () => setState(() => _visible = !_visible),
+              ),
+            ),
           ),
         ],
       ),
@@ -354,10 +462,13 @@ class _NewAccountDialogState extends State<_NewAccountDialog> {
           onPressed: () {
             final name = _nameController.text.trim();
             final passphrase = _passphraseController.text;
-            if (name.isEmpty || passphrase.isEmpty) return;
+            if (name.isEmpty || passphrase.isEmpty) {
+              setState(() => _invalid = true);
+              return;
+            }
             Navigator.pop(context, _NewAccountInput(name, passphrase));
           },
-          child: const GioLabel('Create'),
+          child: GioLabel(widget.embedded ? 'Confirm' : 'Create'),
         ),
       ],
     );
@@ -540,7 +651,7 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
                   trailing: Text('${_account['number']}'),
                 ),
               ),
-              if (_details['hdPath'] is String) ...[
+              if ((_details['hdPath'] as String? ?? '').isNotEmpty) ...[
                 Card(
                   child: ListTile(
                     title: const Text('Derivation path'),
@@ -640,7 +751,14 @@ class _DetailBalanceRow extends StatelessWidget {
       child: Row(
         children: [
           Expanded(child: Text(label)),
-          Text(amount, style: const TextStyle(fontWeight: FontWeight.w700)),
+          Flexible(
+            flex: 2,
+            child: Text(
+              amount,
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
         ],
       ),
     );
@@ -666,1664 +784,407 @@ class TransactionDetailsScreen extends StatefulWidget {
       _TransactionDetailsScreenState();
 }
 
-class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
-  late Future<Map<String, dynamic>> _details = _loadDetails();
+String transactionDirection(Map<String, dynamic> tx) =>
+    switch (tx['direction']) {
+      0 => 'Sent',
+      1 => 'Received',
+      2 => 'Transferred',
+      _ => tx['type'] ?? 'Transaction',
+    };
 
-  Future<Map<String, dynamic>> _loadDetails() {
-    return widget.backend.call('transactionDetails', {
-      'walletId': widget.walletId,
-      'hash': widget.transaction['hash'],
-    });
-  }
+String transactionDate(int? timestamp) {
+  if (timestamp == null || timestamp <= 0) return '';
+  final date = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${date.year}-${two(date.month)}-${two(date.day)} at ${two((date.hour + 11) % 12 + 1)}:${two(date.minute)} ${date.hour < 12 ? "AM" : "PM"}';
+}
 
-  Future<void> _copyHash(BuildContext context, String hash) async {
-    await Clipboard.setData(ClipboardData(text: hash));
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Transaction ID copied.')));
+({String label, bool complete, int? count}) transactionStatus(
+  Map<String, dynamic> tx,
+) {
+  final block = tx['blockHeight'] as int? ?? -1;
+  final height = tx['bestHeight'] as int?;
+  final required = tx['requiredConfirmations'] as int?;
+  if (block < 0) return (label: 'Unconfirmed', complete: false, count: 0);
+  if (height == null) return (label: 'Mined', complete: false, count: null);
+  final count = (height - block + 1).clamp(0, 0x7fffffff);
+  final complete = count > 0 && required != null && count >= required;
+  final label = complete
+      ? 'Completed'
+      : count == 0
+      ? 'Unconfirmed'
+      : required == null
+      ? 'Mined'
+      : 'Pending ($count/$required)';
+  return (label: label, complete: complete, count: count);
+}
+
+class TransactionGlyph extends StatelessWidget {
+  const TransactionGlyph(this.tx, {super.key});
+  final Map<String, dynamic> tx;
+  @override
+  Widget build(BuildContext context) {
+    final (icon, color) = switch (tx['direction']) {
+      0 => (Icons.north_east, const Color(0xffed6d47)),
+      1 => (Icons.south_west, const Color(0xff00a05f)),
+      _ => (Icons.swap_horiz, Theme.of(context).colorScheme.primary),
+    };
+    return CircleAvatar(
+      radius: 17,
+      backgroundColor: color.withValues(alpha: .12),
+      child: Icon(
+        icon,
+        size: 21,
+        color: color,
+        semanticLabel: transactionDirection(tx),
+      ),
+    );
   }
+}
+
+class TransactionAmount extends StatelessWidget {
+  const TransactionAmount(this.tx, this.asset, {super.key, this.size = 19});
+  final Map<String, dynamic> tx;
+  final String asset;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const GioLabel('Transaction details'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh transaction details',
-            onPressed: () => setState(() => _details = _loadDetails()),
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-      body: FutureBuilder<Map<String, dynamic>>(
-        future: _details,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return _ScreenError(
-              message: 'Could not load transaction details: ${snapshot.error}',
-              onRetry: () => setState(() => _details = _loadDetails()),
-            );
-          }
-          final transaction = {...widget.transaction, ...snapshot.data!};
-          final hash = transaction['hash'] as String? ?? '';
-          final timestamp = transaction['timestamp'] as int? ?? 0;
-          final blockHeight = transaction['blockHeight'] as int? ?? 0;
-          final direction = switch (transaction['direction'] as int? ?? -1) {
-            0 => 'Sent',
-            1 => 'Received',
-            2 => 'Transferred',
-            _ => transaction['type'] as String? ?? 'Transaction',
-          };
-          final date = timestamp > 0
-              ? DateTime.fromMillisecondsSinceEpoch(
-                  timestamp * 1000,
-                ).toLocal().toString()
-              : 'Pending';
-          final inputs = transaction['inputs'] as List? ?? const [];
-          final outputs = transaction['outputs'] as List? ?? const [];
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Card(
-                    child: Column(
-                      children: [
-                        _DetailBalanceRow(
-                          label: 'Amount',
-                          amount: formatWalletAmount(
-                            transaction['amount'] as String? ?? '0',
-                            widget.asset,
-                          ),
-                        ),
-                        _DetailBalanceRow(
-                          label: 'Direction',
-                          amount: direction,
-                        ),
-                        _DetailBalanceRow(
-                          label: 'Type',
-                          amount: transaction['type'] as String? ?? '—',
-                        ),
-                        _DetailBalanceRow(
-                          label: 'Status',
-                          amount: blockHeight > 0
-                              ? 'Confirmed · Block $blockHeight'
-                              : 'Pending',
-                        ),
-                        _DetailBalanceRow(label: 'Date', amount: date),
-                        _DetailBalanceRow(
-                          label: 'Size',
-                          amount: '${transaction['size'] ?? '—'} bytes',
-                        ),
-                        _DetailBalanceRow(
-                          label: 'Version',
-                          amount: '${transaction['version'] ?? '—'}',
-                        ),
-                        _DetailBalanceRow(
-                          label: 'Lock time',
-                          amount: '${transaction['lockTime'] ?? '—'}',
-                        ),
-                        _DetailBalanceRow(
-                          label: 'Fee',
-                          amount: formatWalletAmount(
-                            transaction['fee'] as String? ?? '0',
-                            widget.asset,
-                          ),
-                        ),
-                        if ((transaction['label'] as String? ?? '').isNotEmpty)
-                          _DetailBalanceRow(
-                            label: 'Label',
-                            amount: transaction['label'] as String,
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (inputs.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Card(
-                      child: Column(
-                        children: [
-                          const ListTile(title: Text('Inputs')),
-                          for (final item in inputs)
-                            ListTile(
-                              title: Text(
-                                item['previousOutpoint'] as String? ?? '',
-                              ),
-                              subtitle: Text(
-                                'Account ${item['accountNumber'] ?? '—'}',
-                              ),
-                              trailing: Text(
-                                formatWalletAmount(
-                                  item['amount'] as String? ?? '0',
-                                  widget.asset,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  if (outputs.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Card(
-                      child: Column(
-                        children: [
-                          const ListTile(title: Text('Outputs')),
-                          for (final item in outputs)
-                            ListTile(
-                              title: Text(item['address'] as String? ?? ''),
-                              subtitle: Text(
-                                'Output ${item['index'] ?? '—'}'
-                                '${item['internal'] == true ? ' · Change' : ''}'
-                                ' · ${item['scriptType'] ?? ''}',
-                              ),
-                              trailing: Text(
-                                formatWalletAmount(
-                                  item['amount'] as String? ?? '0',
-                                  widget.asset,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  Card(
-                    child: ListTile(
-                      title: const GioLabel('Transaction ID'),
-                      subtitle: SelectableText(hash),
-                      trailing: IconButton(
-                        key: const ValueKey('copy-transaction-id'),
-                        tooltip: 'Copy transaction ID',
-                        onPressed: hash.isEmpty
-                            ? null
-                            : () => _copyHash(context, hash),
-                        icon: const Icon(Icons.copy),
-                      ),
-                    ),
-                  ),
-                ],
+    final sign = switch (tx['direction']) {
+      0 => '−',
+      1 => '+',
+      _ => '',
+    };
+    final amount = formatWalletAmount(tx['amount'] ?? '0', asset);
+    final point = amount.indexOf('.');
+    final split = point < 0
+        ? amount.length
+        : (point + 3).clamp(0, amount.length);
+    final end = amount.indexOf(' ', split);
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text.rich(
+        TextSpan(
+          text: '$sign${amount.substring(0, split)}',
+          style: TextStyle(fontSize: size, fontWeight: FontWeight.bold),
+          children: [
+            if (split < amount.length)
+              TextSpan(
+                text: amount.substring(split, end < 0 ? null : end),
+                style: TextStyle(fontSize: size * .73),
               ),
-            ),
-          );
-        },
+            if (end >= 0) TextSpan(text: amount.substring(end)),
+          ],
+        ),
+        maxLines: 1,
       ),
     );
   }
 }
 
-class SendScreen extends StatefulWidget {
-  const SendScreen({
-    super.key,
-    required this.backend,
-    required this.walletId,
-    required this.asset,
-  });
+class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
+  late Future<Map<String, dynamic>> _details = _loadDetails();
 
-  final WalletBackend backend;
-  final int walletId;
-  final String asset;
+  Future<Map<String, dynamic>> _loadDetails() => widget.backend.call(
+    'transactionDetails',
+    {'walletId': widget.walletId, 'hash': widget.transaction['hash']},
+  );
 
-  @override
-  State<SendScreen> createState() => _SendScreenState();
-}
-
-class _SendScreenState extends State<SendScreen> with WidgetsBindingObserver {
-  String? _network;
-  int _session = 0;
-  bool _unknownOutcome = false;
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.paused &&
-        state != AppLifecycleState.hidden) {
-      return;
-    }
-    _session++;
-    _passphraseController.clear();
-    setState(() {
-      draft = null;
-      _estimatedFee = null;
-    });
-  }
-
-  final _addressController = TextEditingController();
-  final _amountController = TextEditingController();
-  final _labelController = TextEditingController();
-  final _passphraseController = TextEditingController();
-  List<Map<String, dynamic>> _accounts = [];
-  int? _accountNumber;
-  bool reviewedSend = false;
-  int? draft;
-  Set<String> selected = {};
-  Map<String, Object?> get extras => {
-    if (reviewedSend) ...{
-      'inputs': selected.toList(),
-      'recipients': [
-        for (final k in _additionalRecipients)
-          {
-            'address': _addresses[k]?.trim() ?? '',
-            'amount': _amounts[k]?.trim() ?? '',
-          },
-      ],
-    },
-  };
-  Future<void> coins() async {
-    final account = _accountNumber;
-    if (account == null) return;
-    try {
-      final res = await widget.backend.call('unspent', {
-        'walletId': widget.walletId,
-        'account': account,
-      });
-      if (!mounted || account != _accountNumber) return;
-      final outputs = res['outputs'] as List;
-      final picked = selected.intersection(
-        outputs.map((r) => r['id'] as String).toSet(),
-      );
-      final apply = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (context, update) => AlertDialog(
-            scrollable: true,
-            title: const Text('Coin selection'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('Leave all unchecked for automatic selection.'),
-                if (outputs.isEmpty) const Text('No spendable outputs'),
-                for (final row in outputs)
-                  CheckboxListTile(
-                    title: Text(row['amount']),
-                    subtitle: Text(
-                      "${row['id']} · ${row['confirmations']} confirmations",
-                    ),
-                    value: picked.contains(row['id']),
-                    onChanged: (v) => update(() {
-                      if (v == true) {
-                        picked.add(row['id']);
-                      } else {
-                        picked.remove(row['id']);
-                      }
-                    }),
-                  ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Apply'),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (mounted && apply == true) {
-        setState(() {
-          selected = picked;
-          _sendMax = false;
-          _estimatedFee = null;
-          _coins = picked.isEmpty ? null : picked.length.toString();
-        });
-      }
-    } on Object catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+  Future<void> _copy(String name, String value) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$name copied.')));
     }
   }
 
-  final _additionalRecipients = <UniqueKey>[];
-  final _addresses = <UniqueKey, String>{}, _amounts = <UniqueKey, String>{};
-  String? _coins;
-  void _reviewRecipients() {
-    final entries = [
-      (_addressController.text, _amountController.text),
-      for (final k in _additionalRecipients)
-        (_addresses[k] ?? '', _amounts[k] ?? ''),
-    ];
-    if (entries.any(
-      (e) =>
-          e.$1.trim().isEmpty ||
-          !RegExp(r'^\d+(\.\d{1,8})?$').hasMatch(e.$2) ||
-          (double.tryParse(e.$2) ?? 0) <= 0,
-    )) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Enter an address and positive amount for each recipient.',
-          ),
-        ),
-      );
-      return;
-    }
-    reviewPreview(
-      context,
-      'Review transaction',
-      entries.map((e) => '${e.$1} · ${e.$2} ${widget.asset}').join('\n'),
-      action: 'Done',
-    );
-  }
-
-  bool _sendMax = false;
-  bool _isLoading = true;
-  bool _isSubmitting = false;
-  String? _estimatedFee;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _loadAccounts();
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _addressController.dispose();
-    _amountController.dispose();
-    _labelController.dispose();
-    _passphraseController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadAccounts() async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
-    try {
-      final response = await widget.backend.call('accounts', {
-        'walletId': widget.walletId,
-      });
-      final items = response['accounts'];
-      if (items is! List || items.isEmpty) {
-        throw const WalletBackendException('This wallet has no send accounts.');
-      }
-      final accounts = items
-          .map((item) => Map<String, dynamic>.from(item as Map))
-          .where((account) => account['canSendReceive'] != false)
-          .toList(growable: false);
-      if (!mounted) return;
-      setState(() {
-        _accounts = accounts;
-        _network = response['network'] as String?;
-        reviewedSend = response['reviewedSend'] == true;
-        _accountNumber ??= accounts.first['number'] as int;
-      });
-    } on Object catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  Future<void> _prepare() async {
-    if (_isSubmitting || _unknownOutcome) return;
-    final session = _session;
-    draft = null;
-    if (!reviewedSend && _additionalRecipients.isNotEmpty) return;
-    final accountNumber = _accountNumber;
-    final address = _addressController.text.trim();
-    final amount = _amountController.text.trim();
-    if (accountNumber == null ||
-        address.isEmpty ||
-        (!_sendMax && amount.isEmpty)) {
-      setState(() => _error = 'Address and amount are required.');
-      return;
-    }
-    setState(() {
-      _isSubmitting = true;
-      _error = null;
-      _estimatedFee = null;
-    });
-    try {
-      final result = await widget.backend.call('sendPrepare', {
-        ...extras,
-        'walletId': widget.walletId,
-        'accountNumber': accountNumber,
-        'address': address,
-        'amount': amount,
-        'sendMax': _sendMax,
-      });
-      if (!mounted || session != _session) return;
-      setState(() {
-        draft = result['draft'] as int?;
-        _estimatedFee = result['fee'] as String?;
-        if (_sendMax) {
-          _amountController.text = result['amount'] as String? ?? '';
-        }
-      });
-    } on Object catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<void> _send() async {
-    if (_isSubmitting || _unknownOutcome) return;
-    final session = _session;
-    if (!reviewedSend && _additionalRecipients.isNotEmpty) return;
-    if (reviewedSend || _estimatedFee == null) {
-      await _prepare();
-      if (!mounted || _estimatedFee == null) return;
-    }
-    if (_passphraseController.text.isEmpty) {
-      setState(() => _error = 'Wallet passphrase is required.');
-      return;
-    }
-    if (reviewedSend && draft == null) {
-      setState(
-        () => _error = "Missing transaction review. Please review again.",
-      );
-      return;
-    }
-    final reviewedFee = _estimatedFee!;
-    final confirmed = await showDialog<bool>(
+  Future<void> _viewExplorer(Uri url) async {
+    final open = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (ctx) => AlertDialog(
         scrollable: true,
-        title: const Text('Review transaction'),
+        title: const Text('View on explorer'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (_network != null) Text('Network: ${_network!.toUpperCase()}'),
-            const GioLabel('From'),
             Text(
-              _accounts.firstWhere(
-                        (entry) => entry['number'] == _accountNumber,
-                      )['name']
-                      as String? ??
-                  'Account',
+              'Opening this link shares the transaction ID with ${url.host}.',
             ),
             const SizedBox(height: 12),
-            if (selected.isNotEmpty)
-              for (final id in selected) SelectableText('Input $id'),
-            for (final k in _additionalRecipients) ...[
-              const GioLabel('To'),
-              SelectableText(_addresses[k] ?? ''),
-              Text('${_amounts[k]} ${widget.asset}'),
-            ],
-            const GioLabel('To'),
-            SelectableText(_addressController.text.trim()),
-            const SizedBox(height: 12),
-            Text(
-              'Amount: ${formatWalletAmount(_amountController.text.trim(), widget.asset)}',
-            ),
-            Text(
-              'Estimated fee: '
-              '${formatWalletAmount(reviewedFee, widget.asset)}',
-            ),
+            SelectableText(url.toString()),
           ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(ctx),
             child: const GioLabel('Cancel'),
           ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _copy('Link', url.toString());
+            },
+            child: const Text('Copy link'),
+          ),
           FilledButton(
-            key: const ValueKey('confirm-send-transaction'),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Confirm and send'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Open'),
           ),
         ],
       ),
     );
-    if (!mounted) return;
-    if (confirmed != true || session != _session) {
-      _passphraseController.clear();
-      if (session != _session) {
-        setState(
-          () =>
-              _error = 'Wallet was backgrounded. Review the transaction again.',
-        );
-      }
-      return;
-    }
-    final passphrase = _passphraseController.text;
-    _passphraseController.clear();
-
-    setState(() {
-      _isSubmitting = true;
-      _error = null;
-    });
+    if (open != true || !mounted) return;
     try {
-      final result = await widget.backend.call('sendBroadcast', {
-        ...extras,
-        if (reviewedSend) 'draft': draft,
-        'walletId': widget.walletId,
-        'accountNumber': _accountNumber,
-        'address': _addressController.text.trim(),
-        'amount': _amountController.text.trim(),
-        'sendMax': _sendMax,
-        'passphrase': passphrase,
-        'label': _labelController.text.trim(),
-      });
-      if (!mounted) return;
-      final hash = result['hash'] as String? ?? '';
-      if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(hash) || hash == '0' * 64) {
-        throw const WalletBackendException('No valid transaction ID returned.');
-      }
-      await showDialog<void>(
-        context: context,
-        builder: (_) => AlertDialog(
-          title: const Text('Transaction sent'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SelectableText(hash),
-              if (result['warning'] case final String warning) Text(warning),
-            ],
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(context),
-              child: const GioLabel('Done'),
-            ),
-          ],
+      if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
+    } on Object {
+      // A supported browser may not be installed.
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open the explorer. Use Copy link instead.'),
         ),
       );
-      if (mounted) Navigator.of(context).pop();
-    } on Object catch (error) {
-      if (!mounted) return;
-      if (error is WalletBackendException &&
-          error.message == 'invalid_passphrase') {
-        setState(() {
-          _estimatedFee = null;
-          draft = null;
-          _error = 'Incorrect wallet passphrase. Review the transaction again.';
-        });
-        return;
-      }
-      // A transport error can arrive after the wallet published the transaction.
-      // Require reconciliation in history before starting another submission.
-      setState(() {
-        _unknownOutcome = true;
-        _error =
-            'Could not confirm submission. Check transaction history before sending again.\n$error';
-      });
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const GioLabel('Send'),
-        actions: [
-          IconButton(
-            tooltip: 'Coin selection',
-            icon: const Icon(Icons.tune),
-            onPressed: _isSubmitting || _unknownOutcome
-                ? null
-                : () async {
-                    if (PreviewScope.of(context) == null) {
-                      if (reviewedSend) {
-                        await coins();
-                        return;
-                      }
-                      await openPage(context, const CoinSelection());
-                      return;
-                    }
-                    final selection = await Navigator.push<String>(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => CoinSelection(
-                          outputs: [
-                            for (final n in [1, 2])
-                              (
-                                account: 'Default',
-                                address: 'Sample output $n',
-                                amount: '${n * .25} ${widget.asset}',
-                                confirmations: n * 6,
-                                date: 'Today',
-                              ),
-                          ],
-                          returnAmount: true,
-                        ),
-                      ),
-                    );
-                    if (mounted && selection != null) {
-                      setState(() => _coins = selection);
-                    }
-                  },
-          ),
+  Widget _copyable(String name, String value) => InkWell(
+    key: name == 'Transaction ID'
+        ? const ValueKey('copy-transaction-id')
+        : null,
+    onTap: () => _copy(name, value),
+    child: Text(
+      value,
+      style: TextStyle(
+        color: Theme.of(context).colorScheme.primary,
+        fontWeight: FontWeight.w600,
+      ),
+      textAlign: TextAlign.end,
+    ),
+  );
+
+  Widget _entries(String name, List rows) {
+    final input = name == 'Inputs';
+    return Card(
+      child: ExpansionTile(
+        title: Text(name),
+        leading: CircleAvatar(radius: 15, child: Text('${rows.length}')),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        children: [
+          for (final item in rows) ...[
+            const Divider(height: 16),
+            _DetailBalanceRow(
+              label: [
+                if (!input) 'Output ${item["index"]}',
+                if ((item['accountNumber'] as int? ?? -1) >= 0)
+                  item['accountName'] ?? 'Account ${item["accountNumber"]}',
+                if (item['internal'] == true) 'Change',
+                if (item['scriptType'] != null) item['scriptType'],
+              ].join(' · '),
+              amount: formatWalletAmount(item['amount'] ?? '0', widget.asset),
+            ),
+            if ((item[input ? 'previousOutpoint' : 'address'] as String? ?? '')
+                .isNotEmpty)
+              _copyable(
+                input ? 'Outpoint' : 'Address',
+                item[input ? 'previousOutpoint' : 'address'],
+              ),
+          ],
         ],
       ),
-      body: AbsorbPointer(
-        absorbing: _isSubmitting,
-        child: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: _isLoading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _error != null && _accounts.isEmpty
-                  ? _ScreenError(message: _error!, onRetry: _loadAccounts)
-                  : ListView(
-                      padding: const EdgeInsets.all(24),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const GioLabel('Transaction details'),
+      actions: [
+        IconButton(
+          tooltip: 'Refresh transaction details',
+          onPressed: () => setState(() => _details = _loadDetails()),
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ),
+    body: FutureBuilder<Map<String, dynamic>>(
+      future: _details,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return _ScreenError(
+            message: 'Could not load transaction details: ${snapshot.error}',
+            onRetry: () => setState(() => _details = _loadDetails()),
+          );
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final tx = {...widget.transaction, ...snapshot.data!};
+        final hash = tx['hash'] as String? ?? '';
+        final inputs = tx['inputs'] as List? ?? const [];
+        final outputs = tx['outputs'] as List? ?? const [];
+        final status = transactionStatus(tx);
+        final source = {
+          for (final input in inputs)
+            if ((input['accountNumber'] as int? ?? -1) >= 0)
+              input['accountName'] ?? 'Account ${input["accountNumber"]}',
+        };
+        final explorer = Uri.tryParse(tx['explorerUrl'] as String? ?? '');
+        final toAccounts = {
+          for (final output in outputs)
+            if (output['internal'] != true &&
+                output['accountName'] is String &&
+                tx['direction'] != 0)
+              output['accountName'] as String,
+        };
+        final destinations = {
+          for (final output in outputs)
+            if (output['internal'] != true &&
+                (output['address'] as String? ?? '').isNotEmpty &&
+                (tx['direction'] != 1 ||
+                    (output['accountNumber'] as int? ?? -1) >= 0))
+              output['address'] as String,
+        };
+        final date = transactionDate(tx['timestamp']);
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        DropdownButtonFormField<int>(
-                          key: const ValueKey('send-account'),
-                          initialValue: _accountNumber,
-                          decoration: const InputDecoration(
-                            labelText: 'Source account',
-                          ),
-                          items: [
-                            for (final account in _accounts)
-                              DropdownMenuItem(
-                                value: account['number'] as int,
-                                child: Text(
-                                  account['name'] as String? ?? 'Account',
-                                ),
-                              ),
-                          ],
-                          onChanged: (value) => setState(() {
-                            _accountNumber = value;
-                            selected.clear();
-                            _coins = null;
-                            _estimatedFee = null;
-                          }),
-                        ),
-                        const SizedBox(height: 16),
-                        TextField(
-                          key: const ValueKey('send-address'),
-                          controller: _addressController,
-                          decoration: const InputDecoration(
-                            labelText: 'Destination address',
-                          ),
-                          onChanged: (_) =>
-                              setState(() => _estimatedFee = null),
-                        ),
-                        const SizedBox(height: 16),
-                        TextField(
-                          key: const ValueKey('send-amount'),
-                          controller: _amountController,
-                          enabled: !_sendMax,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: InputDecoration(
-                            labelText: 'Amount (${widget.asset})',
-                          ),
-                          onChanged: (_) =>
-                              setState(() => _estimatedFee = null),
-                        ),
-                        if (_additionalRecipients.isEmpty && selected.isEmpty)
-                          CheckboxListTile(
-                            contentPadding: EdgeInsets.zero,
-                            value: _sendMax,
-                            title: const Text('Send maximum amount'),
-                            onChanged: (value) => setState(() {
-                              _sendMax = value ?? false;
-                              _estimatedFee = null;
-                              if (!_sendMax) _amountController.clear();
-                            }),
-                          ),
-                        if (_coins != null) Text('Selected UTXOs · $_coins'),
-                        for (final key in _additionalRecipients)
-                          Card(
-                            key: key,
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
+                        Row(
+                          children: [
+                            TransactionGlyph(tx),
+                            const SizedBox(width: 12),
+                            Expanded(
                               child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          'Recipient ${_additionalRecipients.indexOf(key) + 2}',
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Remove recipient',
-                                        onPressed: () => setState(() {
-                                          _additionalRecipients.remove(key);
-                                          _estimatedFee = null;
-                                          _addresses.remove(key);
-                                          _amounts.remove(key);
-                                        }),
-                                        icon: const Icon(Icons.close),
-                                      ),
-                                    ],
-                                  ),
-                                  TextFormField(
-                                    initialValue: _addresses[key],
-                                    onChanged: (v) => setState(() {
-                                      _addresses[key] = v;
-                                      _estimatedFee = null;
-                                    }),
-                                    autocorrect: false,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Destination address',
-                                    ),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  TextFormField(
-                                    initialValue: _amounts[key],
-                                    onChanged: (v) => setState(() {
-                                      _amounts[key] = v;
-                                      _estimatedFee = null;
-                                    }),
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                          decimal: true,
-                                        ),
-                                    decoration: InputDecoration(
-                                      labelText: 'Amount (${widget.asset})',
-                                    ),
+                                  TransactionAmount(tx, widget.asset, size: 24),
+                                  Text(
+                                    [
+                                      transactionDirection(tx),
+                                      ?tx['walletName'],
+                                      if (date.isNotEmpty) date,
+                                    ].join(' · '),
                                   ),
                                 ],
                               ),
                             ),
-                          ),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            onPressed: _isSubmitting || _sendMax
-                                ? null
-                                : () => setState(() {
-                                    _estimatedFee = null;
-                                    _additionalRecipients.add(UniqueKey());
-                                  }),
-                            icon: const Icon(Icons.add),
-                            label: const Text('Add recipient'),
-                          ),
+                          ],
                         ),
-                        if (_additionalRecipients.isNotEmpty &&
-                            PreviewScope.of(context) != null)
-                          OutlinedButton(
-                            onPressed: _reviewRecipients,
-                            child: const Text('Review transaction'),
+                        const Divider(height: 28),
+                        if (source.isNotEmpty && tx['direction'] != 1)
+                          _DetailBalanceRow(
+                            label: 'From',
+                            amount: source.join(', '),
+                          ),
+                        if (toAccounts.isNotEmpty)
+                          _DetailBalanceRow(
+                            label: 'To',
+                            amount: toAccounts.join(', '),
                           )
-                        else if (!reviewedSend &&
-                            _additionalRecipients.isNotEmpty)
-                          const Padding(
-                            padding: EdgeInsets.only(bottom: 12),
-                            child: Text(
-                              'Multiple recipients are available for layout preview only. Remove the extra recipients to send.',
-                            ),
-                          ),
-                        TextField(
-                          controller: _labelController,
-                          decoration: const InputDecoration(
-                            labelText: 'Transaction label (optional)',
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        TextField(
-                          key: const ValueKey('send-passphrase'),
-                          controller: _passphraseController,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          obscureText: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Wallet passphrase',
-                          ),
-                        ),
-                        if (_estimatedFee != null) ...[
-                          const SizedBox(height: 16),
-                          Card(
-                            child: ListTile(
-                              title: const Text('Estimated network fee'),
-                              trailing: Text(
-                                formatWalletAmount(
-                                  _estimatedFee!,
-                                  widget.asset,
+                        else if (destinations.isNotEmpty)
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('To'),
+                              const SizedBox(width: 32),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    for (final address in destinations)
+                                      _copyable('Address', address),
+                                  ],
                                 ),
                               ),
-                            ),
+                            ],
                           ),
-                        ],
-                        if (_error != null) ...[
-                          const SizedBox(height: 12),
-                          Text(
-                            _error!,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                            ),
+                        if ((tx['blockHeight'] as int? ?? -1) >= 0)
+                          _DetailBalanceRow(
+                            label: 'Included in block',
+                            amount: '${tx["blockHeight"]}',
                           ),
-                        ],
-                        const SizedBox(height: 20),
-                        OutlinedButton(
-                          onPressed:
-                              _unknownOutcome ||
-                                  _isSubmitting ||
-                                  (!reviewedSend &&
-                                      _additionalRecipients.isNotEmpty)
-                              ? null
-                              : _prepare,
-                          child: const Text('Review fee'),
+                        _DetailBalanceRow(
+                          label: 'Type',
+                          amount: tx['type'] ?? '—',
                         ),
+                        _DetailBalanceRow(
+                          label: 'Confirmation status',
+                          amount: status.label,
+                        ),
+                        if (status.count != null)
+                          _DetailBalanceRow(
+                            label: 'Confirmations',
+                            amount: '${status.count}',
+                          ),
+                        _DetailBalanceRow(
+                          label: 'Transaction fee',
+                          amount: formatWalletAmount(
+                            tx['fee'] ?? '0',
+                            widget.asset,
+                          ),
+                        ),
+                        if ((tx['label'] as String? ?? '').isNotEmpty)
+                          _DetailBalanceRow(
+                            label: 'Label',
+                            amount: tx['label'],
+                          ),
                         const SizedBox(height: 8),
-                        FilledButton(
-                          key: const ValueKey('send-confirm'),
-                          onPressed:
-                              _unknownOutcome ||
-                                  _isSubmitting ||
-                                  (!reviewedSend &&
-                                      _additionalRecipients.isNotEmpty)
-                              ? null
-                              : _send,
-                          child: _isSubmitting
-                              ? const SizedBox.square(
-                                  dimension: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const GioLabel('Send'),
-                        ),
+                        const GioLabel('Transaction ID'),
+                        if (hash.isNotEmpty) _copyable('Transaction ID', hash),
+                        if (explorer != null &&
+                            explorer.scheme == 'https' &&
+                            explorer.host.isNotEmpty &&
+                            hash.isNotEmpty &&
+                            explorer.pathSegments.lastOrNull == hash)
+                          TextButton.icon(
+                            onPressed: () => _viewExplorer(explorer),
+                            icon: const Icon(Icons.open_in_new, size: 16),
+                            label: const Text('View on explorer'),
+                          ),
                       ],
                     ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class ReceiveScreen extends StatefulWidget {
-  const ReceiveScreen({
-    super.key,
-    required this.backend,
-    required this.walletId,
-    required this.asset,
-  });
-
-  final WalletBackend backend;
-  final int walletId;
-  final String asset;
-
-  @override
-  State<ReceiveScreen> createState() => _ReceiveScreenState();
-}
-
-class _ReceiveScreenState extends State<ReceiveScreen> {
-  List<Map<String, dynamic>> _accounts = [];
-  int? _accountNumber;
-  String? _address;
-  String? _error;
-  bool _isLoading = true;
-  bool _isGenerating = false;
-  bool _isSynced = false;
-  bool _isSyncing = false;
-  bool _isStartingSync = false;
-  int _blockHeight = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadAccounts();
-  }
-
-  Future<void> _loadAccounts() async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
-    try {
-      final overview = await widget.backend.call('walletOverview', {
-        'walletId': widget.walletId,
-      });
-      if (overview['synced'] != true) {
-        if (!mounted) return;
-        setState(() {
-          _isSynced = false;
-          _isSyncing = overview['syncing'] == true;
-          _blockHeight = overview['blockHeight'] as int? ?? 0;
-        });
-        return;
-      }
-      final response = await widget.backend.call('accounts', {
-        'walletId': widget.walletId,
-      });
-      final items = response['accounts'];
-      if (items is! List || items.isEmpty) {
-        throw const WalletBackendException(
-          'This wallet has no receive accounts.',
-        );
-      }
-      final accounts = items
-          .map((item) => Map<String, dynamic>.from(item as Map))
-          .where((account) => account['canSendReceive'] != false)
-          .toList(growable: false);
-      final selected =
-          accounts.any((account) => account['number'] == _accountNumber)
-          ? _accountNumber!
-          : accounts.first['number'] as int;
-      final addressResponse = await widget.backend.call('receiveAddress', {
-        'walletId': widget.walletId,
-        'accountNumber': selected,
-        'next': false,
-      });
-      if (!mounted) return;
-      setState(() {
-        _isSynced = true;
-        _isSyncing = false;
-        _blockHeight = overview['blockHeight'] as int? ?? 0;
-        _accounts = accounts;
-        _accountNumber = selected;
-        _address = addressResponse['address'] as String?;
-      });
-    } on Object catch (error) {
-      if (!mounted) return;
-      setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  Future<void> _startSync() async {
-    setState(() {
-      _isStartingSync = true;
-      _error = null;
-    });
-    try {
-      final overview = await widget.backend.call('setWalletAutoSync', {
-        'walletId': widget.walletId,
-        'enabled': true,
-      });
-      if (!mounted) return;
-      setState(() {
-        _isSynced = overview['synced'] == true;
-        _isSyncing = overview['syncing'] == true;
-        _blockHeight = overview['blockHeight'] as int? ?? 0;
-      });
-      if (_isSynced) await _loadAccounts();
-    } on Object catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _isStartingSync = false);
-    }
-  }
-
-  Future<void> _selectAccount(int? accountNumber) async {
-    if (accountNumber == null) return;
-    setState(() {
-      _accountNumber = accountNumber;
-      _address = null;
-      _isLoading = true;
-      _error = null;
-    });
-    try {
-      final response = await widget.backend.call('receiveAddress', {
-        'walletId': widget.walletId,
-        'accountNumber': accountNumber,
-        'next': false,
-      });
-      if (mounted) setState(() => _address = response['address'] as String?);
-    } on Object catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  Future<void> _generateNextAddress() async {
-    final accountNumber = _accountNumber;
-    if (accountNumber == null || _isGenerating) return;
-    setState(() {
-      _isGenerating = true;
-      _error = null;
-    });
-    try {
-      final response = await widget.backend.call('receiveAddress', {
-        'walletId': widget.walletId,
-        'accountNumber': accountNumber,
-        'next': true,
-      });
-      if (mounted) setState(() => _address = response['address'] as String?);
-    } on Object catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _isGenerating = false);
-    }
-  }
-
-  Future<void> _copyAddress() async {
-    final address = _address;
-    if (address == null || address.isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: address));
-    if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Address copied.')));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const GioLabel('Receive'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh address',
-            onPressed: _isLoading ? null : _loadAccounts,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: _isLoading && _accounts.isEmpty
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null && _accounts.isEmpty
-                ? _ScreenError(message: _error!, onRetry: _loadAccounts)
-                : !_isSynced
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text(
-                            'Function unavailable',
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 16),
-                          if (_isSyncing)
-                            Text('Wallet syncing at block $_blockHeight.')
-                          else
-                            FilledButton(
-                              onPressed: _isStartingSync ? null : _startSync,
-                              child: _isStartingSync
-                                  ? const SizedBox.square(
-                                      dimension: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Text('Start sync'),
-                            ),
-                        ],
-                      ),
-                    ),
-                  )
-                : ListView(
-                    padding: const EdgeInsets.all(24),
+                  ),
+                ),
+                _entries('Inputs', inputs),
+                _entries('Outputs', outputs),
+                Card(
+                  child: ExpansionTile(
+                    title: const Text('Technical details'),
+                    childrenPadding: const EdgeInsets.symmetric(horizontal: 16),
                     children: [
-                      DropdownButtonFormField<int>(
-                        key: const ValueKey('receive-account'),
-                        initialValue: _accountNumber,
-                        decoration: const InputDecoration(
-                          labelText: 'Account',
-                          border: OutlineInputBorder(),
-                        ),
-                        items: [
-                          for (final account in _accounts)
-                            DropdownMenuItem(
-                              value: account['number'] as int,
-                              child: Text(
-                                account['name'] as String? ?? 'Account',
-                              ),
-                            ),
-                        ],
-                        onChanged: _isLoading ? null : _selectAccount,
+                      _DetailBalanceRow(
+                        label: 'Size',
+                        amount: '${tx["size"] ?? "—"} bytes',
                       ),
-                      const SizedBox(height: 24),
-                      if (_isLoading || _address == null)
-                        const Center(child: CircularProgressIndicator())
-                      else
-                        Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                              children: [
-                                const Text(
-                                  'My address',
-                                  style: TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                QrImageView(
-                                  key: const ValueKey('receive-qr'),
-                                  data: _address!,
-                                  size: 192,
-                                  backgroundColor: Colors.white,
-                                ),
-                                const SizedBox(height: 20),
-                                Text(
-                                  _address!,
-                                  key: const ValueKey('receive-address'),
-                                  textAlign: TextAlign.center,
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                                const SizedBox(height: 16),
-                                OutlinedButton.icon(
-                                  onPressed: _copyAddress,
-                                  icon: const Icon(Icons.copy),
-                                  label: const Text('Copy address'),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      if (_error != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _error!,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: _isLoading || _isGenerating
-                            ? null
-                            : _generateNextAddress,
-                        icon: const Icon(Icons.refresh),
-                        label: Text(
-                          _isGenerating
-                              ? 'Generating…'
-                              : 'Generate new address',
-                        ),
+                      _DetailBalanceRow(
+                        label: 'Version',
+                        amount: '${tx["version"] ?? "—"}',
                       ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Only send ${widget.asset} to this address.',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall,
+                      _DetailBalanceRow(
+                        label: 'Lock time',
+                        amount: '${tx["lockTime"] ?? "—"}',
                       ),
                     ],
                   ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class WalletSettingsScreen extends StatefulWidget {
-  final VoidCallback? backup;
-  final Widget? statistics;
-  const WalletSettingsScreen({
-    super.key,
-    this.backup,
-    this.statistics,
-    required this.backend,
-    required this.walletId,
-    required this.name,
-    required this.asset,
-    required this.watchOnly,
-  });
-
-  final WalletBackend backend;
-  final int walletId;
-  final String name;
-  final String asset;
-  final bool watchOnly;
-
-  @override
-  State<WalletSettingsScreen> createState() => _WalletSettingsScreenState();
-}
-
-enum WalletSettingsResult { updated, deleted }
-
-class _RenameWalletDialog extends StatefulWidget {
-  const _RenameWalletDialog({
-    required this.initialName,
-    this.title = 'Rename wallet',
-  });
-
-  final String initialName;
-  final String title;
-
-  @override
-  State<_RenameWalletDialog> createState() => _RenameWalletDialogState();
-}
-
-class _RenameWalletDialogState extends State<_RenameWalletDialog> {
-  late final TextEditingController _controller = TextEditingController(
-    text: widget.initialName,
-  );
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        decoration: const InputDecoration(labelText: 'Wallet name'),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const GioLabel('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, _controller.text.trim()),
-          child: const GioLabel('Save'),
-        ),
-      ],
-    );
-  }
-}
-
-class _ChangePassphraseInput {
-  const _ChangePassphraseInput(this.oldPassphrase, this.newPassphrase);
-
-  final String oldPassphrase;
-  final String newPassphrase;
-}
-
-class _ChangePassphraseDialog extends StatefulWidget {
-  const _ChangePassphraseDialog();
-
-  @override
-  State<_ChangePassphraseDialog> createState() =>
-      _ChangePassphraseDialogState();
-}
-
-class _ChangePassphraseDialogState extends State<_ChangePassphraseDialog> {
-  final _oldController = TextEditingController();
-  final _newController = TextEditingController();
-  final _confirmController = TextEditingController();
-
-  @override
-  void dispose() {
-    _oldController.dispose();
-    _newController.dispose();
-    _confirmController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Change wallet passphrase'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _oldController,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'Current passphrase'),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _newController,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'New passphrase'),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _confirmController,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'Confirm new passphrase',
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const GioLabel('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            final oldPassword = _oldController.text;
-            final newPassword = _newController.text;
-            if (oldPassword.isEmpty ||
-                newPassword.isEmpty ||
-                newPassword != _confirmController.text) {
-              return;
-            }
-            Navigator.pop(
-              context,
-              _ChangePassphraseInput(oldPassword, newPassword),
-            );
-          },
-          child: const Text('Change'),
-        ),
-      ],
-    );
-  }
-}
-
-class _DeleteWalletInput {
-  const _DeleteWalletInput(this.name, this.passphrase);
-
-  final String name;
-  final String passphrase;
-}
-
-class _DeleteWalletDialog extends StatefulWidget {
-  const _DeleteWalletDialog({
-    required this.walletName,
-    required this.requiresPassphrase,
-  });
-
-  final String walletName;
-  final bool requiresPassphrase;
-
-  @override
-  State<_DeleteWalletDialog> createState() => _DeleteWalletDialogState();
-}
-
-class _DeleteWalletDialogState extends State<_DeleteWalletDialog> {
-  final _nameController = TextEditingController();
-  final _controller = TextEditingController();
-  String? _error;
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Delete wallet'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'This removes the wallet and its data from this app. This cannot be undone.',
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            key: const ValueKey('delete-wallet-name'),
-            controller: _nameController,
-            decoration: const InputDecoration(
-              labelText: 'Type the wallet name to confirm',
-            ),
-          ),
-          if (widget.requiresPassphrase) ...[
-            const SizedBox(height: 12),
-            TextField(
-              key: const ValueKey('delete-wallet-passphrase'),
-              controller: _controller,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Wallet passphrase'),
-            ),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              _error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ],
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const GioLabel('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            if (_nameController.text != widget.walletName) {
-              setState(() => _error = 'Wallet name does not match.');
-              return;
-            }
-            if (widget.requiresPassphrase && _controller.text.isEmpty) {
-              setState(() => _error = 'Wallet passphrase is required.');
-              return;
-            }
-            Navigator.pop(
-              context,
-              _DeleteWalletInput(
-                _nameController.text,
-                widget.requiresPassphrase ? _controller.text : '',
-              ),
-            );
-          },
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.error,
-          ),
-          child: const GioLabel('Delete'),
-        ),
-      ],
-    );
-  }
-}
-
-class _WalletSettingsScreenState extends State<WalletSettingsScreen> {
-  late String _name = widget.name;
-  String? _error;
-  bool _isWorking = false;
-
-  Future<void> _renameWallet() async {
-    final name = await showDialog<String>(
-      context: context,
-      builder: (_) => _RenameWalletDialog(initialName: _name),
-    );
-    if (name == null || name.trim().isEmpty) return;
-    setState(() {
-      _isWorking = true;
-      _error = null;
-    });
-    try {
-      final result = await widget.backend.call('renameWallet', {
-        'walletId': widget.walletId,
-        'name': name.trim(),
-      });
-      if (mounted) {
-        setState(() => _name = result['name'] as String);
-        Navigator.of(context).pop(WalletSettingsResult.updated);
-      }
-    } on Object catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _isWorking = false);
-    }
-  }
-
-  Future<void> _lockWallet() async {
-    setState(() {
-      _isWorking = true;
-      _error = null;
-    });
-    try {
-      await widget.backend.call('lockWallet', {'walletId': widget.walletId});
-      if (mounted) {
-        Navigator.of(context).pop(WalletSettingsResult.updated);
-      }
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() {
-          _error = error.toString();
-          _isWorking = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _changePassphrase() async {
-    final result = await showDialog<_ChangePassphraseInput>(
-      context: context,
-      builder: (_) => const _ChangePassphraseDialog(),
-    );
-    if (result == null) return;
-    setState(() {
-      _isWorking = true;
-      _error = null;
-    });
-    try {
-      await widget.backend.call('changeWalletPassphrase', {
-        'walletId': widget.walletId,
-        'oldPassphrase': result.oldPassphrase,
-        'newPassphrase': result.newPassphrase,
-      });
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Wallet passphrase changed.')),
-      );
-      setState(() => _isWorking = false);
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() {
-          _error = error.toString();
-          _isWorking = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _deleteWallet() async {
-    final confirmation = await showDialog<_DeleteWalletInput>(
-      context: context,
-      builder: (_) => _DeleteWalletDialog(
-        walletName: _name,
-        requiresPassphrase: !widget.watchOnly,
-      ),
-    );
-    if (confirmation == null) return;
-    setState(() {
-      _isWorking = true;
-      _error = null;
-    });
-    try {
-      await widget.backend.call('deleteWallet', {
-        'walletId': widget.walletId,
-        'passphrase': confirmation.passphrase,
-      });
-      if (mounted) {
-        Navigator.of(context).pop(WalletSettingsResult.deleted);
-      }
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() {
-          _error = error.toString();
-          _isWorking = false;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return PageList('Wallet settings', [
-      if (_error != null)
-        Text(
-          _error!,
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
-        ),
-      Group('General', [
-        if (!widget.watchOnly)
-          ListTile(
-            title: const Text('Spending password'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _isWorking ? null : _changePassphrase,
-          ),
-        ListTile(
-          title: const GioLabel('Rename wallet'),
-          subtitle: Text(_name),
-          trailing: const Icon(Icons.edit_outlined),
-          onTap: _isWorking ? null : _renameWallet,
-        ),
-        if (!widget.watchOnly) ...[
-          ListTile(
-            title: const GioLabel('Export wallet seed'),
-            enabled: widget.backup != null,
-            onTap: widget.backup,
-            trailing: const Icon(Icons.chevron_right),
-          ),
-          SessionToggle(
-            'Spend unconfirmed funds',
-            group: widget.walletId.toString(),
-          ),
-          if (widget.asset == 'DCR')
-            SessionToggle(
-              'Allow spending from unmixed account',
-              group: widget.walletId.toString(),
-            ),
-        ],
-        SessionToggle(
-          'Connect to specific peer',
-          group: widget.walletId.toString(),
-        ),
-        if (!widget.watchOnly)
-          OutlinedButton.icon(
-            onPressed: _isWorking ? null : _lockWallet,
-            icon: const Icon(Icons.lock_outline),
-            label: const Text('Lock wallet'),
-          ),
-      ]),
-      Group('Debug', [
-        ListTile(
-          title: const GioLabel('Rescan blockchain'),
-          onTap: PreviewScope.of(context) == null
-              ? null
-              : () => reviewPreview(
-                  context,
-                  'Rescan blockchain',
-                  _name,
-                  action: 'Rescan',
                 ),
-        ),
-        SessionChoice('Set gap limit', const [
-          '20',
-          '50',
-          '100',
-          '200',
-        ], group: widget.walletId.toString()),
-        link(context, 'View log', const LogPage(title: 'Wallet log')),
-        if (widget.statistics != null)
-          link(context, 'View statistics', widget.statistics!),
-      ]),
-      Group('Security tools', [
-        for (final tool in [
-          MessageTool.verify,
-          MessageTool.validate,
-          if (!widget.watchOnly) MessageTool.sign,
-        ])
-          link(
-            context,
-            tool.title,
-            MessagePage(
-              tool,
-              backend: widget.backend,
-              walletId: widget.walletId,
+              ],
             ),
           ),
-      ]),
-      if (!widget.watchOnly)
-        Group('Danger zone', [
-          ListTile(
-            key: const ValueKey('delete-wallet'),
-            onTap: _isWorking ? null : _deleteWallet,
-            textColor: Theme.of(context).colorScheme.error,
-            title: const Text('Delete wallet'),
-            trailing: const Icon(Icons.delete_outline),
-          ),
-        ]),
-    ]);
-  }
+        );
+      },
+    ),
+  );
 }
 
 class _ScreenError extends StatelessWidget {

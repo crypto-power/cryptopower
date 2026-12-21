@@ -36,11 +36,25 @@ func (s *Service) dashboard() object {
 		proposals, err := m.Politeia.GetProposalsRaw(libwallet.ProposalCategoryAll, 0, 3, true, "")
 		if err == nil {
 			for _, p := range proposals {
-				status := map[int32]string{libwallet.ProposalCategoryApproved: "Approved", libwallet.ProposalCategoryRejected: "Rejected", libwallet.ProposalCategoryPre: "In Discussion", libwallet.ProposalCategoryActive: "Voting", libwallet.ProposalCategoryAbandoned: "Abandoned"}[p.Category]
-				rows = append(rows, object{"name": p.Name, "author": p.Username, "version": p.Version, "status": status, "timestamp": p.Timestamp, "yes": p.YesVotes, "no": p.NoVotes, "pass": p.PassPercentage})
+				rows = append(rows, proposalRow(libwallet.Proposal{Proposal: p}))
 			}
 		}
 		out["proposals"] = rows
 	}
 	return out
+}
+
+func proposalRow(p libwallet.Proposal) object {
+	status := map[int32]string{
+		libwallet.ProposalCategoryApproved: "Approved", libwallet.ProposalCategoryRejected: "Rejected",
+		libwallet.ProposalCategoryPre: "In Discussion", libwallet.ProposalCategoryActive: "Voting",
+		libwallet.ProposalCategoryAbandoned: "Abandoned",
+	}[p.Category]
+	return object{
+		"token": p.Token, "name": p.Name, "author": p.Username, "category": p.Category,
+		"active": p.Category == libwallet.ProposalCategoryActive, "version": p.Version,
+		"status": status, "timestamp": p.Timestamp, "published": p.PublishedAt,
+		"yes": p.YesVotes, "no": p.NoVotes, "pass": p.PassPercentage, "comments": p.NumComments,
+		"quorum": p.QuorumPercentage, "eligible": p.EligibleTickets,
+	}
 }
