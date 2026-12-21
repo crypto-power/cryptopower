@@ -50,7 +50,7 @@ void main() {
       Brightness.dark,
     );
   });
-  testWidgets('history filters the loaded rows without a service change', (
+  testWidgets('history searches locally and requests the selected category', (
     tester,
   ) async {
     final backend = FakeWalletBackend();
@@ -70,10 +70,11 @@ void main() {
     await tester.enterText(find.byType(TextField), 'history');
     await tester.pump();
     expect(find.text('History deposit'), findsOneWidget);
+    expect(backend.calls, ['transactions']);
     await tester.tap(find.text('Staking Transactions'));
     await tester.pumpAndSettle();
     expect(find.text('History deposit'), findsNothing);
-    expect(backend.calls, ['transactions']);
+    expect(backend.calls, ['transactions', 'transactions']);
   });
   testWidgets('setup language updates without modifying the wallet', (
     tester,

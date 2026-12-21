@@ -24,6 +24,7 @@ type Asset struct {
 
 	chainParams *chaincfg.Params
 
+	cancelAccountMixerMu    sync.RWMutex
 	cancelAccountMixer      context.CancelFunc `json:"-"`
 	cancelAutoTicketBuyer   context.CancelFunc `json:"-"`
 	cancelAutoTicketBuyerMu sync.RWMutex

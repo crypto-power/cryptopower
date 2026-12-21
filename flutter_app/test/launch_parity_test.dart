@@ -152,11 +152,18 @@ void main() {
       );
       await tap(tester, 'OK');
       await tap(tester, 'Wallets');
-      await tap(tester, 'Decred');
+      // A single wallet is already visible, with no expansion step.
       expect(find.text('Primary'), findsOneWidget);
-      await tap(tester, 'Bitcoin');
-      expect(find.text('Primary'), findsNothing);
       expect(find.text('Add wallet'), findsOneWidget);
+      await tap(tester, 'Primary');
+      expect(find.byTooltip('Switch wallet'), findsNothing);
+      expect(find.text('Unlock wallet'), findsNothing);
+      expect(backend.calls, isNot(contains('unlockWallet')));
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tap(tester, 'Bitcoin');
+      expect(find.text('Primary'), findsOneWidget);
+      expect(find.text('Add wallet'), findsNWidgets(2));
       expect(find.text('Total USD Value'), findsOneWidget);
     },
   );

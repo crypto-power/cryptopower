@@ -81,7 +81,8 @@ class _WalletListState extends State<_WalletList> {
 
       Widget group(String ticker, String label) {
         final wallets = all.values.where((w) => w['asset'] == ticker).toList();
-        final open = expanded == ticker;
+        final single = wallets.length == 1;
+        final open = single || expanded == ticker;
         final total = widget.portfolio.amounts.containsKey(ticker);
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
@@ -90,7 +91,9 @@ class _WalletListState extends State<_WalletList> {
               Card(
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
-                  onTap: () => setState(() => expanded = open ? null : ticker),
+                  onTap: single
+                      ? null
+                      : () => setState(() => expanded = open ? null : ticker),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
@@ -132,12 +135,13 @@ class _WalletListState extends State<_WalletList> {
                               ? _usd(0)
                               : null,
                         ),
-                        const SizedBox(width: 8),
-                        Icon(
-                          open
-                              ? Icons.keyboard_arrow_up
-                              : Icons.keyboard_arrow_down,
-                        ),
+                        if (!single) const SizedBox(width: 8),
+                        if (!single)
+                          Icon(
+                            open
+                                ? Icons.keyboard_arrow_up
+                                : Icons.keyboard_arrow_down,
+                          ),
                       ],
                     ),
                   ),
@@ -150,6 +154,14 @@ class _WalletListState extends State<_WalletList> {
                     child: InkWell(
                       onTap: () async {
                         if (w['id'] == home.walletId) {
+                          if (w['opened'] != true) {
+                            if (!await _ensureOpen(context, home.backend, w) ||
+                                !mounted) {
+                              return;
+                            }
+                            await reload();
+                            if (!mounted) return;
+                          }
                           widget.details();
                         } else {
                           await _openWallet(context, home.backend, w);
@@ -272,21 +284,7 @@ Future<void> _openWallet(
   Map<String, dynamic> wallet, {
   bool showInfo = true,
 }) async {
-  final opened = await Navigator.of(context).push<bool>(
-    MaterialPageRoute<bool>(
-      builder: (_) => WalletUnlockScreen(
-        backend: backend,
-        walletId: wallet['id'] as int,
-        name: wallet['name'] as String? ?? 'Wallet',
-        asset: wallet['asset'] as String? ?? '',
-        watchOnly: wallet['watchOnly'] as bool? ?? false,
-        requiresPassphrase:
-            wallet['watchOnly'] != true &&
-            (wallet['opened'] != true || wallet['locked'] == true),
-      ),
-    ),
-  );
-  if (!context.mounted || opened != true) return;
+  if (!await _ensureOpen(context, backend, wallet) || !context.mounted) return;
   await Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
       builder: (_) => WalletHomeScreen(
@@ -298,4 +296,23 @@ Future<void> _openWallet(
       ),
     ),
   );
+}
+
+Future<bool> _ensureOpen(
+  BuildContext context,
+  WalletBackend backend,
+  Params wallet,
+) async {
+  if (wallet['opened'] == true) return true;
+  try {
+    await backend.call('openWallet', {'walletId': wallet['id']});
+    return true;
+  } on Object catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not open wallet: $e')));
+    }
+    return false;
+  }
 }

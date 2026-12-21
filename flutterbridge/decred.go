@@ -44,6 +44,35 @@ func mixerBalances(accounts []*w.Account, mixed, unmixed int32) object {
 	}
 }
 
+type mixerSummary struct {
+	UnmixedBalance string   `json:"unmixedBalance,omitempty"`
+	Progress       *float64 `json:"progress,omitempty"`
+}
+
+func mixerActive(wallet w.Asset) bool {
+	a, ok := wallet.(*dcr.Asset)
+	return ok && a.IsAccountMixerActive()
+}
+
+// A temporary balance error should not hide a running mixer or prevent
+// loading the rest of the wallet. Never run a readiness scan for Overview.
+func activeMixerSummary(wallet w.Asset) *mixerSummary {
+	a, ok := wallet.(*dcr.Asset)
+	if !ok || !a.IsAccountMixerActive() {
+		return nil
+	}
+	summary := &mixerSummary{}
+	accounts, err := a.GetAccountsRaw()
+	if err != nil || accounts == nil {
+		return summary
+	}
+	b := mixerBalances(accounts.Accounts, a.MixedAccountNumber(), a.UnmixedAccountNumber())
+	summary.UnmixedBalance = b["unmixedBalance"].(string)
+	progress := b["progress"].(float64)
+	summary.Progress = &progress
+	return summary
+}
+
 // Changing the mixed account also changes which funds can be spent. Require
 // a fresh, explicit choice and never swap the existing privacy roles.
 func validateMixerChange(p featureParams, mixed, unmixed int32) error {

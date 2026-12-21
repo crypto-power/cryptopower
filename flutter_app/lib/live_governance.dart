@@ -291,31 +291,37 @@ class _ProposalPageState extends State<_ProposalPage> {
                           Text('${_ago(p["timestamp"])} ago'),
                       ],
                     ),
-                    DropdownButton<int>(
-                      value: id,
-                      isExpanded: true,
-                      items: [
-                        for (final wallet in widget.wallets)
-                          DropdownMenuItem(
-                            value: wallet['id'] as int,
-                            child: Row(
-                              children: [
-                                Image.asset(_assetLogo('DCR'), width: 24),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    wallet['name'],
-                                    overflow: TextOverflow.ellipsis,
+                    if (widget.wallets.length == 1)
+                      Text(
+                        widget.wallets.single['name'],
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    else
+                      DropdownButton<int>(
+                        value: id,
+                        isExpanded: true,
+                        items: [
+                          for (final wallet in widget.wallets)
+                            DropdownMenuItem(
+                              value: wallet['id'] as int,
+                              child: Row(
+                                children: [
+                                  Image.asset(_assetLogo('DCR'), width: 24),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      wallet['name'],
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) setState(() => id = v);
-                      },
-                    ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setState(() => id = v);
+                        },
+                      ),
                     const SizedBox(height: 16),
                     if (total > 0) ...[
                       Row(

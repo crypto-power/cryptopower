@@ -11,6 +11,7 @@ class WalletSettingsScreen extends StatefulWidget {
     this.statistics,
     this.embedded = false,
     this.onResult,
+    this.locked = false,
     required this.backend,
     required this.walletId,
     required this.name,
@@ -23,6 +24,7 @@ class WalletSettingsScreen extends StatefulWidget {
   final String name;
   final String asset;
   final bool watchOnly;
+  final bool locked;
 
   @override
   State<WalletSettingsScreen> createState() => _WalletSettingsScreenState();
@@ -780,7 +782,7 @@ class _WalletSettingsScreenState extends State<WalletSettingsScreen> {
             ready && !rescanning ? () => _peer(true) : null,
             detail: peer,
           ),
-        if (!widget.watchOnly)
+        if (!widget.watchOnly && !widget.locked)
           OutlinedButton.icon(
             onPressed: _isWorking ? null : _lockWallet,
             icon: const Icon(Icons.lock_outline),

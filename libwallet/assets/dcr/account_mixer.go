@@ -166,25 +166,32 @@ func (asset *Asset) StartAccountMixer(walletPassphrase string) error {
 		MixChange:          true,
 	})
 
-	err := asset.UnlockWallet(walletPassphrase)
-	if err != nil {
+	// Publish the active state before returning so the dashboard and
+	// StopAccountMixer cannot race the launch of the worker.
+	asset.cancelAccountMixerMu.Lock()
+	defer asset.cancelAccountMixerMu.Unlock()
+	if asset.cancelAccountMixer != nil {
+		return errors.New("account mixer already running")
+	}
+	if err := asset.UnlockWallet(walletPassphrase); err != nil {
 		return utils.TranslateError(err)
 	}
-
+	ctx, cancel := asset.ShutdownContextWithCancel()
+	asset.cancelAccountMixer = cancel
 	go func() {
+		defer cancel()
 		log.Info("Running account mixer")
 		if asset.accountMixerNotificationListeners != nil {
 			asset.publishAccountMixerStarted(asset.ID)
 		}
 
-		ctx, cancel := asset.ShutdownContextWithCancel()
-		asset.cancelAccountMixer = cancel
-		err = tb.Run(ctx, []byte(walletPassphrase))
-		if err != nil {
+		if err := tb.Run(ctx, []byte(walletPassphrase)); err != nil {
 			log.Errorf("AccountMixer instance errored: %v", err)
 		}
 
+		asset.cancelAccountMixerMu.Lock()
 		asset.cancelAccountMixer = nil
+		asset.cancelAccountMixerMu.Unlock()
 		if asset.accountMixerNotificationListeners != nil {
 			asset.publishAccountMixerEnded(asset.ID)
 		}
@@ -217,12 +224,14 @@ func (asset *Asset) StopAccountMixer() error {
 		return errors.New(utils.ErrNotExist)
 	}
 
+	asset.cancelAccountMixerMu.RLock()
+	defer asset.cancelAccountMixerMu.RUnlock()
 	if asset.cancelAccountMixer == nil {
 		return errors.New(utils.ErrInvalid)
 	}
 
+	// The worker clears the state once shutdown is complete.
 	asset.cancelAccountMixer()
-	asset.cancelAccountMixer = nil
 	return nil
 }
 
@@ -262,6 +271,8 @@ func (asset *Asset) accountHasMixableOutput(accountNumber int32) bool {
 
 // IsAccountMixerActive returns true if account mixer is active
 func (asset *Asset) IsAccountMixerActive() bool {
+	asset.cancelAccountMixerMu.RLock()
+	defer asset.cancelAccountMixerMu.RUnlock()
 	return asset.cancelAccountMixer != nil
 }
 

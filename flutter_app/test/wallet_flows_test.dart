@@ -327,18 +327,9 @@ void main() {
       expect(find.text('Watch-only'), findsNothing);
       await tester.tap(find.text('Primary'));
       await tester.pumpAndSettle();
-      expect(backend.calls.where((c) => c == 'accounts'), hasLength(1));
-      await tester.enterText(
-        find.byKey(const ValueKey('unlock-passphrase')),
-        'test-only',
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Unlock wallet'));
-      await tester.pumpAndSettle();
-      expect(
-        backend.calls,
-        containsAllInOrder(['accounts', 'unlockWallet', 'accounts']),
-      );
+      expect(backend.calls.where((c) => c == 'accounts'), hasLength(2));
+      expect(backend.calls, isNot(contains('unlockWallet')));
+      expect(find.byKey(const ValueKey('unlock-passphrase')), findsNothing);
       expect(tester.widget<TextField>(password).controller!.text, isEmpty);
       expect(tester.widget<TextField>(address).controller!.text, isEmpty);
       expect(feeRate, findsNothing);

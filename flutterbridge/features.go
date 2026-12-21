@@ -256,7 +256,9 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 		height, timestamp = block.Height, block.Timestamp
 	}
 	return object{
-		"syncHeight": height, "blockTimestamp": timestamp, "syncStage": report.stage, "syncCurrent": report.current,
+		"discoveryPasswordRequired": discoveryPasswordRequired(wallet),
+		"mixerActive":               mixerActive(wallet),
+		"syncHeight":                height, "blockTimestamp": timestamp, "syncStage": report.stage, "syncCurrent": report.current,
 		"syncTarget":           target,
 		"network":              s.manager.NetType(),
 		"autoSync":             wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false),
@@ -397,8 +399,9 @@ func (s *Service) feature(req request) (any, error) {
 		case "walletActivity":
 			return s.watch(wallet)
 		case "resumeSync":
+			// Automatic retries must not start an incomplete restore with locked keys.
 			// A delayed lifecycle event must never undo the user's Stop action.
-			if wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false) && !wallet.IsConnectedToNetwork() && !wallet.IsRescanning() {
+			if wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false) && !wallet.IsConnectedToNetwork() && !wallet.IsRescanning() && !discoveryPasswordRequired(wallet) {
 				if err := wallet.SpvSync(); err != nil {
 					return nil, err
 				}

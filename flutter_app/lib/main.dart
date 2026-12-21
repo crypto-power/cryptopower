@@ -1610,7 +1610,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
 
   late Future<Map<String, dynamic>> _overview;
   Section _section = Section.overview;
-  bool _showTradeHistory = false;
+  bool _showTradeHistory = false, _showStakingHistory = false;
   Timer? poll;
   bool polling = false;
   Map<String, dynamic> activity = {};
@@ -1640,7 +1640,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
       _updated = data['updated'] as int? ?? 0;
       _wallets = (data['wallets'] as List? ?? []).cast<Map<String, dynamic>>();
       _proposals = (data['proposals'] as List? ?? [])
-          .cast<Map<String, dynamic>>();
+          .whereType<Map<String, dynamic>>()
+          .where((p) => p['name']?.toString().trim().isNotEmpty == true)
+          .take(3)
+          .toList();
       rates = {
         for (final e in quotes.entries)
           e.key as String: (
@@ -1692,6 +1695,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                   _tab = 'Transactions';
                 } else {
                   _details = false;
+                  _showStakingHistory = false;
                   _section = Section.transactions;
                 }
               });
@@ -1713,6 +1717,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
         var data = await widget.backend.call('walletActivity', params);
         if (!mounted || !foreground || primary != widget.walletId) break;
         if (data['autoSync'] == true &&
+            data['discoveryPasswordRequired'] != true &&
             data['syncing'] != true &&
             data['synced'] != true &&
             data['rescanning'] != true &&
@@ -1726,6 +1731,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
         _showTransactionAlert(previous, data, activeWallet: false);
         if (previous != null &&
             (previous['revision'] != data['revision'] ||
+                previous['mixerActive'] != data['mixerActive'] ||
                 previous['synced'] != data['synced'] ||
                 previous['rescanning'] != data['rescanning'])) {
           refresh = true;
@@ -1752,6 +1758,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
       if (!mounted || widget.walletId != id) return;
       if (!foreground) return;
       if (data['autoSync'] == true &&
+          data['discoveryPasswordRequired'] != true &&
           data['syncing'] != true &&
           data['synced'] != true &&
           data['rescanning'] != true) {
@@ -1773,6 +1780,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
           activity['syncing'] != data['syncing'] ||
           activity['autoSync'] != data['autoSync'] ||
           activity['revision'] != data['revision'] ||
+          activity['mixerActive'] != data['mixerActive'] ||
+          activity['discoveryPasswordRequired'] !=
+              data['discoveryPasswordRequired'] ||
           activity['transactionEvents'] != data['transactionEvents'] ||
           activity['synced'] != data['synced'];
       if (changed ||
@@ -1895,11 +1905,21 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
   Future<void> _setAutoSync(bool enabled, {int? other}) async {
     setState(() => _updatingAutoSync = true);
     try {
-      final overview = await widget.backend.call('setWalletAutoSync', {
-        'walletId': other ?? widget.walletId,
-        'enabled': enabled,
-      });
+      final id = other ?? widget.walletId;
+      final overview = await setWalletSync(
+        context,
+        widget.backend,
+        id,
+        enabled: enabled,
+        name:
+            _wallets.where((w) => w['id'] == id).firstOrNull?['name'] ??
+            (other == null ? widget.name : null),
+      );
       if (!mounted) return;
+      if (overview == null) {
+        setState(() => _updatingAutoSync = false);
+        return;
+      }
       setState(() {
         if (other == null) {
           _overview = Future.value(overview);
@@ -2026,31 +2046,12 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
               (w) => w['opened'] == true && w['watchOnly'] != true,
               orElse: () => current,
             );
-            Future<bool> unlockToSend() async {
-              if (sendWallet['locked'] != true) return true;
-              final unlocked = await Navigator.of(context).push<bool>(
-                MaterialPageRoute<bool>(
-                  builder: (_) => WalletUnlockScreen(
-                    backend: widget.backend,
-                    walletId: sendWallet['id'],
-                    name: sendWallet['name'],
-                    asset: sendWallet['asset'],
-                    requiresPassphrase: true,
-                  ),
-                ),
-              );
-              if (!mounted || unlocked != true) return false;
-              await _refresh();
-              return mounted;
-            }
-
             final sendAction = _DashboardAction(
               asset: 'assets/go_ic_send.png',
               label: 'Send',
               onTap: !canSend
                   ? null
                   : () async {
-                      if (!await unlockToSend() || !context.mounted) return;
                       await showDialog<void>(
                         context: context,
                         barrierDismissible: false,
@@ -2087,7 +2088,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
               ],
             );
             final history = TransactionHistoryScreen(
-              key: ValueKey(activity['revision']),
+              initialStaking: _showStakingHistory,
               wallets: wallets,
               backend: widget.backend,
               walletId: widget.walletId,
@@ -2260,7 +2261,6 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
             ];
             Future<void> selectTab(String name) async {
               if (_broadcasting) return;
-              if (name == 'Send' && !await unlockToSend()) return;
               if (!context.mounted) return;
               if (name == 'Staking' || name == 'StakeShuffle') {
                 await openPage(
@@ -2321,6 +2321,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                 embedded: true,
               ),
               'Settings' => WalletSettingsScreen(
+                locked: lockedWallet,
                 key: ValueKey(widget.walletId),
                 backup: _backup,
                 backend: widget.backend,
@@ -2404,33 +2405,55 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                 Expanded(child: content()),
               ],
             );
-            final mixer = Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    gioImage('ic_mixer', 48),
-                    const GioLabel('Mixer'),
-                    const SizedBox(height: 12),
-                    const LinearProgressIndicator(value: .75),
-                    const Text('75% mixed'),
-                    TextButton(
-                      onPressed: () => openPage(
-                        context,
-                        const AccountMixer(
-                          mixed: '0.75 DCR',
-                          unmixed: '0.25 DCR',
-                          progress: .75,
-                          mixedAccount: 'Mixed',
-                          unmixedAccount: 'Unmixed',
-                        ),
-                      ),
-                      child: const Text('View mixer'),
-                    ),
-                  ],
+            void showTransactions({bool staking = false}) => setState(() {
+              _showStakingHistory = staking;
+              _section = Section.transactions;
+            });
+
+            final mixingWallets =
+                dcrWallets
+                    .where(
+                      (w) =>
+                          w['watchOnly'] != true &&
+                          (preview == null
+                              ? w['mixer'] is Map && w['mixerActive'] != false
+                              : preview.enabled('/Mix')),
+                    )
+                    .toList()
+                  ..sort((a, b) => (a['id'] as int).compareTo(b['id']));
+            final mixers = [
+              for (final w in mixingWallets)
+                _RunningMixer(
+                  wallet: w,
+                  hidden: _hidden,
+                  preview: preview != null,
+                  onTap: () async {
+                    await openPage(
+                      context,
+                      preview == null
+                          ? DecredServicePage(
+                              widget.backend,
+                              w['id'],
+                              'mixer',
+                              history: TransactionHistoryScreen(
+                                backend: widget.backend,
+                                walletId: w['id'],
+                                asset: 'DCR',
+                                activity: WalletActivity.mixed,
+                              ),
+                            )
+                          : const AccountMixer(
+                              mixed: '0.75 DCR',
+                              unmixed: '0.25 DCR',
+                              progress: .75,
+                              mixedAccount: 'Mixed',
+                              unmixedAccount: 'Unmixed',
+                            ),
+                    );
+                    if (mounted) await _refresh();
+                  },
                 ),
-              ),
-            );
+            ];
             final dashboard = Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 940),
@@ -2441,21 +2464,21 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                         ? const EdgeInsets.fromLTRB(16, 5, 16, 0)
                         : const EdgeInsets.fromLTRB(24, 15, 24, 24),
                     children: [
-                      if (dcr && preview?.enabled('/Mix') == true) ...[
-                        if (mobile) ...[
-                          balanceCard,
-                          const SizedBox(height: 16),
-                          mixer,
-                        ] else
-                          Row(
-                            children: [
-                              Expanded(child: balanceCard),
-                              const SizedBox(width: 10),
-                              Expanded(child: mixer),
-                            ],
-                          ),
-                      ] else
+                      if (mixers.isEmpty || mobile) ...[
                         balanceCard,
+                        for (final mixer in mixers) ...[
+                          const SizedBox(height: 12),
+                          mixer,
+                        ],
+                      ] else
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: balanceCard),
+                            const SizedBox(width: 10),
+                            Expanded(child: Column(children: mixers)),
+                          ],
+                        ),
                       const SizedBox(height: 20),
                       GestureDetector(
                         onHorizontalDragEnd: wallets.length < 2
@@ -2467,38 +2490,23 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                         child: syncCard(false),
                       ),
                       const SizedBox(height: 16),
-                      if (!opened || lockedWallet) ...[
-                        const SizedBox(height: 12),
+                      if (!opened)
                         FilledButton.icon(
                           onPressed: () async {
-                            final unlocked = await Navigator.of(context)
-                                .push<bool>(
-                                  MaterialPageRoute<bool>(
-                                    builder: (_) => WalletUnlockScreen(
-                                      backend: widget.backend,
-                                      walletId: widget.walletId,
-                                      name:
-                                          overview['name'] as String? ??
-                                          widget.name,
-                                      asset: widget.asset,
-                                      watchOnly: watchOnly,
-                                      requiresPassphrase:
-                                          !watchOnly &&
-                                          (lockedWallet || !opened),
-                                    ),
-                                  ),
-                                );
-                            if (unlocked == true) _refresh();
+                            if (await _ensureOpen(
+                                  context,
+                                  widget.backend,
+                                  current,
+                                ) &&
+                                mounted) {
+                              await _refresh();
+                            }
                           },
-                          icon: const Icon(Icons.lock_open),
-                          label: Text(
-                            !opened || watchOnly
-                                ? 'Open wallet'
-                                : 'Unlock wallet',
+                          icon: const Icon(
+                            Icons.account_balance_wallet_outlined,
                           ),
+                          label: const Text('Open wallet'),
                         ),
-                      ],
-
                       if (quotes.isNotEmpty)
                         MarketOverview(
                           quotes: quotes,
@@ -2507,14 +2515,44 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                               ? null
                               : _refreshMarket,
                         ),
-                      if (opened)
+                      if (wallets.any((w) => w['opened'] == true))
                         RecentTransactionsCard(
-                          key: ObjectKey(_overview),
+                          key: ValueKey(('recentTransactions', _overview)),
                           backend: widget.backend,
                           wallets: wallets,
-                          onViewAll: () =>
-                              setState(() => _section = Section.transactions),
+                          onViewAll: () => showTransactions(),
                         ),
+                      if (dcrWallets.isNotEmpty)
+                        RecentTransactionsCard(
+                          key: ValueKey(('recentStaking', _overview)),
+                          backend: widget.backend,
+                          wallets: dcrWallets,
+                          staking: true,
+                          onViewAll: () => showTransactions(staking: true),
+                        ),
+                      if (Theme.of(context).platform != TargetPlatform.iOS)
+                        if (preview == null)
+                          RecentTrades(
+                            key: ValueKey(('recentTrades', _overview)),
+                            backend: widget.backend,
+                            onViewAll: _openTradeHistory,
+                          )
+                        else if (preview.orders.isNotEmpty)
+                          Card(
+                            child: Column(
+                              children: [
+                                ListTile(
+                                  title: const GioLabel('Recent Trades'),
+                                  trailing: TextButton(
+                                    onPressed: _openTradeHistory,
+                                    child: const Text('View all'),
+                                  ),
+                                ),
+                                for (final order in preview.orders.take(3))
+                                  orderTile(context, order),
+                              ],
+                            ),
+                          ),
                       if (_proposals.isNotEmpty)
                         _ProposalFeed(
                           _proposals,
@@ -2525,47 +2563,6 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                                   context,
                                   _ProposalPage(widget.backend, p, dcrWallets),
                                 ),
-                        ),
-                      const SizedBox(height: 16),
-                      if (dcr)
-                        Card(
-                          child: ListTile(
-                            title: const GioLabel('Staking Activities'),
-                            trailing: TextButton(
-                              onPressed: () => openPage(
-                                context,
-                                PreviewScope.of(context)?.staking ??
-                                    WalletStaking(
-                                      backend: widget.backend,
-                                      walletId: widget.walletId,
-                                    ),
-                              ),
-                              child: const Text('View all'),
-                            ),
-                          ),
-                        ),
-                      if (Theme.of(context).platform != TargetPlatform.iOS)
-                        Card(
-                          child: Column(
-                            children: [
-                              ListTile(
-                                title: const GioLabel('Recent Trades'),
-                                trailing: TextButton(
-                                  onPressed: _openTradeHistory,
-                                  child: const Text('View all'),
-                                ),
-                              ),
-                              if (preview == null)
-                                RecentTrades(
-                                  key: ObjectKey(_overview),
-                                  backend: widget.backend,
-                                  onViewAll: _openTradeHistory,
-                                )
-                              else
-                                for (final order in preview.orders.take(3))
-                                  orderTile(context, order),
-                            ],
-                          ),
                         ),
                     ],
                   ),
@@ -2620,68 +2617,82 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                           ),
                           const SizedBox(width: 6),
                           Expanded(
-                            child: PopupMenuButton<int>(
-                              enabled: !_broadcasting,
-                              tooltip: 'Switch wallet',
-                              position: PopupMenuPosition.under,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              color: Theme.of(context).colorScheme.surface,
-                              onSelected: (id) async {
-                                if (id == widget.walletId) return;
-                                await _openWallet(
-                                  context,
-                                  widget.backend,
-                                  wallets.firstWhere((w) => w['id'] == id),
-                                );
-                                if (mounted) await _refresh();
-                              },
-                              itemBuilder: (_) => [
-                                for (final item in wallets)
-                                  PopupMenuItem<int>(
-                                    value: item['id'],
+                            child: wallets.length == 1
+                                ? Text(
+                                    walletName,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 18,
+                                    ),
+                                  )
+                                : PopupMenuButton<int>(
+                                    enabled: !_broadcasting,
+                                    tooltip: 'Switch wallet',
+                                    position: PopupMenuPosition.under,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.surface,
+                                    onSelected: (id) async {
+                                      if (id == widget.walletId) return;
+                                      await _openWallet(
+                                        context,
+                                        widget.backend,
+                                        wallets.firstWhere(
+                                          (w) => w['id'] == id,
+                                        ),
+                                      );
+                                      if (mounted) await _refresh();
+                                    },
+                                    itemBuilder: (_) => [
+                                      for (final item in wallets)
+                                        PopupMenuItem<int>(
+                                          value: item['id'],
+                                          child: Row(
+                                            children: [
+                                              Image.asset(
+                                                _assetLogo(item['asset']),
+                                                width: 24,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  item['name'],
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (item['id'] == widget.walletId)
+                                                const Icon(
+                                                  Icons.check,
+                                                  color: _primary,
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
                                     child: Row(
                                       children: [
-                                        Image.asset(
-                                          _assetLogo(item['asset']),
-                                          width: 24,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
+                                        Flexible(
                                           child: Text(
-                                            item['name'],
+                                            walletName,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
                                               fontWeight: FontWeight.bold,
+                                              fontSize: 18,
                                             ),
                                           ),
                                         ),
-                                        if (item['id'] == widget.walletId)
-                                          const Icon(
-                                            Icons.check,
-                                            color: _primary,
-                                          ),
+                                        const Icon(Icons.arrow_drop_down),
                                       ],
                                     ),
                                   ),
-                              ],
-                              child: Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      walletName,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 18,
-                                      ),
-                                    ),
-                                  ),
-                                  const Icon(Icons.arrow_drop_down),
-                                ],
-                              ),
-                            ),
                           ),
                           visibility,
                           ConstrainedBox(
@@ -2737,6 +2748,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
               section: _section,
               select: (item) => setState(() {
                 _showTradeHistory = false;
+                _showStakingHistory = false;
                 _section = item;
               }),
               actions: actions,

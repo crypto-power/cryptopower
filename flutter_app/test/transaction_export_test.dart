@@ -66,6 +66,35 @@ class _History extends FakeWalletBackend {
   }
 }
 
+class _DcrExport extends FakeWalletBackend {
+  final categories = <bool>[];
+  @override
+  Future<Map<String, dynamic>> call(
+    String method, [
+    Map<String, Object?> params = const {},
+  ]) async {
+    if (method != 'transactions' || params['limit'] != 100) {
+      return super.call(method, params);
+    }
+    final staking = params['staking'] == true;
+    categories.add(staking);
+    return {
+      'transactions': [
+        {..._row, 'amount': '0.1 DCR', 'fee': '0.01 DCR'},
+        if (staking)
+          {
+            ..._row,
+            'hash': 'stake',
+            'type': 'Ticket',
+            'amount': '0.2 DCR',
+            'fee': '0.02 DCR',
+          },
+      ],
+      'hasMore': false,
+    };
+  }
+}
+
 void main() {
   late _Chooser picker;
   setUp(() {
@@ -160,6 +189,56 @@ void main() {
       },
     );
   }
+
+  testWidgets('DCR export includes both categories without repeated hashes', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('wallet-history-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/history.csv');
+    picker.path = file.path;
+    final backend = _DcrExport();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TransactionHistoryScreen(
+          backend: backend,
+          walletId: 1,
+          asset: 'DCR',
+          initialStaking: true,
+          wallets: const [
+            {'id': 1, 'name': 'Decred', 'asset': 'DCR', 'opened': true},
+            {'id': 2, 'name': 'Bitcoin', 'asset': 'BTC', 'opened': true},
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Filter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Export transactions'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('history of Decred'), findsOneWidget);
+    await tester.tap(find.text('Export'));
+    await tester.pump();
+    expect(backend.categories, [false, true]);
+    // The picker is a stub, but the desktop file write uses real I/O.
+    final saved = find.text('Saved 2 transactions to CSV.');
+    for (
+      var attempt = 0;
+      attempt < 100 && saved.evaluate().isEmpty;
+      attempt++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(saved, findsOneWidget);
+    final rows = file.readAsLinesSync();
+    expect(rows, hasLength(3));
+    expect(rows[1], contains(',abc,Regular,'));
+    expect(rows[2], contains(',stake,Ticket,'));
+  });
 
   for (final fail in [true, false]) {
     testWidgets(

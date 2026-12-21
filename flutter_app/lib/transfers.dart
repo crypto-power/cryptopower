@@ -256,11 +256,14 @@ abstract class _TransferState<T extends _TransferScreen> extends State<T> {
     final generation = _generation;
     setState(() => _starting = true);
     try {
-      final result = await widget.backend.call('setWalletAutoSync', {
-        'walletId': _walletId,
-        'enabled': true,
-      });
-      if (mounted && generation == _generation) {
+      final result = await setWalletSync(
+        context,
+        widget.backend,
+        _walletId,
+        enabled: true,
+        name: _wallet['name'],
+      );
+      if (mounted && generation == _generation && result != null) {
         setState(() => _updateWallet(result));
       }
     } on Object catch (error) {
@@ -458,24 +461,6 @@ abstract class _TransferState<T extends _TransferScreen> extends State<T> {
                       .where((w) => w['id'] == value)
                       .firstOrNull;
                   if (destination == null) return;
-                  if (_sending && destination['locked'] == true) {
-                    final generation = _generation;
-                    final unlocked = await Navigator.of(context).push<bool>(
-                      MaterialPageRoute(
-                        builder: (_) => WalletUnlockScreen(
-                          backend: widget.backend,
-                          walletId: value,
-                          name: destination['name'],
-                          asset: destination['asset'],
-                        ),
-                      ),
-                    );
-                    if (!mounted ||
-                        generation != _generation ||
-                        unlocked != true) {
-                      return;
-                    }
-                  }
                   _resetForm();
                   _walletId = value;
                   _initWallet();
@@ -560,7 +545,7 @@ abstract class _TransferState<T extends _TransferScreen> extends State<T> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                if (_modal && _wallets.isNotEmpty) _picker(wallet: true),
+                if (_modal && _wallets.length > 1) _picker(wallet: true),
                 if (_loading)
                   const Center(child: CircularProgressIndicator())
                 else if (_accounts.isEmpty)

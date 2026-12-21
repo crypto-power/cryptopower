@@ -3,6 +3,27 @@ import 'gio_settings.dart';
 import 'package:flutter/material.dart';
 import 'backend/wallet_backend.dart';
 
+/// Read-only wallet or account value when there is no other choice.
+class FixedTradeSelection extends StatelessWidget {
+  const FixedTradeSelection(this.label, this.value, {super.key});
+  final String label, value;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        label,
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+      const SizedBox(height: 4),
+      Text(value, style: Theme.of(context).textTheme.bodyLarge),
+    ],
+  );
+}
+
 /// From and To use only open wallets. Changing them never requests a quote,
 /// creates an address or submits an order.
 class ExchangeWallets extends StatefulWidget {
@@ -39,25 +60,33 @@ class _ExchangeWalletsState extends State<ExchangeWallets> {
     ValueChanged<int> select,
   ) => Padding(
     padding: const EdgeInsets.all(12),
-    child: DropdownButtonFormField<int>(
-      key: ValueKey((label, id)),
-      initialValue: id,
-      isExpanded: true,
-      decoration: InputDecoration(labelText: label),
-      items: [
-        for (final w in choices)
-          DropdownMenuItem(
-            value: w.id,
-            child: Text(
-              '${w.name} · ${w.asset}',
-              overflow: TextOverflow.ellipsis,
+    child: choices.length == 1
+        ? Align(
+            alignment: Alignment.centerLeft,
+            child: FixedTradeSelection(
+              label,
+              '${choices.single.name} · ${choices.single.asset}',
             ),
+          )
+        : DropdownButtonFormField<int>(
+            key: ValueKey((label, id)),
+            initialValue: id,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: label),
+            items: [
+              for (final w in choices)
+                DropdownMenuItem(
+                  value: w.id,
+                  child: Text(
+                    '${w.name} · ${w.asset}',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (value) {
+              if (value != null) select(value);
+            },
           ),
-      ],
-      onChanged: (value) {
-        if (value != null) select(value);
-      },
-    ),
   );
   @override
   Widget build(BuildContext context) => FutureBuilder(

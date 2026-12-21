@@ -335,7 +335,12 @@ class _SyncCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 14),
-            if (busy)
+            if (enabled && wallet['discoveryPasswordRequired'] == true)
+              OutlinedButton(
+                onPressed: toggle == null ? null : () => toggle!(true),
+                child: const Text('Resume account discovery'),
+              )
+            else if (busy)
               WalletSyncProgress({...wallet, ...activity}, asset: asset)
             else ...[
               _GoStatusLine(
@@ -691,6 +696,104 @@ class _ProposalFeed extends StatelessWidget {
                 },
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RunningMixer extends StatelessWidget {
+  const _RunningMixer({
+    required this.wallet,
+    required this.hidden,
+    required this.preview,
+    required this.onTap,
+  });
+
+  final Params wallet;
+  final bool hidden, preview;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final data = preview
+        ? const {'unmixedBalance': '0.25 DCR', 'progress': .75}
+        : wallet['mixer'] as Map;
+    final progress = (data['progress'] as num?)?.toDouble().clamp(0.0, 1.0);
+    final colors = Theme.of(context).colorScheme;
+    final balance = data['unmixedBalance'];
+    return Card(
+      key: ValueKey(('runningMixer', wallet['id'])),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  gioImage('ic_mixer', 34),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Mixer running',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 18,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.arrow_forward,
+                    semanticLabel: 'View mixer',
+                    color: colors.onSurfaceVariant,
+                    size: 20,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                "Keep CryptoPower open while mixing.",
+                style: TextStyle(color: colors.onSurfaceVariant),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                wallet['name'],
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              if (balance != null) ...[
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 12,
+                  children: [
+                    Text(
+                      'Unmixed balance',
+                      style: TextStyle(color: colors.onSurfaceVariant),
+                    ),
+                    Text(hidden ? '••••' : balance),
+                  ],
+                ),
+              ],
+              if (progress != null && !hidden) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        semanticsLabel: 'Mixed share of mixer account balances',
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text('${(progress * 100).round()}% mixed'),
+                  ],
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );

@@ -249,6 +249,12 @@ func TestWalletLifecycleProtocol(t *testing.T) {
 	if len(reopenedStatus.Wallets) != 2 {
 		t.Fatalf("wallet data did not survive service restart: %+v", reopenedStatus)
 	}
+	for range 2 {
+		opened := callForResult[walletOverview](t, reopened, "browse", "openWallet", `{"walletId":`+jsonNumber(created.ID)+`}`)
+		if !opened.Opened || !opened.Locked || opened.Total == "" || opened.Mixer != nil {
+			t.Fatal("opening for browsing must leave the spending keys locked and no mixer active")
+		}
+	}
 	reopenedWallet := callForResult[walletOverview](t, reopened, "20", "unlockWallet", `{
 		"walletId":`+jsonNumber(created.ID)+`,
 		"passphrase":"test-only wallet passphrase"

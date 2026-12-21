@@ -187,6 +187,7 @@ void main() {
       'verifySeed',
       'walletOverview',
       'transactions',
+      'transactions',
       'exchangeHistory',
     ]);
   });
@@ -255,6 +256,7 @@ void main() {
       'restoreWallet',
       'walletOverview',
       'transactions',
+      'transactions',
       'exchangeHistory',
     ]);
     expect(find.text('RESTORED DCR'), findsOneWidget);
@@ -287,6 +289,7 @@ void main() {
     expect(backend.calls, [
       'importWatchOnly',
       'walletOverview',
+      'transactions',
       'transactions',
       'exchangeHistory',
     ]);
@@ -330,55 +333,37 @@ void main() {
     expect(find.text('Outputs'), findsOneWidget);
   });
 
-  testWidgets('an existing wallet can be unlocked from the welcome screen', (
-    tester,
-  ) async {
-    final backend = FakeWalletBackend()
-      ..existingWallets = [
-        {
-          'id': 42,
-          'name': 'Saved DCR',
-          'asset': 'DCR',
-          'watchOnly': false,
-          'opened': false,
-          'locked': false,
-        },
-      ];
-    await tester.pumpWidget(_welcomeApp(backend));
-    await tester.pumpAndSettle();
+  testWidgets(
+    'a closed wallet opens for browsing without a spending password',
+    (tester) async {
+      final backend = FakeWalletBackend()
+        ..existingWallets = [
+          {
+            'id': 42,
+            'name': 'Saved DCR',
+            'asset': 'DCR',
+            'watchOnly': false,
+            'opened': false,
+            'locked': false,
+          },
+        ];
+      await tester.pumpWidget(_welcomeApp(backend));
+      await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('Saved DCR'));
-    await tester.tap(find.text('Saved DCR'));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('unlock-passphrase')), findsOneWidget);
-    await tester.enterText(
-      find.byKey(const ValueKey('unlock-passphrase')),
-      'test passphrase',
-    );
-    await tester.pump();
-    expect(
-      tester
-          .widget<TextField>(find.byKey(const ValueKey('unlock-passphrase')))
-          .controller!
-          .text,
-      'test passphrase',
-    );
-    expect(
-      tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'Unlock wallet'),
-          )
-          .onPressed,
-      isNotNull,
-    );
-    await tester.tap(find.widgetWithText(FilledButton, 'Unlock wallet'));
-    await tester.pumpAndSettle();
-
-    expect(backend.calls, contains('unlockWallet'));
-    expect(find.text('SAVED DCR'), findsOneWidget);
-    expect(find.byKey(const ValueKey('wallet-total-balance')), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      await tester.ensureVisible(find.text('Saved DCR'));
+      await tester.tap(find.text('Saved DCR'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('unlock-passphrase')), findsNothing);
+      expect(backend.calls, contains('openWallet'));
+      expect(backend.calls, isNot(contains('unlockWallet')));
+      expect(find.text('SAVED DCR'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('wallet-total-balance')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('wallet dashboard follows Go overview and updates auto-sync', (
     tester,
@@ -403,8 +388,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Dashboard DCR'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Open wallet'));
-    await tester.pumpAndSettle();
+    expect(find.text('Open wallet'), findsNothing);
+    expect(backend.calls, isNot(contains('openWallet')));
+    expect(backend.calls, isNot(contains('unlockWallet')));
 
     expect(find.text('Send'), findsOneWidget);
     expect(find.text('Receive'), findsOneWidget);
@@ -420,49 +406,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('send action unlocks a locked wallet before opening send', (
-    tester,
-  ) async {
-    final backend = FakeWalletBackend()..locked = true;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: WalletHomeScreen(
-          backend: backend,
-          walletId: 42,
-          name: 'Locked DCR',
-          asset: 'DCR',
+  testWidgets(
+    'send opens without unlocking, keeping authorization in the form',
+    (tester) async {
+      final backend = FakeWalletBackend()..locked = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WalletHomeScreen(
+            backend: backend,
+            walletId: 42,
+            name: 'Locked DCR',
+            asset: 'DCR',
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Send'));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('unlock-passphrase')), findsOneWidget);
-
-    await tester.enterText(
-      find.byKey(const ValueKey('unlock-passphrase')),
-      'test passphrase',
-    );
-    await tester.pump();
-    expect(
-      tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'Unlock wallet'),
-          )
-          .onPressed,
-      isNotNull,
-    );
-    await tester.tap(find.widgetWithText(FilledButton, 'Unlock wallet'));
-    await tester.pumpAndSettle();
-
-    expect(
-      backend.calls,
-      containsAllInOrder(['unlockWallet', 'walletOverview', 'accounts']),
-    );
-    expect(find.byKey(const ValueKey('send-address')), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      await tester.tap(find.text('Send'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('unlock-passphrase')), findsNothing);
+      expect(find.byKey(const ValueKey('send-passphrase')), findsOneWidget);
+      expect(find.byKey(const ValueKey('send-wallet')), findsNothing);
+      expect(backend.calls, isNot(contains('unlockWallet')));
+      expect(backend.locked, isTrue);
+      expect(find.byKey(const ValueKey('send-address')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('wallet dashboard hides send for watch-only wallets', (
     tester,
