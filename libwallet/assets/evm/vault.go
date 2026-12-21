@@ -108,7 +108,7 @@ func writeJSON(file string, r any, create bool) error {
 		return closeErr
 	}
 	if create {
-		return os.Link(f.Name(), file)
+		return publishNew(f.Name(), file)
 	}
 	return os.Rename(f.Name(), file)
 }
@@ -166,7 +166,13 @@ func (v Vault) Create(password, phrase string, restore bool) error {
 	if err != nil {
 		return err
 	}
-	if writeJSON(v.File, r, true) != nil {
+	if err := writeJSON(v.File, r, true); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return errors.New("cannot overwrite an EVM account")
+		}
+		if errors.Is(err, os.ErrPermission) {
+			return errors.New("permission denied saving EVM account in app storage")
+		}
 		return errors.New("could not store EVM account")
 	}
 	return nil
