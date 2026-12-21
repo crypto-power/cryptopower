@@ -98,15 +98,21 @@ type activity struct {
 // a different progress update. The iOS task uses 100,000 units per sync.
 type syncReport struct {
 	units, target int32
+	stage         string
+	current       int32
 	remaining     int64
 	updated       time.Time
 }
 
 func (a *activity) report(g *w.GeneralSyncProgress, headers *w.HeadersFetchProgressReport) {
+	a.stageReport(g, headers, "headers", 0, 0)
+}
+
+func (a *activity) stageReport(g *w.GeneralSyncProgress, headers *w.HeadersFetchProgressReport, stage string, current, target int32) {
 	if g == nil {
 		return
 	}
-	r := &syncReport{
+	r := &syncReport{stage: stage, current: current, target: target,
 		units:     min(99, max(0, g.TotalSyncProgress)) * 1000,
 		remaining: max(0, int64(g.TotalTimeRemaining/time.Second)),
 		updated:   time.Now(),
@@ -158,7 +164,7 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 			OnPeerConnectedOrDisconnected: func(int32) { changed() },
 			OnCFiltersFetchProgress: func(r *w.CFiltersFetchProgressReport) {
 				if r != nil {
-					a.report(r.GeneralSyncProgress, nil)
+					a.stageReport(r.GeneralSyncProgress, nil, "filters", r.CurrentCFilterHeight, r.TotalCFiltersToFetch)
 				}
 			},
 			OnHeadersFetchProgress: func(r *w.HeadersFetchProgressReport) {
@@ -168,12 +174,12 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 			},
 			OnHeadersRescanProgress: func(r *w.HeadersRescanProgressReport) {
 				if r != nil {
-					a.report(r.GeneralSyncProgress, nil)
+					a.stageReport(r.GeneralSyncProgress, nil, "rescan", r.CurrentRescanHeight, r.TotalHeadersToScan)
 				}
 			},
 			OnAddressDiscoveryProgress: func(r *w.AddressDiscoveryProgressReport) {
 				if r != nil {
-					a.report(r.GeneralSyncProgress, nil)
+					a.stageReport(r.GeneralSyncProgress, nil, "discovery", 0, 0)
 				}
 			},
 		}, listenerID)
@@ -192,16 +198,15 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 	// Whole percentages can stay at zero for minutes on a long initial
 	// download. Give iOS the actual header counts for continued processing.
 	var height int32
+	var timestamp int64
 	synced, peers := wallet.IsSynced(), wallet.ConnectedPeers()
 	report := a.syncStatus(synced, peers)
 	target := report.target
-	if target > 0 && wallet.IsSyncing() {
-		if block := wallet.GetBestBlock(); block != nil {
-			height = block.Height
-		}
+	if block := wallet.GetBestBlock(); block != nil {
+		height, timestamp = block.Height, block.Timestamp
 	}
 	return object{
-		"syncHeight":           height,
+		"syncHeight": height, "blockTimestamp": timestamp, "syncStage": report.stage, "syncCurrent": report.current,
 		"syncTarget":           target,
 		"network":              s.manager.NetType(),
 		"autoSync":             wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false),
@@ -292,6 +297,19 @@ func (s *Service) feature(req request) (any, error) {
 			s.rateRevision.Add(1)
 		}
 		return result, err
+	case "dashboard":
+		return s.dashboard(), nil
+	case "refreshMarket":
+		if !s.manager.ExchangeRateFetchingEnabled() {
+			return nil, errors.New("exchange rates disabled")
+		}
+		return s.start(func(ctx context.Context) (any, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			s.manager.RateSource.Refresh(true)
+			return object{}, nil
+		})
 	case "rates":
 		rates := object{}
 		if s.manager.ExchangeRateFetchingEnabled() {

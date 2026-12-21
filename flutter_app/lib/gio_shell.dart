@@ -27,10 +27,14 @@ class GioShell extends StatelessWidget {
     required this.body,
     required this.settings,
     required this.actions,
+    this.total,
+    this.visibility,
   });
   final Section section;
   final ValueChanged<Section> select;
   final Widget body, actions;
+  final String? total;
+  final Widget? visibility;
   final VoidCallback settings;
 
   @override
@@ -101,30 +105,84 @@ class GioShell extends StatelessWidget {
       );
     }
 
-    final header = Material(
-      color: Theme.of(context).colorScheme.surface,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        child: Row(
-          children: [
-            if (mobile)
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: FittedBox(fit: BoxFit.scaleDown, child: actions),
+    final header = mobile && section == Section.overview && total != null
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 16, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      'Total USD Value',
+                      style: TextStyle(fontSize: 14),
+                    ),
+                    const SizedBox(width: 6),
+                    const Tooltip(
+                      message:
+                          'Estimated value of opened wallets at current market prices',
+                      child: Icon(Icons.info, size: 15),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: 'Settings',
+                      padding: EdgeInsets.zero,
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      constraints: const BoxConstraints.tightFor(
+                        height: 23,
+                        width: 28,
+                      ),
+                      onPressed: settings,
+                      icon: gioImage(dark ? 'dm_settings' : 'ic_settings', 20),
+                    ),
+                  ],
                 ),
-              )
-            else
-              const Spacer(),
-            IconButton(
-              tooltip: 'Settings',
-              onPressed: settings,
-              icon: gioImage(dark ? 'dm_settings' : 'ic_settings'),
+                SizedBox(
+                  height: 37,
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: FittedBox(
+                          child: Text(
+                            total!,
+                            style: const TextStyle(fontSize: 28, height: 1.2),
+                          ),
+                        ),
+                      ),
+                      ?visibility,
+                    ],
+                  ),
+                ),
+                FittedBox(fit: BoxFit.scaleDown, child: actions),
+              ],
             ),
-          ],
-        ),
-      ),
-    );
+          )
+        : Material(
+            color: Theme.of(context).colorScheme.surface,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Row(
+                children: [
+                  if (mobile)
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FittedBox(fit: BoxFit.scaleDown, child: actions),
+                      ),
+                    )
+                  else
+                    const Spacer(),
+                  IconButton(
+                    tooltip: 'Settings',
+                    onPressed: settings,
+                    icon: gioImage(dark ? 'dm_settings' : 'ic_settings'),
+                  ),
+                ],
+              ),
+            ),
+          );
     final content = Column(
       children: [
         header,

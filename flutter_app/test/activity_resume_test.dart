@@ -15,12 +15,35 @@ class ActivityBackend extends FakeWalletBackend {
     if (method == 'walletOverview') {
       return {...await super.call(method, params), 'activitySupported': true};
     }
-    if (method == 'rates') {
+    if (method == 'dashboard') {
       calls.add(method);
-      return {'DCR': 1.0};
+      return {
+        'quotes': {
+          'DCR': {'price': 1.0, 'change': 2.0},
+        },
+        'wallets': [
+          {
+            'id': 43,
+            'name': 'Second',
+            'asset': 'BTC',
+            'opened': true,
+            'total': '0',
+            'syncing': true,
+            'autoSync': true,
+          },
+        ],
+      };
     }
     if (method == 'walletActivity' || method == 'resumeSync') {
       calls.add(method);
+      if (params['walletId'] == 43) {
+        return {
+          'syncing': true,
+          'syncProgressUnits': 42000,
+          'syncTarget': 100,
+          'syncHeight': 42,
+        };
+      }
       if (method == 'resumeSync') connected = true;
       return {
         'autoSync': enabled,
@@ -38,6 +61,10 @@ void main() {
   testWidgets('react to rate revisions and resume only eligible sync', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(430, 1500);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     final backend = ActivityBackend();
     int count(String method) => backend.calls.where((m) => m == method).length;
     await tester.pumpWidget(
@@ -52,12 +79,19 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(count('resumeSync'), 1);
-    expect(count('rates'), 1);
+    expect(count('dashboard'), 1);
     await tester.pump(const Duration(seconds: 6));
-    expect(count('rates'), 1);
+    expect(count('dashboard'), 1);
     backend.revision++;
     await tester.pump(const Duration(seconds: 3));
-    expect(count('rates'), 2);
+    expect(count('dashboard'), 2);
+    expect(find.text('1 DCR'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.chevron_right).last);
+    await tester.pumpAndSettle();
+    expect(find.text('SECOND'), findsOneWidget);
+    expect(find.text('Step 1/2'), findsOneWidget);
+    expect(find.text('42%'), findsOneWidget);
+    expect(find.text('1 DCR'), findsOneWidget);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     final before = count('walletActivity');
     backend.connected = false;

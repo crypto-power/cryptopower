@@ -1,0 +1,704 @@
+part of 'main.dart';
+
+String _age(int seconds, {bool short = false}) {
+  for (final (unit, label, abbr) in const [
+    (2592000, "month", "Mo"),
+    (604800, "week", "Week"),
+    (86400, 'day', 'Day'),
+    (3600, 'hour', 'Hour'),
+    (60, 'minute', 'Min'),
+    (1, 'second', 'Sec'),
+  ]) {
+    if (seconds >= unit || unit == 1) {
+      final n = seconds ~/ unit;
+      return '$n ${short ? abbr : label}${n == 1 ? '' : 's'}';
+    }
+  }
+  return '';
+}
+
+String _ago(int timestamp) => _age(
+  (DateTime.now().millisecondsSinceEpoch ~/ 1000 - timestamp).clamp(0, 1 << 40),
+);
+
+num? _walletUsd(String balance, String? price) {
+  final value = num.tryParse(balance.split(' ').first.replaceAll(',', ''));
+  if (value == 0) return 0;
+  final rate = num.tryParse(price?.replaceAll(RegExp(r'[^0-9.]'), '') ?? '');
+  return value == null || rate == null ? null : value * rate;
+}
+
+String _usd(num? value) {
+  if (value == null || !value.isFinite) return r'$ --';
+  final parts = value.toStringAsFixed(2).split('.');
+  final dollars = parts.first.replaceAllMapped(
+    RegExp(r'(\d)(?=(\d{3})+$)'),
+    (m) => '${m[1]},',
+  );
+  return '\$$dollars.${parts.last}';
+}
+
+String _assetLogo(String asset) => switch (asset) {
+  'BTC' => 'assets/go_logo_btc.png',
+  'LTC' => 'assets/go_logo_ltc.png',
+  _ => 'assets/logo_dcr_blue.png',
+};
+
+class WalletSyncProgress extends StatelessWidget {
+  const WalletSyncProgress(this.activity, {super.key, this.asset = 'DCR'});
+  final Map<String, dynamic> activity;
+  final String asset;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final units =
+        (activity['syncProgressUnits'] as int? ??
+                (activity['progress'] as int? ?? 0) * 1000)
+            .clamp(0, 99999);
+    final percent = units ~/ 1000;
+    final seconds = activity['syncRemainingSeconds'] as int? ?? 0;
+    final stage = activity['rescanning'] == true
+        ? 'rescan'
+        : activity['syncStage'];
+    final steps = asset == 'DCR' ? 3 : 2;
+    final (step, phase, counter) = switch (stage) {
+      'discovery' => (2, 'Discovering addresses', ''),
+      'rescan' => (steps, 'Rescanning blocks', 'Blocks rescanned'),
+      'filters' => (1, 'Fetching compact filters', 'Filters fetched'),
+      _ => (1, 'Fetching block headers', 'Block header fetched'),
+    };
+    final height =
+        activity['syncHeight'] as int? ?? activity['blockHeight'] as int? ?? 0;
+    final target = activity['syncTarget'] as int? ?? 0;
+    final current = stage == 'filters' || stage == 'rescan'
+        ? activity['syncCurrent'] ?? 0
+        : height;
+    final timestamp = activity['blockTimestamp'] as int? ?? 0;
+    final elapsed = (DateTime.now().millisecondsSinceEpoch ~/ 1000 - timestamp)
+        .clamp(0, 1 << 40);
+    Widget line(String title, String value, {bool heading = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Flexible(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 14,
+                letterSpacing: 0,
+                color: heading ? colors.onSurface : colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontSize: 14, letterSpacing: 0),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  LinearProgressIndicator(
+                    value: units / 100000,
+                    minHeight: 16,
+                    borderRadius: BorderRadius.circular(4),
+                    color: const Color(0xff63bd59),
+                    backgroundColor: colors.outlineVariant,
+                    semanticsLabel: 'Wallet sync',
+                    semanticsValue: '$percent%',
+                  ),
+                  ExcludeSemantics(
+                    child: Text(
+                      '$percent%',
+                      style: const TextStyle(fontSize: 14, height: 1),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 20),
+            const Icon(Icons.sync, size: 21, color: Color(0xff63bd59)),
+          ],
+        ),
+        const SizedBox(height: 22),
+        line('Step $step/$steps', phase, heading: true),
+        line(
+          'Latest block',
+          timestamp > 0 ? '$height (${_age(elapsed)} ago)' : '$height',
+        ),
+        if (counter.isNotEmpty)
+          line(counter, target > 0 ? '$current of $target' : 'Loading...'),
+        line(
+          'Syncing progress',
+          timestamp > 0 ? '${_age(elapsed, short: true)} behind' : 'Loading...',
+        ),
+        line(
+          'Est. sync completion time',
+          seconds > 0 && activity['peers'] != 0
+              ? '${_age(seconds, short: true)} left'
+              : 'Loading...',
+        ),
+      ],
+    );
+  }
+}
+
+class _Pager extends StatelessWidget {
+  const _Pager(this.index, this.count, this.select, {this.overlay = false});
+  final int index, count;
+  final ValueChanged<int> select;
+  final bool overlay;
+  @override
+  Widget build(BuildContext context) {
+    final start = (index - 3).clamp(0, (count - 7).clamp(0, count));
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: overlay ? const Color(0xfffafafa) : const Color(0xffbcbcc1),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            children: [
+              for (int i = start; i < count && i < start + 7; i++)
+                Padding(
+                  padding: EdgeInsets.only(left: i == start ? 0 : 10),
+                  child: GestureDetector(
+                    onTap: () => select(i),
+                    child: Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: i == index
+                            ? (overlay ? Colors.white : _navy)
+                            : Colors.black.withValues(alpha: .2),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Container(
+          decoration: BoxDecoration(
+            color: const Color(0xfffafafa),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            children: [
+              for (final dir in [-1, 1])
+                InkWell(
+                  onTap: () => select((index + dir) % count),
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: Icon(
+                      dir < 0 ? Icons.chevron_left : Icons.chevron_right,
+                      semanticLabel: dir < 0 ? 'Previous' : 'Next',
+                      size: 20,
+                      color: const Color(0xff405875),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SyncCard extends StatelessWidget {
+  const _SyncCard({
+    required this.wallet,
+    required this.activity,
+    required this.toggle,
+    this.open,
+    this.pager,
+    this.backup,
+  });
+  final Map<String, dynamic> wallet, activity;
+  final ValueChanged<bool>? toggle;
+  final VoidCallback? open, backup;
+  final Widget? pager;
+  @override
+  Widget build(BuildContext context) {
+    final asset = wallet['asset'] as String;
+    final colors = Theme.of(context).colorScheme;
+    final peers = activity['peers'] as int? ?? wallet['peers'] as int? ?? 0;
+    final enabled = wallet['autoSync'] == true;
+    final busy =
+        activity['rescanning'] == true ||
+        (wallet['syncing'] == true && wallet['synced'] != true);
+    final online = peers > 0 || busy;
+    final name = Text(
+      (wallet['name'] as String).toUpperCase(),
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        fontWeight: FontWeight.bold,
+        fontSize: 16,
+        letterSpacing: 0,
+      ),
+    );
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 32, 16, 16),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, bounds) => Row(
+                      children: [
+                        if (open != null) ...[
+                          Image.asset(_assetLogo(asset), width: 16, height: 16),
+                          const SizedBox(width: 10),
+                        ],
+                        Flexible(child: name),
+                        if (wallet['watchOnly'] == true)
+                          const Flexible(
+                            child: Text(
+                              '  Watch-only',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          )
+                        else if (wallet['backupNeeded'] == true) ...[
+                          const SizedBox(width: 10),
+                          Image.asset(
+                            'assets/go_ic_alert.png',
+                            width: 18,
+                            height: 18,
+                          ),
+                          const SizedBox(width: 10),
+                          InkWell(
+                            onTap: backup,
+                            child: Container(
+                              constraints: BoxConstraints(
+                                maxWidth: (bounds.maxWidth * .46).clamp(0, 156),
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xffed7047),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Text(
+                                'Wallet backup needed',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  height: 1.28,
+                                  letterSpacing: 0,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                if (open != null) ...[
+                  const SizedBox(width: 6),
+                  InkWell(
+                    onTap: open,
+                    child: Icon(
+                      Icons.arrow_forward,
+                      semanticLabel: 'Wallet info',
+                      size: 20,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(
+                  Icons.circle,
+                  size: 14,
+                  color: online
+                      ? const Color(0xff41bf53)
+                      : colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    online
+                        ? 'Online, connected to $peers ${peers == 1 ? 'peer' : 'peers'}'
+                        : 'Offline, no connected peers.',
+                    style: const TextStyle(fontSize: 14, letterSpacing: 0),
+                  ),
+                ),
+                GioSwitch(value: enabled, onChanged: toggle),
+                const SizedBox(width: 7),
+                const Text('Sync', style: TextStyle(fontSize: 14)),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (busy)
+              WalletSyncProgress({...wallet, ...activity}, asset: asset)
+            else ...[
+              _GoStatusLine(
+                label: 'Latest block',
+                value: '${wallet['blockHeight'] ?? 0}',
+              ),
+              _GoStatusLine(
+                label: 'Syncing progress',
+                value: wallet['synced'] == true ? 'Complete' : 'Not Synced',
+              ),
+            ],
+            if (pager != null) ...[
+              const SizedBox(height: 5),
+              pager!,
+            ] else if (busy)
+              const SizedBox(height: 25),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Portfolio {
+  _Portfolio(
+    List<Map<String, dynamic>> wallets,
+    Map<String, ({String price, String change})> quotes,
+  ) {
+    for (final w in wallets) {
+      if (w['opened'] != true) continue;
+      final symbol = w['asset'] as String;
+      final balance = double.tryParse(
+        (w['total'] as String? ?? '').split(' ').first,
+      );
+      if (balance == null) continue;
+      amounts[symbol] = (amounts[symbol] ?? 0) + balance;
+    }
+    for (final e in amounts.entries) {
+      final price = double.tryParse(
+        quotes[e.key]?.price.replaceAll(RegExp(r'[^0-9.]'), '') ?? '',
+      );
+      values[e.key] = e.value == 0
+          ? 0
+          : price == null
+          ? null
+          : price * e.value;
+    }
+  }
+  final amounts = <String, double>{};
+  final values = <String, double?>{};
+  String get total => values.isEmpty || values.containsValue(null)
+      ? r'$ --'
+      : _usd(values.values.fold<double>(0, (a, b) => a + b!));
+  String amount(String symbol) {
+    final n = amounts[symbol];
+    if (n == null) return 'Locked';
+    return '${n.toStringAsFixed(8).replaceFirst(RegExp(r'\.?0+$'), '')} $symbol';
+  }
+}
+
+class _AssetSlide extends StatelessWidget {
+  const _AssetSlide(this.portfolio, this.symbol, this.select, this.hidden);
+  final _Portfolio portfolio;
+  final String symbol;
+  final ValueChanged<String> select;
+  final bool hidden;
+  @override
+  Widget build(BuildContext context) {
+    final assets = portfolio.amounts.keys.toList();
+    final index = assets.indexOf(symbol);
+    void change(int i) => select(assets[i]);
+    return GestureDetector(
+      onHorizontalDragEnd: assets.length < 2
+          ? null
+          : (d) {
+              if (d.primaryVelocity != 0) {
+                change(
+                  (index + (d.primaryVelocity! < 0 ? 1 : -1)) % assets.length,
+                );
+              }
+            },
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(3),
+        child: SizedBox(
+          height: 198,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.asset(
+                'assets/go_bg_${symbol.toLowerCase()}.png',
+                fit: BoxFit.cover,
+                alignment: Alignment.centerLeft,
+              ),
+              Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: DefaultTextStyle(
+                    style: const TextStyle(
+                      fontFamily: 'Source Sans 3',
+                      color: Colors.white,
+                      fontSize: 16,
+                      letterSpacing: 0,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(switch (symbol) {
+                          'BTC' => 'BITCOIN',
+                          'LTC' => 'LITECOIN',
+                          _ => 'DECRED',
+                        }),
+                        const SizedBox(height: 10),
+                        Image.asset(
+                          symbol == 'DCR'
+                              ? 'assets/go_logo_dcr_slide.png'
+                              : _assetLogo(symbol),
+                          width: 61,
+                          height: 61,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          hidden ? '••••' : portfolio.amount(symbol),
+                          key: const ValueKey('wallet-total-balance'),
+                          style: const TextStyle(fontSize: 19),
+                        ),
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0x33000000),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            hidden ? '••••' : _usd(portfolio.values[symbol]),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (assets.length > 1)
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: 16,
+                  child: _Pager(index, assets.length, change, overlay: true),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProposalFeed extends StatelessWidget {
+  const _ProposalFeed(this.items, this.open);
+  final List<Map<String, dynamic>> items;
+  final VoidCallback open;
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Flexible(
+                  child: Text(
+                    'Recent Proposals',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                ),
+                TextButton(onPressed: open, child: const Text('View All')),
+              ],
+            ),
+            for (final p in items)
+              Builder(
+                builder: (context) {
+                  final y = p['yes'] as int? ?? 0,
+                      n = p['no'] as int? ?? 0,
+                      total = y + n;
+                  final status = p['status'] as String? ?? '';
+                  final stamp = p['timestamp'] as int? ?? 0;
+                  const green = Color(0xff68bd60), red = Color(0xffe47350);
+                  Widget vote(String name, int count, Color color) => Text.rich(
+                    TextSpan(
+                      children: [
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 5),
+                            child: Icon(Icons.circle, color: color, size: 10),
+                          ),
+                        ),
+                        TextSpan(
+                          text: '$name: ',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        TextSpan(
+                          text:
+                              '$count (${(100 * count / total).toStringAsFixed(1)}%)',
+                        ),
+                      ],
+                    ),
+                  );
+                  return InkWell(
+                    onTap: open,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 10),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    p['name'] as String,
+                                    style: const TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${p["author"]}  •  Version ${p["version"]}',
+                                    style: TextStyle(color: c.onSurfaceVariant),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth:
+                                    MediaQuery.sizeOf(context).width * .39,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text.rich(
+                                    TextSpan(
+                                      children: [
+                                        TextSpan(
+                                          text: status,
+                                          style: TextStyle(
+                                            color: status == 'Approved'
+                                                ? green
+                                                : status == 'Rejected'
+                                                ? red
+                                                : c.onSurfaceVariant,
+                                          ),
+                                        ),
+                                        if (stamp > 0 && total > 0)
+                                          TextSpan(
+                                            text: '   •   ${_ago(stamp)} ago',
+                                            style: TextStyle(
+                                              color: c.onSurfaceVariant,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    textAlign: TextAlign.end,
+                                  ),
+                                  if (stamp > 0 && total == 0)
+                                    Text(
+                                      '${_ago(stamp)} ago',
+                                      style: TextStyle(
+                                        color: c.onSurfaceVariant,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (total > 0) ...[
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 12,
+                            children: [
+                              vote('Yes', y, green),
+                              vote('No', n, red),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              LinearProgressIndicator(
+                                value: y / total,
+                                minHeight: 17,
+                                borderRadius: BorderRadius.circular(4),
+                                color: green,
+                                backgroundColor: red,
+                              ),
+                              if ((p['pass'] as int? ?? 0) > 0)
+                                Align(
+                                  alignment: Alignment(
+                                    (p['pass'] as int) / 50 - 1,
+                                    0,
+                                  ),
+                                  child: Container(
+                                    width: 1,
+                                    height: 24,
+                                    color: Colors.grey.shade400,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: Text(
+                              '$total votes',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const Divider(height: 26),
+                      ],
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
