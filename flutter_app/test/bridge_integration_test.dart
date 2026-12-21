@@ -51,6 +51,17 @@ void main() {
           (seed['value'] as String).trim().split(RegExp(r'\s+')),
           hasLength(12),
         );
+        expect(overview['backupNeeded'], isTrue);
+        final verification = await backend.call('verifySeed', {
+          'walletId': wallet['id'],
+          'passphrase': 'integration-only passphrase',
+          'seed': seed['value'],
+        });
+        expect(verification['verified'], isTrue);
+        final after = await backend.call('walletOverview', {
+          'walletId': wallet['id'],
+        });
+        expect(after['backupNeeded'], isFalse);
         expect(overview['name'], 'flutter-integration-test');
         expect(overview['asset'], 'DCR');
         expect(overview['opened'], isTrue);

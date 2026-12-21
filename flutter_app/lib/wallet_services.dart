@@ -349,97 +349,139 @@ class _DecredServiceState extends State<DecredServicePage> {
         : 'Ready to mix';
     return [
       if (configured) ...[
-        Group('Mixer', [
-          valueRow('Status', status),
+        Group('', [
+          SwitchListTile(
+            title: Text(active ? 'Stop mixer' : 'Start mixer'),
+            subtitle: Text(status),
+            value: active,
+            onChanged: busy || (!active && !ready)
+                ? null
+                : (_) => execute(
+                    active ? 'mixerStop' : 'mixerStart',
+                    {},
+                    review: active
+                        ? 'Stop mixing this wallet?'
+                        : 'Start mixing funds from ${name(data["unmixed"])} into ${name(data["mixed"])}?',
+                    password: !active,
+                  ),
+          ),
           valueRow('Balance', data['walletBalance'] ?? '—'),
+          for (final (key, label, color) in const [
+            ('mixed', 'Mixed', Color(0xff26a269)),
+            ('unmixed', 'Unmixed', Color(0xff788799)),
+          ])
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  ColoredBox(
+                    color: color,
+                    child: const SizedBox.square(dimension: 12),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(label),
+                        if (name(data[key]).isNotEmpty &&
+                            name(data[key]) != label)
+                          Text(
+                            name(data[key]),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      data['${key}Balance'] ?? '—',
+                      textAlign: TextAlign.end,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: Row(
               children: [
-                Text(
-                  '${(fraction * 100).floor()}% mixed',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                Expanded(
+                  child: LinearProgressIndicator(
+                    value: fraction,
+                    minHeight: 7,
+                    borderRadius: BorderRadius.circular(4),
+                    color: const Color(0xff26a269),
+                    semanticsLabel: 'Mixed share of mixer account balances',
+                  ),
                 ),
-                const SizedBox(height: 8),
-                LinearProgressIndicator(
-                  value: fraction,
-                  minHeight: 14,
-                  borderRadius: BorderRadius.circular(4),
-                  semanticsLabel: 'Mixed share of mixer account balances',
-                ),
+                const SizedBox(width: 12),
+                Text('${(fraction * 100).floor()}% mixed'),
               ],
             ),
           ),
-          for (final (key, label) in const [
-            ('mixed', 'Mixed'),
-            ('unmixed', 'Unmixed'),
-          ])
-            ListTile(
-              title: Text(label),
-              subtitle: Text(name(data[key])),
-              trailing: Text(
-                data['${key}Balance'] ?? '—',
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
+          if (!watch && data['canReassign'] == true && !active)
+            ExpansionTile(
+              title: const Text('Settings'),
+              children: [
+                ListTile(
+                  onTap: changeMixerAccounts,
+                  title: const Text('Change mixer accounts'),
+                  trailing: const Icon(Icons.chevron_right),
+                ),
+              ],
             ),
         ]),
-        FilledButton(
-          onPressed: !active && !ready
-              ? null
-              : () => execute(
-                  active ? 'mixerStop' : 'mixerStart',
-                  {},
-                  review: active
-                      ? 'Stop mixing this wallet?'
-                      : 'Start mixing funds from ${name(data["unmixed"])} into ${name(data["mixed"])}?',
-                  password: !active,
-                ),
-          child: Text(active ? 'Stop mixer' : 'Start mixer'),
-        ),
-        if (!watch && data['canReassign'] == true && !active)
-          OutlinedButton(
-            onPressed: changeMixerAccounts,
-            child: const Text('Change mixer accounts'),
-          ),
       ] else if (watch)
         const Text('A watch-only wallet cannot mix funds.')
-      else ...[
-        const Text(
-          'Use dedicated accounts for mixed and unmixed funds. Automatic setup creates two new accounts.',
-        ),
-        FilledButton(
-          onPressed: () => execute('mixerSetup', {
-            'name': 'automatic',
-          }, review: 'Create Mixed and Unmixed accounts in this wallet?'),
-          child: const Text('Auto Setup'),
-        ),
-        const Divider(),
-        const Text(
-          'Manual Setup',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        if (accounts.where((a) => a['number'] > 0).length < 2)
-          const Text(
-            'Manual setup requires two accounts in addition to the default account.',
+      else
+        Group('', [
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text(
+              'StakeShuffle uses two dedicated accounts.\n\n• Mixed holds funds for spending.\n\n• Unmixed receives funds for mixing.',
+            ),
           ),
-        selector('Mixed account', account, (v) => account = v),
-        selector('Unmixed account', other, (v) => other = v),
-        const Text(
-          'For previously configured wallets, select the original accounts to preserve privacy.',
-        ),
-        FilledButton(
-          onPressed: account == null || other == null || account == other
-              ? null
-              : () => execute(
-                  'mixerSetup',
-                  {'account': account, 'other': other},
-                  review:
-                      'Mixed account  ${name(account)}\nUnmixed account  ${name(other)}',
+          ListTile(
+            title: const Text('Auto Setup'),
+            subtitle: const Text('Create and configure both accounts.'),
+            trailing: const Icon(Icons.arrow_forward),
+            onTap: () => execute('mixerSetup', {
+              'name': 'automatic',
+            }, review: 'Create Mixed and Unmixed accounts in this wallet?'),
+          ),
+          ExpansionTile(
+            title: const Text('Manual Setup'),
+            subtitle: const Text(
+              'Use existing accounts from a previous setup.',
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [
+              if (accounts.where((a) => a['number'] > 0).length < 2)
+                const Text(
+                  'Manual setup requires two accounts in addition to the default account.',
                 ),
-          child: const Text('Set up'),
-        ),
-      ],
+              selector('Mixed account', account, (v) => account = v),
+              selector('Unmixed account', other, (v) => other = v),
+              const Text(
+                'For previously configured wallets, select the original accounts to preserve privacy.',
+              ),
+              FilledButton(
+                onPressed: account == null || other == null || account == other
+                    ? null
+                    : () => execute(
+                        'mixerSetup',
+                        {'account': account, 'other': other},
+                        review:
+                            'Mixed account  ${name(account)}\nUnmixed account  ${name(other)}',
+                      ),
+                child: const Text('Set up'),
+              ),
+            ],
+          ),
+        ]),
     ];
   }
 
@@ -742,7 +784,11 @@ class _DecredServiceState extends State<DecredServicePage> {
       if (widget.history != null)
         TextButton(
           onPressed: () => openPage(context, widget.history!),
-          child: const Text('Vote transactions'),
+          child: Text(
+            widget.feature == 'mixer'
+                ? 'Mixed transactions'
+                : 'Vote transactions',
+          ),
         ),
       TextButton(
         onPressed: busy ? null : settings,

@@ -16,6 +16,8 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -26,18 +28,27 @@ class MainActivity : FlutterActivity() {
 
     private val alerts by lazy { getSystemService(NotificationManager::class.java) }
     private var alertPermission: MethodChannel.Result? = null
-    private var foreground = false
+    @Volatile private var foreground = false
+    private var syncProgress: SyncProgress? = null
+    private var syncPermissionPending = false
+    private var askedForAlerts = false
+    private var detached = false
 
     private companion object {
         const val transactions = "wallet_transactions"
         const val alertID = 241
         const val permissionRequest = 242
+        const val syncPermissionRequest = 244
     }
 
     override fun onResume() {
         super.onResume()
         foreground = true
         alerts.cancel(alertID)
+        syncProgress?.let {
+            showSync(it)
+            WalletSyncService.repost()
+        }
     }
 
     override fun onPause() {
@@ -58,11 +69,12 @@ class MainActivity : FlutterActivity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            if (alertPermission != null) {
+            if (alertPermission != null || syncPermissionPending) {
                 result.success(false)
                 return
             }
             alertPermission = result
+            askedForAlerts = true
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), permissionRequest)
         } else {
             result.success(alertsAllowed())
@@ -73,6 +85,12 @@ class MainActivity : FlutterActivity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == syncPermissionRequest) syncPermissionPending = false
+        if ((requestCode == syncPermissionRequest || requestCode == permissionRequest) &&
+            grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        ) {
+            WalletSyncService.repost()
+        }
         if (requestCode == permissionRequest) {
             alertPermission?.success(alertsAllowed())
             alertPermission = null
@@ -109,7 +127,51 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private val worker = Executors.newSingleThreadExecutor()
+    private fun showSync(state: SyncProgress?) {
+        if (detached || isFinishing || isDestroyed) return
+        syncProgress = state
+        WalletSyncService.publish(applicationContext, state, foreground)
+        if (state != null && foreground && Build.VERSION.SDK_INT >= 33 &&
+            !askedForAlerts && alertPermission == null &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        ) {
+            askedForAlerts = true
+            syncPermissionPending = true
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), syncPermissionRequest)
+        }
+    }
+
+    // Flutter polls while visible. Continue on the existing serial Go worker
+    // when the route is suspended, without opening another wallet database.
+    private val worker = Executors.newSingleThreadScheduledExecutor()
+    private val sync = SyncTracker()
+    private var backgroundPoll: ScheduledFuture<*>? = null
+
+    private fun publishSync() {
+        val state = sync.progress
+        if (state == null) {
+            backgroundPoll?.cancel(false)
+            backgroundPoll = null
+        } else if (backgroundPoll == null && !worker.isShutdown) {
+            backgroundPoll = worker.scheduleWithFixedDelay({
+                if (!foreground && WalletSyncService.isRunning) service?.let { wallet ->
+                    sync.poll { wallet.call(it) }
+                    publishSync()
+                }
+            }, 3, 3, TimeUnit.SECONDS)
+        }
+        runOnUiThread { showSync(state) }
+    }
+
+    private fun walletCall(payload: String): String {
+        val reply = checkNotNull(service).call(payload)
+        val previous = sync.progress
+        sync.observe(payload, reply)
+        if (sync.progress != previous) publishSync()
+        return reply
+    }
+
     private var service: Service? = null
     private var channel: MethodChannel? = null
 
@@ -141,7 +203,7 @@ class MainActivity : FlutterActivity() {
                                 }
                                 null
                             }
-                            "call" -> checkNotNull(service).call(call.arguments as String)
+                            "call" -> walletCall(call.arguments as String)
                             "close" -> { closeService(); null }
                             else -> { result.notImplemented(); return@execute }
                         }
@@ -155,17 +217,23 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun closeService() {
+        sync.clear()
+        publishSync()
         service?.setTransactionNotifier(null)
         service?.close()
         service = null
     }
 
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {
+        detached = true
+        WalletSyncService.publish(applicationContext, null, false)
         alertPermission?.success(false)
         alertPermission = null
         channel?.setMethodCallHandler(null)
-        worker.execute { closeService() }
-        worker.shutdown()
+        worker.execute {
+            closeService()
+            worker.shutdown()
+        }
         super.cleanUpFlutterEngine(engine)
     }
 }

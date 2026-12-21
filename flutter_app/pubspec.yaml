@@ -64,6 +64,7 @@ flutter:
 
   assets:
     - assets/gio/
+    - assets/wordlists/
     - assets/appicon.png
     - assets/ic_multi_wallet.png
     - assets/ic_cross_platform.png

@@ -1626,6 +1626,26 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
   int _updated = 0;
   List<Map<String, dynamic>> _wallets = [], _proposals = [];
   final _otherActivity = <int, Params>{};
+  // Activity remains available during wallet operations. A running mixer
+  // can therefore be visible before the balance summary can be read.
+  final _mixers = <int, ({int read, Map? summary})>{};
+  int _readNumber = 0;
+  bool _retryOverview = false;
+
+  void _mixerSnapshot(int id, int read, Params wallet) {
+    if (read < (_mixers[id]?.read ?? 0)) return;
+    _mixers[id] = (read: read, summary: wallet['mixer'] as Map?);
+  }
+
+  void _mixerActivity(int id, int read, Params data) {
+    final active = data['mixerActive'];
+    final previous = _mixers[id];
+    if (active is! bool || read < (previous?.read ?? 0)) return;
+    final summary = active ? previous?.summary ?? const {} : null;
+    _mixers[id] = (read: read, summary: summary);
+    if (active != (previous?.summary != null)) setState(() {});
+  }
+
   final _otherRetry = <int, DateTime>{};
   bool _broadcasting = false;
 
@@ -1636,6 +1656,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
 
   Future<void> _dashboardData() async {
     final id = widget.walletId;
+    final read = ++_readNumber;
     final data = await widget.backend.call('dashboard');
     if (!mounted || id != widget.walletId) return;
     final quotes = data['quotes'] as Map? ?? {};
@@ -1646,6 +1667,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
           : data['marketEnabled'] as bool?;
       _marketLoading = data['marketRefreshing'] == true;
       _wallets = (data['wallets'] as List? ?? []).cast<Map<String, dynamic>>();
+      for (final wallet in _wallets) {
+        _mixerSnapshot(wallet['id'] as int, read, wallet);
+      }
       _proposals = (data['proposals'] as List? ?? [])
           .whereType<Map<String, dynamic>>()
           .where((p) => p['name']?.toString().trim().isNotEmpty == true)
@@ -1721,6 +1745,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
       if (!mounted || !foreground || primary != widget.walletId) break;
       try {
         final params = {'walletId': id};
+        final read = ++_readNumber;
         var data = await widget.backend.call('walletActivity', params);
         if (!mounted || !foreground || primary != widget.walletId) break;
         if (data['autoSync'] == true &&
@@ -1734,13 +1759,17 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
           data = await widget.backend.call('resumeSync', params);
         }
         if (!mounted || !foreground || primary != widget.walletId) break;
+        _mixerActivity(id, read, data);
         final previous = _otherActivity[id];
         _showTransactionAlert(previous, data, activeWallet: false);
-        if (previous != null &&
-            (previous['revision'] != data['revision'] ||
-                previous['mixerActive'] != data['mixerActive'] ||
-                previous['synced'] != data['synced'] ||
-                previous['rescanning'] != data['rescanning'])) {
+        if ((previous == null &&
+                data['mixerActive'] == true &&
+                wallet['mixer'] == null) ||
+            previous != null &&
+                (previous['revision'] != data['revision'] ||
+                    previous['mixerActive'] != data['mixerActive'] ||
+                    previous['synced'] != data['synced'] ||
+                    previous['rescanning'] != data['rescanning'])) {
           refresh = true;
         }
         if (previous == null ||
@@ -1761,6 +1790,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
     polling = true;
     final id = widget.walletId;
     try {
+      final read = ++_readNumber;
       var data = await widget.backend.call('walletActivity', {'walletId': id});
       if (!mounted || widget.walletId != id) return;
       if (!foreground) return;
@@ -1782,8 +1812,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
         retryAfter = null;
         retrySeconds = 3;
       }
+      _mixerActivity(id, read, data);
       _showTransactionAlert(activity, data, activeWallet: true);
       final changed =
+          _retryOverview ||
           activity['syncing'] != data['syncing'] ||
           activity['autoSync'] != data['autoSync'] ||
           activity['revision'] != data['revision'] ||
@@ -1802,7 +1834,16 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
           activity['syncRemainingSeconds'] != data['syncRemainingSeconds'] ||
           activity['peers'] != data['peers'] ||
           activity['rescanning'] != data['rescanning']) {
-        final latest = changed ? await _loadOverview() : null;
+        Params? latest;
+        if (changed) {
+          try {
+            latest = await _loadOverview();
+            _retryOverview = false;
+          } on WalletBackendException {
+            // Keep polling the other wallets even when balances are busy.
+            _retryOverview = true;
+          }
+        }
         if (!mounted || widget.walletId != id) return;
         setState(() {
           activity = data;
@@ -1828,7 +1869,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
         }
       }
     } on WalletBackendException {
-      // The next poll retries after a wallet operation.
+      // A failed dashboard fetch must be retried even if activity
+      // revisions were already consumed by this poll.
+      rateRevision = null;
     } finally {
       polling = false;
     }
@@ -1858,6 +1901,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
       _asset = null;
       _cardId = null;
       _otherActivity.clear();
+      _mixers.clear();
+      _retryOverview = false;
       _otherRetry.clear();
       _details = false;
       estimates.value = [];
@@ -1876,9 +1921,13 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
 
   Future<Map<String, dynamic>> _loadOverview({bool resume = false}) async {
     final id = widget.walletId;
+    final read = ++_readNumber;
     final result = await widget.backend.call('walletOverview', {
       'walletId': widget.walletId,
     });
+    if (mounted && widget.walletId == id) {
+      _mixerSnapshot(id, read, result);
+    }
     if (mounted &&
         widget.walletId == id &&
         result['activitySupported'] == true) {
@@ -1896,13 +1945,14 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
   }
 
   Future<void> _refresh() async {
-    final overview = _loadOverview();
-    setState(() {
-      _overview = overview;
-    });
+    final id = widget.walletId;
     try {
-      final data = await overview;
-      if (mounted && data["activitySupported"] == true) await _dashboardData();
+      final data = await _loadOverview();
+      if (!mounted || widget.walletId != id) return;
+      setState(() {
+        _overview = Future.value(data);
+      });
+      if (data["activitySupported"] == true) await _dashboardData();
     } on Object catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1951,38 +2001,17 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
     }
   }
 
-  Future<void> _backup() async {
-    final password = await showDialog<String>(
-      context: context,
-      builder: (_) => const BackupPassword(title: 'View seed phrase'),
+  Future<void> _backup([int? walletId]) async {
+    final nav = Navigator.of(context);
+    await openPage(
+      context,
+      SeedBackupScreen(
+        backend: widget.backend,
+        walletId: walletId ?? widget.walletId,
+        onDone: () => nav.pop(),
+      ),
     );
-    if (!mounted || password == null) return;
-    try {
-      final response = await widget.backend.call('getSeed', {
-        'walletId': widget.walletId,
-        'passphrase': password,
-      });
-      if (!mounted) return;
-      final seed = response['value'] as String;
-      if (seed.trim().isEmpty) throw const FormatException();
-      final nav = Navigator.of(context);
-      await openPage(
-        context,
-        SeedBackupScreen(
-          backend: widget.backend,
-          walletId: widget.walletId,
-          seed: seed,
-          onDone: () => nav.pop(),
-        ),
-      );
-      if (mounted) await _refresh();
-    } on Object {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not retrieve recovery phrase.')),
-        );
-      }
-    }
+    if (mounted) await _refresh();
   }
 
   @override
@@ -2148,9 +2177,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                     : local
                     ? info
                     : () => _openWallet(context, widget.backend, data),
-                backup: local
-                    ? _backup
-                    : () => _openWallet(context, widget.backend, data),
+                backup: () => _backup(other),
                 pager: detail || wallets.length < 2
                     ? null
                     : _Pager(index, wallets.length, selectCard),
@@ -2268,6 +2295,27 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
               'Accounts',
               'Settings',
             ];
+            Widget mixerPage(Params wallet) {
+              final history = TransactionHistoryScreen(
+                backend: widget.backend,
+                walletId: wallet['id'],
+                asset: 'DCR',
+                activity: WalletActivity.mixed,
+              );
+              return preview == null
+                  ? DecredServicePage(
+                      widget.backend,
+                      wallet['id'],
+                      'mixer',
+                      history: history,
+                    )
+                  : MixerIntro(
+                      backend: widget.backend,
+                      walletId: wallet['id'],
+                      history: history,
+                    );
+            }
+
             Future<void> selectTab(String name) async {
               if (_broadcasting) return;
               if (!context.mounted) return;
@@ -2280,16 +2328,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                               backend: widget.backend,
                               walletId: widget.walletId,
                             )
-                      : MixerIntro(
-                          backend: widget.backend,
-                          walletId: widget.walletId,
-                          history: TransactionHistoryScreen(
-                            backend: widget.backend,
-                            walletId: widget.walletId,
-                            asset: widget.asset,
-                            activity: WalletActivity.mixed,
-                          ),
-                        ),
+                      : mixerPage(current),
                 );
                 if (mounted) await _refresh();
                 return;
@@ -2425,7 +2464,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                       (w) =>
                           w['watchOnly'] != true &&
                           (preview == null
-                              ? w['mixer'] is Map && w['mixerActive'] != false
+                              ? _mixers[w['id']]?.summary != null
                               : preview.enabled('/Mix')),
                     )
                     .toList()
@@ -2433,24 +2472,14 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
             final mixers = [
               for (final w in mixingWallets)
                 _RunningMixer(
-                  wallet: w,
+                  wallet: {...w, 'mixer': _mixers[w['id']]?.summary},
                   hidden: _hidden,
                   preview: preview != null,
                   onTap: () async {
                     await openPage(
                       context,
                       preview == null
-                          ? DecredServicePage(
-                              widget.backend,
-                              w['id'],
-                              'mixer',
-                              history: TransactionHistoryScreen(
-                                backend: widget.backend,
-                                walletId: w['id'],
-                                asset: 'DCR',
-                                activity: WalletActivity.mixed,
-                              ),
-                            )
+                          ? mixerPage(w)
                           : const AccountMixer(
                               mixed: '0.75 DCR',
                               unmixed: '0.25 DCR',

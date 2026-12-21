@@ -28,7 +28,9 @@ class _WalletListState extends State<_WalletList> {
 
   Future<void> reload() async {
     if (!mounted) return;
-    setState(() => status = widget.home.backend.call('status'));
+    setState(() {
+      status = widget.home.backend.call('status');
+    });
     await widget.refresh();
   }
 
