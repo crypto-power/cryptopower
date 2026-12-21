@@ -45,7 +45,7 @@ func TestProtectedSession(t *testing.T) {
 	if locked["startupLocked"] != true || len(locked["wallets"].([]any)) != 0 || locked["settings"] != nil {
 		t.Fatal("protected status exposed data")
 	}
-	for _, method := range []string{"accounts", "unlockWallet", "getSeed", "settings", "walletOverview", "walletActivity", "setPreference", "createWallet", "openWallets"} {
+	for _, method := range []string{"accounts", "unlockWallet", "getSeed", "settings", "walletOverview", "walletActivity", "dashboard", "refreshMarket", "setPreference", "createWallet", "openWallets"} {
 		rejected(t, s, method, args)
 	}
 	call(t, s, "6", "openWallets", `{"passphrase":"secret-value"}`)
@@ -53,7 +53,7 @@ func TestProtectedSession(t *testing.T) {
 	if prefs["dark"] != true || prefs["privacy"] != true {
 		t.Fatal("preferences not restored")
 	}
-	for _, method := range []string{"walletActivity", "walletActivity", "staking", "mixer", "governance", "accounts", "exchangeHistory", "rates"} {
+	for _, method := range []string{"walletActivity", "walletActivity", "staking", "mixer", "governance", "accounts", "exchangeHistory", "rates", "dashboard"} {
 		call(t, s, "read", method, args)
 	}
 	rejected(t, s, "mixerSetup", `{"walletId":`+id+`,"account":0,"other":0,"passphrase":"test-only"}`)

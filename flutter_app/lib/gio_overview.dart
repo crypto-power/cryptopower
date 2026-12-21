@@ -3,7 +3,14 @@ import 'package:flutter/material.dart';
 
 /// The overview keeps balances and wallet sync separate from the market feed.
 class MarketOverview extends StatelessWidget {
-  const MarketOverview({super.key, this.quotes = const {}});
+  const MarketOverview({
+    super.key,
+    this.quotes = const {},
+    this.updated,
+    this.refresh,
+  });
+  final String? updated;
+  final VoidCallback? refresh;
   final Map<String, ({String price, String change})> quotes;
   @override
   Widget build(BuildContext context) {
@@ -15,13 +22,44 @@ class MarketOverview extends StatelessWidget {
     ];
     final heading = Text(
       translate(context, 'Market Overview'),
-      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+      style: const TextStyle(fontSize: 18),
     );
     if (compact) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          heading,
+          Row(
+            children: [
+              Expanded(
+                child: FittedBox(
+                  alignment: Alignment.centerLeft,
+                  fit: BoxFit.scaleDown,
+                  child: heading,
+                ),
+              ),
+              if (updated != null)
+                Text(
+                  'Updated $updated ago',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              IconButton(
+                tooltip: 'Refresh prices',
+                onPressed: refresh,
+                icon: const Icon(Icons.refresh, size: 17),
+                padding: EdgeInsets.zero,
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                constraints: const BoxConstraints.tightFor(
+                  width: 30,
+                  height: 26,
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 8),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -47,17 +85,28 @@ class MarketOverview extends StatelessWidget {
                                   height: 48,
                                 ),
                                 const SizedBox(height: 8),
-                                Text('$name  $ticker'),
+                                Text.rich(
+                                  TextSpan(
+                                    text: '$name ',
+                                    style: const TextStyle(fontSize: 16),
+                                    children: [
+                                      TextSpan(
+                                        text: ticker,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Color(0xff8997a5),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                                 const SizedBox(
                                   width: 50,
                                   child: Divider(height: 20),
                                 ),
                                 Text(
                                   quote.price,
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  style: const TextStyle(fontSize: 16),
                                 ),
                                 const SizedBox(height: 8),
                                 DecoratedBox(

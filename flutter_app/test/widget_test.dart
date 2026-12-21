@@ -11,23 +11,29 @@ void main() {
     tester,
   ) async {
     for (final (seconds, peers, estimate) in [
-      (360, 2, '6 min remaining.'),
-      (12, 1, 'less than 1 min remaining.'),
-      (0, 2, 'estimating time…'),
-      (360, 0, 'connecting to peers…'),
+      (360, 2, '6 Mins left'),
+      (12, 1, '12 Secs left'),
+      (0, 2, 'Loading...'),
+      (360, 0, 'Loading...'),
     ]) {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: WalletSyncProgress({
               'syncProgressUnits': 9250,
+              'syncHeight': 100,
+              'syncTarget': 200,
+              'blockTimestamp': 1,
               'peers': peers,
               'syncRemainingSeconds': seconds,
             }),
           ),
         ),
       );
-      expect(find.text('9% completed, $estimate'), findsOneWidget);
+      expect(find.text('9%'), findsOneWidget);
+      expect(find.text('100 of 200'), findsOneWidget);
+      expect(find.text('Step 1/3'), findsOneWidget);
+      expect(find.text(estimate), findsOneWidget);
       expect(
         tester
             .widget<LinearProgressIndicator>(

@@ -136,6 +136,8 @@ void main() {
     await snap('51-statistics');
     await tester.pageBack();
     await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tap('Governance');
     await snap('15-governance');
     await tap('Fetch proposals');

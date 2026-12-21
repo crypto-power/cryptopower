@@ -4,13 +4,12 @@ class _WalletList extends StatefulWidget {
   const _WalletList(this.home, this.overview, this.details);
   final WalletHomeScreen home;
   final Map<String, dynamic> overview;
-  final Widget details;
+  final VoidCallback details;
   @override
   State<_WalletList> createState() => _WalletListState();
 }
 
 class _WalletListState extends State<_WalletList> {
-  bool details = false;
   late Future<Map<String, dynamic>> status = widget.home.backend.call('status');
   void reload() {
     if (mounted) setState(() => status = widget.home.backend.call('status'));
@@ -30,25 +29,6 @@ class _WalletListState extends State<_WalletList> {
       }
       if (!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
-      }
-      if (details) {
-        return PopScope(
-          canPop: false,
-          onPopInvokedWithResult: (popped, result) {
-            if (!popped) setState(() => details = false);
-          },
-          child: Column(
-            children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: BackButton(
-                  onPressed: () => setState(() => details = false),
-                ),
-              ),
-              Expanded(child: widget.details),
-            ],
-          ),
-        );
       }
       final wallets = (snapshot.data!['wallets'] as List).cast<Map>();
       final home = widget.home;
@@ -94,7 +74,7 @@ class _WalletListState extends State<_WalletList> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () async {
                     if (item['id'] == home.walletId) {
-                      setState(() => details = true);
+                      widget.details();
                       return;
                     } else {
                       await _openWallet(
@@ -172,8 +152,9 @@ class _RecentTransactionsState extends State<_RecentTransactions> {
 Future<void> _openWallet(
   BuildContext context,
   WalletBackend backend,
-  Map<String, dynamic> wallet,
-) async {
+  Map<String, dynamic> wallet, {
+  bool showInfo = true,
+}) async {
   final opened = await Navigator.of(context).push<bool>(
     MaterialPageRoute<bool>(
       builder: (_) => WalletUnlockScreen(
@@ -192,6 +173,7 @@ Future<void> _openWallet(
   await Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
       builder: (_) => WalletHomeScreen(
+        showInfo: showInfo,
         backend: backend,
         walletId: wallet['id'] as int,
         name: wallet['name'] as String? ?? 'Wallet',
