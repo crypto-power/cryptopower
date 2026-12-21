@@ -168,7 +168,7 @@ func (s *Service) browseProposals(ctx context.Context) (any, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	s.publicFeed.Store(&rows)
+	s.savePublicFeed(rows)
 	return object{"proposals": rows}, nil
 }
 
@@ -200,4 +200,34 @@ func (s *Service) browseDescription(token string) (any, error) {
 		}
 	}
 	return nil, errors.New("refresh the public proposals list")
+}
+
+// Persist only the public summaries the user chose to browse, never wallet
+// data, proposal files or voting eligibility. Keep them out of Politeia's DB.
+const publicFeedKey = "testnet.publicProposalSummaries.v1"
+
+func (s *Service) savePublicFeed(rows []object) {
+	if b, err := json.Marshal(rows); err == nil {
+		s.manager.SaveAppConfigValue(publicFeedKey, string(b))
+	}
+	s.publicFeed.Store(&rows)
+	s.proposalRevision.Add(1)
+}
+
+func (s *Service) restorePublicFeed() {
+	var encoded string
+	s.manager.ReadAppConfigValue(publicFeedKey, &encoded)
+	var rows []object
+	if encoded == "" || json.Unmarshal([]byte(encoded), &rows) != nil || len(rows) == 0 {
+		return
+	}
+	for _, row := range rows {
+		token, _ := row["token"].(string)
+		name, _ := row["name"].(string)
+		if !recordToken.MatchString(token) || name == "" {
+			return
+		}
+		row["readOnly"], row["active"] = true, false
+	}
+	s.publicFeed.Store(&rows)
 }

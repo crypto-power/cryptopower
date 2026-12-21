@@ -166,13 +166,9 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 		if m.Politeia == nil {
 			return nil, errors.New("proposal service unavailable")
 		}
-		proposals, err := m.Politeia.GetProposalsRaw(libwallet.ProposalCategoryAll, 0, 100, true, p.Name)
+		rows, err := s.proposalRows(100, p.Name)
 		if err != nil {
 			return nil, err
-		}
-		rows := []object{}
-		for _, q := range proposals {
-			rows = append(rows, proposalRow(libwallet.Proposal{Proposal: q}))
 		}
 		agendas, err := m.AllVoteAgendas(true)
 		if err != nil {
@@ -196,12 +192,6 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 				}
 			}
 			keys = append(keys, object{"key": id, "policy": policy})
-		}
-		if m.NetType() == utils.Testnet {
-			rows = []object{}
-			if feed := s.publicFeed.Load(); feed != nil && m.IsHTTPAPIPrivacyModeOff(utils.GovernanceHTTPAPI) {
-				rows = *feed
-			}
 		}
 		return object{"browseOnly": m.NetType() == utils.Testnet, "proposals": rows, "agendas": agendas, "choices": choices, "keys": keys}, nil
 	}
@@ -230,6 +220,7 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 				return object{}, nil
 			}
 			var failures []error
+			defer s.proposalRevision.Add(1)
 			if err := m.Politeia.SyncOnce(ctx); err != nil {
 				failures = append(failures, errors.New("proposal service unavailable"))
 			}
