@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:cryptopower_flutter/main.dart';
+import 'package:cryptopower_flutter/seed_backup.dart';
 import 'package:cryptopower_flutter/wallet_screens.dart';
 import 'package:cryptopower_flutter/gio_features.dart';
 import 'package:cryptopower_flutter/gio_settings.dart';
@@ -319,12 +320,7 @@ void main() {
       '53-watch',
     );
     await show(
-      WalletUnlockScreen(
-        backend: backend,
-        walletId: 42,
-        name: 'Test DCR',
-        asset: 'DCR',
-      ),
+      const BackupPassword(title: 'Resume account discovery for Test DCR'),
       '54-unlock',
     );
     await show(

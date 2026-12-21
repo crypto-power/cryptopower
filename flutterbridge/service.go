@@ -77,22 +77,23 @@ type walletResult struct {
 }
 
 type walletOverview struct {
-	ActivitySupported bool   `json:"activitySupported"`
-	ID                int    `json:"id"`
-	Name              string `json:"name"`
-	Asset             string `json:"asset"`
-	WatchOnly         bool   `json:"watchOnly"`
-	BackupNeeded      bool   `json:"backupNeeded"`
-	Opened            bool   `json:"opened"`
-	Locked            bool   `json:"locked"`
-	AutoSync          bool   `json:"autoSync"`
-	Synced            bool   `json:"synced"`
-	Syncing           bool   `json:"syncing"`
-	Peers             int32  `json:"peers"`
-	BlockHeight       int32  `json:"blockHeight"`
-	Total             string `json:"total"`
-	Spendable         string `json:"spendable"`
-	LockedFunds       string `json:"lockedFunds"`
+	Mixer             *mixerSummary `json:"mixer,omitempty"`
+	ActivitySupported bool          `json:"activitySupported"`
+	ID                int           `json:"id"`
+	Name              string        `json:"name"`
+	Asset             string        `json:"asset"`
+	WatchOnly         bool          `json:"watchOnly"`
+	BackupNeeded      bool          `json:"backupNeeded"`
+	Opened            bool          `json:"opened"`
+	Locked            bool          `json:"locked"`
+	AutoSync          bool          `json:"autoSync"`
+	Synced            bool          `json:"synced"`
+	Syncing           bool          `json:"syncing"`
+	Peers             int32         `json:"peers"`
+	BlockHeight       int32         `json:"blockHeight"`
+	Total             string        `json:"total"`
+	Spendable         string        `json:"spendable"`
+	LockedFunds       string        `json:"lockedFunds"`
 }
 
 type transactionInfo struct {
@@ -282,8 +283,8 @@ func (s *Service) Call(payload string) string {
 		result, err = s.transactions(req.Params)
 	case "transactionDetails":
 		result, err = s.transactionDetails(req.Params)
-	case "unlockWallet":
-		result, err = s.unlockWallet(req.Params)
+	case "openWallet", "unlockWallet":
+		result, err = s.openWallet(req.Params, req.Method == "unlockWallet")
 	case "accounts":
 		result, err = s.accounts(req.Params)
 	case "createAccount":
@@ -343,13 +344,15 @@ func (s *Service) Call(payload string) string {
 	return encodeResponse(response{ID: req.ID, Result: result})
 }
 
-func (s *Service) unlockWallet(params json.RawMessage) (walletOverview, error) {
+// Opening a wallet makes balances and history available after startup
+// authentication. Access to private keys is a separate, explicit operation.
+func (s *Service) openWallet(params json.RawMessage, unlock bool) (walletOverview, error) {
 	var input struct {
 		WalletID   *int   `json:"walletId"`
 		Passphrase string `json:"passphrase"`
 	}
 	if err := json.Unmarshal(params, &input); err != nil {
-		return walletOverview{}, errors.New("invalid unlockWallet parameters")
+		return walletOverview{}, errors.New("invalid wallet opening parameters")
 	}
 	if input.WalletID == nil || *input.WalletID < 0 {
 		return walletOverview{}, errors.New("wallet id is required")
@@ -363,7 +366,7 @@ func (s *Service) unlockWallet(params json.RawMessage) (walletOverview, error) {
 			return walletOverview{}, fmt.Errorf("open wallet: %w", err)
 		}
 	}
-	if isWalletLocked(wallet) {
+	if unlock && isWalletLocked(wallet) {
 		if input.Passphrase == "" {
 			return walletOverview{}, errors.New("wallet passphrase is required")
 		}
@@ -681,6 +684,7 @@ func (s *Service) transactions(params json.RawMessage) (map[string]any, error) {
 		Offset      int32 `json:"offset"`
 		Limit       int32 `json:"limit"`
 		NewestFirst *bool `json:"newestFirst"`
+		Staking     bool  `json:"staking"`
 	}
 	if err := json.Unmarshal(params, &input); err != nil {
 		return nil, errors.New("invalid transactions parameters")
@@ -703,7 +707,15 @@ func (s *Service) transactions(params json.RawMessage) (map[string]any, error) {
 	if input.NewestFirst != nil {
 		newestFirst = *input.NewestFirst
 	}
-	transactions, err := wallet.GetTransactionsRaw(input.Offset, input.Limit, utils.TxFilterAll, newestFirst, "")
+	// TxFilterAll covers regular, mixed and coinbase transactions only.
+	filter := int32(utils.TxFilterAll)
+	if input.Staking {
+		if wallet.GetAssetType() != utils.DCRWalletAsset {
+			return nil, errors.New("staking transactions require a DCR wallet")
+		}
+		filter = utils.TxFilterStaking
+	}
+	transactions, err := wallet.GetTransactionsRaw(input.Offset, input.Limit, filter, newestFirst, "")
 	if err != nil {
 		return nil, fmt.Errorf("get wallet transactions: %w", err)
 	}
@@ -890,6 +902,7 @@ func (s *Service) walletOverviewFor(walletID int) (walletOverview, error) {
 	if err != nil {
 		return walletOverview{}, fmt.Errorf("get wallet balance: %w", err)
 	}
+	overview.Mixer = activeMixerSummary(wallet)
 	overview.Total = balance.Total.String()
 	overview.Spendable = balance.Spendable.String()
 	overview.LockedFunds = balance.Locked.String()
@@ -898,8 +911,9 @@ func (s *Service) walletOverviewFor(walletID int) (walletOverview, error) {
 
 func (s *Service) setWalletAutoSync(params json.RawMessage) (walletOverview, error) {
 	var input struct {
-		WalletID *int  `json:"walletId"`
-		Enabled  *bool `json:"enabled"`
+		WalletID   *int   `json:"walletId"`
+		Enabled    *bool  `json:"enabled"`
+		Passphrase string `json:"passphrase"`
 	}
 	if err := json.Unmarshal(params, &input); err != nil {
 		return walletOverview{}, errors.New("invalid setWalletAutoSync parameters")
@@ -914,8 +928,8 @@ func (s *Service) setWalletAutoSync(params json.RawMessage) (walletOverview, err
 	}
 	if *input.Enabled {
 		if !wallet.IsConnectedToNetwork() {
-			if err := wallet.SpvSync(); err != nil {
-				return walletOverview{}, fmt.Errorf("start wallet sync: %w", err)
+			if err := startManualWalletSync(wallet, input.Passphrase); err != nil {
+				return walletOverview{}, err
 			}
 		}
 	} else if wallet.IsConnectedToNetwork() {

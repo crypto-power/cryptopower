@@ -1,4 +1,5 @@
 import 'package:cryptopower_flutter/backend/wallet_backend.dart';
+import 'package:cryptopower_flutter/exchange_wallets.dart';
 import 'package:cryptopower_flutter/live_trade.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,8 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 class _Backend implements WalletBackend {
   final calls = <String, Map<String, Object?>>{};
   int tier = 1;
+  bool soleWallet = false, multipleAccounts = false;
   bool registered = true, watching = false;
   int overlap = 0;
+  List<String> recentServers = ['godex', 'trocador'];
   Map<String, Object> get market => {
     'base': 'DCR',
     'quote': 'BTC',
@@ -52,18 +55,33 @@ class _Backend implements WalletBackend {
         return {
           'wallets': [
             {'id': 1, 'asset': 'DCR', 'name': 'dex-dcr', 'opened': true},
-            {'id': 2, 'asset': 'BTC', 'name': 'dex-btc', 'opened': true},
+            if (!soleWallet)
+              {'id': 2, 'asset': 'BTC', 'name': 'dex-btc', 'opened': true},
           ],
         };
       case 'accounts':
         return {
           'accounts': [
+            if (soleWallet)
+              {
+                'number': 77,
+                'name': 'receive-only',
+                'canSendReceive': true,
+                'canSend': false,
+              },
             {
               'number': 0,
               'name': 'default',
               'canSendReceive': true,
               'canSend': true,
             },
+            if (multipleAccounts)
+              {
+                'number': 2,
+                'name': 'savings',
+                'canSendReceive': true,
+                'canSend': true,
+              },
           ],
         };
       case 'dexBookClose':
@@ -175,7 +193,7 @@ class _Backend implements WalletBackend {
           'lastSynced': 0,
           'servers': ['godex', 'trocador', 'changenow', 'flypme'],
           'orders': [
-            for (final s in ['godex', 'trocador'])
+            for (final s in recentServers)
               {
                 'id': s,
                 'server': s,
@@ -209,10 +227,18 @@ class _Backend implements WalletBackend {
   }
 }
 
-Future<_Backend> _start(WidgetTester tester, {int tier = 1}) async {
+Future<_Backend> _start(
+  WidgetTester tester, {
+  int tier = 1,
+  bool soleWallet = false,
+  bool multipleAccounts = false,
+}) async {
   await tester.binding.setSurfaceSize(const Size(360, 740));
   addTearDown(() => tester.binding.setSurfaceSize(null));
-  final backend = _Backend()..tier = tier;
+  final backend = _Backend()
+    ..tier = tier
+    ..soleWallet = soleWallet
+    ..multipleAccounts = multipleAccounts;
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(body: LiveTradeTabs(backend: backend)),
@@ -239,6 +265,94 @@ Future<void> _approvalTap(WidgetTester tester, Finder target) async {
 }
 
 void main() {
+  testWidgets(
+    'The sole DEX spending wallet and eligible account need no picker',
+    (tester) async {
+      final backend = await _start(tester, soleWallet: true);
+      await tap(tester, find.byTooltip('DCRDEX settings'));
+      expect(backend.calls['accounts']?['walletId'], 1);
+      expect(find.text('dex-dcr · DCR'), findsOneWidget);
+      expect(find.text('default'), findsOneWidget);
+      expect(find.text('receive-only'), findsNothing);
+      expect(find.byType(DropdownButtonFormField<int>), findsNothing);
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.widgetWithText(OutlinedButton, 'Link wallet'),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      expect(backend.calls.containsKey('dexWallet'), false);
+    },
+  );
+
+  testWidgets(
+    'A fixed DEX wallet still permits choosing another eligible account',
+    (tester) async {
+      final backend = await _start(
+        tester,
+        soleWallet: true,
+        multipleAccounts: true,
+      );
+      await tap(tester, find.byTooltip('DCRDEX settings'));
+      expect(find.byType(DropdownButtonFormField<int>), findsOneWidget);
+      await tap(tester, find.text('default'));
+      expect(find.text('receive-only'), findsNothing);
+      await tap(tester, find.text('savings').last);
+      await _approvalTap(tester, find.text('Link wallet'));
+      expect(
+        find.textContaining('dex-dcr · savings', findRichText: true),
+        findsOneWidget,
+      );
+      await _approvalTap(tester, find.text('Cancel'));
+      expect(backend.calls.containsKey('dexWallet'), false);
+    },
+  );
+
+  testWidgets(
+    'A single open wallet shows the CEX source and explains the missing destination',
+    (tester) async {
+      final backend = await _start(tester, soleWallet: true);
+      await tap(tester, find.text('Centralized Exchange'));
+      expect(find.text('Source: dex-dcr[default]'), findsOneWidget);
+      expect(find.byTooltip('Exchange settings'), findsNothing);
+      expect(find.byTooltip('Swap wallets'), findsNothing);
+      expect(find.textContaining('two different chains'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'DCR'), findsNothing);
+      expect(backend.calls.containsKey('exchangeQuote'), false);
+    },
+  );
+
+  testWidgets(
+    'Manual exchange keeps multiple sources selectable and shows the sole destination directly',
+    (tester) async {
+      final backend = _Backend();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ExchangeWallets(backend: backend),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(DropdownButtonFormField<int>), findsOneWidget);
+      expect(
+        find.widgetWithText(FixedTradeSelection, 'dex-btc · BTC'),
+        findsOneWidget,
+      );
+      await tap(tester, find.text('dex-dcr · DCR'));
+      await tap(tester, find.text('dex-btc · BTC').last);
+      expect(
+        find.widgetWithText(FixedTradeSelection, 'dex-dcr · DCR'),
+        findsOneWidget,
+      );
+      expect(backend.calls.keys, ['status']);
+    },
+  );
+
   testWidgets(
     'The live book uses server quote volume, depth and releases the subscription',
     (tester) async {
@@ -347,6 +461,77 @@ void main() {
       await _approvalTap(tester, find.text('Cancel'));
       expect(backend.calls.containsKey('dexConfirm'), false);
       expect(backend.calls.containsKey('dexBondReview'), false);
+    },
+  );
+
+  testWidgets(
+    'Overview has no trade section while loading, empty, or unavailable',
+    (tester) async {
+      final backend = _Backend()..recentServers = [];
+      Widget overview() => MaterialApp(
+        home: Scaffold(
+          body: RecentTrades(
+            key: UniqueKey(),
+            backend: backend,
+            onViewAll: () {},
+          ),
+        ),
+      );
+      void hidden() {
+        expect(find.byType(Card), findsNothing);
+        expect(find.text('Recent Trades'), findsNothing);
+        expect(find.text('View all'), findsNothing);
+        expect(find.text('No recent trades'), findsNothing);
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+      }
+
+      await tester.pumpWidget(overview());
+      hidden();
+      await tester.pumpAndSettle();
+      hidden();
+      backend.overlap = 1;
+      await tester.pumpWidget(overview());
+      await tester.pumpAndSettle();
+      hidden();
+      expect(backend.calls.keys, ['exchangeHistory']);
+    },
+  );
+
+  testWidgets(
+    'Overview reloads the three newest cached orders after returning',
+    (tester) async {
+      final backend = _Backend()
+        ..recentServers = ['godex', 'trocador', 'changenow', 'flypme'];
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          home: Scaffold(
+            body: RecentTrades(
+              backend: backend,
+              onViewAll: () => navigator.currentState!.push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const Scaffold(body: Text('Order history')),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Card), findsOneWidget);
+      expect(find.text('Recent Trades'), findsOneWidget);
+      expect(find.textContaining('Completed'), findsNWidgets(3));
+      expect(find.textContaining('Flypme'), findsNothing);
+      await tester.tap(find.text('View all'));
+      await tester.pumpAndSettle();
+      expect(find.text('Order history'), findsOneWidget);
+      backend.recentServers = ['flypme'];
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Flypme · Completed'), findsOneWidget);
+      expect(find.textContaining('Godex'), findsNothing);
+      expect(backend.calls.keys, ['exchangeHistory']);
     },
   );
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'seed_backup.dart' show BackupPassword;
 import 'ui_session.dart';
 import 'gio_preferences.dart';
 import 'gio_features.dart';
@@ -13,129 +14,39 @@ import 'package:url_launcher/url_launcher.dart';
 part 'wallet_settings.dart';
 part 'transfers.dart';
 
-class WalletUnlockScreen extends StatefulWidget {
-  const WalletUnlockScreen({
-    super.key,
-    required this.backend,
-    required this.walletId,
-    required this.name,
-    required this.asset,
-    this.watchOnly = false,
-    this.requiresPassphrase = true,
-  });
-
-  final WalletBackend backend;
-  final int walletId;
-  final String name;
-  final String asset;
-  final bool watchOnly;
-  final bool requiresPassphrase;
-
-  @override
-  State<WalletUnlockScreen> createState() => _WalletUnlockScreenState();
-}
-
-class _WalletUnlockScreenState extends State<WalletUnlockScreen> {
-  final _passphraseController = TextEditingController();
-  bool _isSubmitting = false;
-  String? _error;
-
-  @override
-  void dispose() {
-    _passphraseController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _unlock() async {
-    setState(() {
-      _isSubmitting = true;
-      _error = null;
-    });
-    try {
-      await widget.backend.call('unlockWallet', {
-        'walletId': widget.walletId,
-        'passphrase': widget.requiresPassphrase
-            ? _passphraseController.text
-            : '',
-      });
-      if (mounted) Navigator.of(context).pop(true);
-    } on Object catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.toString();
-        _isSubmitting = false;
-      });
+// Normal sync needs only an open wallet. A partially restored DCR wallet
+// needs its private keys once to look for additional accounts. Only a user
+// action may trigger the prompt, never the periodic resume checks.
+Future<Map<String, dynamic>?> setWalletSync(
+  BuildContext context,
+  WalletBackend backend,
+  int walletId, {
+  required bool enabled,
+  String? name,
+}) async {
+  final request = {'walletId': walletId, 'enabled': enabled};
+  try {
+    return await backend.call('setWalletAutoSync', request);
+  } on WalletBackendException catch (error) {
+    if (!enabled || error.message != 'account_discovery_password_required') {
+      rethrow;
     }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.requiresPassphrase ? 'Unlock wallet' : 'Open wallet',
-        ),
-      ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: ListView(
-            padding: const EdgeInsets.all(24),
-            shrinkWrap: true,
-            children: [
-              Text(
-                widget.name,
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 8),
-              Text(widget.asset),
-              if (!widget.watchOnly && widget.requiresPassphrase) ...[
-                const SizedBox(height: 24),
-                TextField(
-                  key: const ValueKey('unlock-passphrase'),
-                  controller: _passphraseController,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  onChanged: (_) => setState(() {}),
-                  onSubmitted: (_) => _isSubmitting ? null : _unlock(),
-                  decoration: const InputDecoration(
-                    labelText: 'Wallet passphrase',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
-              if (_error != null) ...[
-                const SizedBox(height: 16),
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed:
-                    _isSubmitting ||
-                        (widget.requiresPassphrase &&
-                            _passphraseController.text.isEmpty)
-                    ? null
-                    : _unlock,
-                child: _isSubmitting
-                    ? const SizedBox.square(
-                        dimension: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(
-                        widget.requiresPassphrase
-                            ? 'Unlock wallet'
-                            : 'Open wallet',
-                      ),
-              ),
-            ],
-          ),
-        ),
+    if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) {
+      return null;
+    }
+    final password = await showDialog<String>(
+      context: context,
+      builder: (_) => BackupPassword(
+        title: name == null
+            ? 'Resume Decred account discovery'
+            : 'Resume account discovery for $name',
       ),
     );
+    if (!context.mounted || password == null) return null;
+    return backend.call('setWalletAutoSync', {
+      ...request,
+      'passphrase': password,
+    });
   }
 }
 

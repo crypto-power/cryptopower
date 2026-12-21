@@ -75,7 +75,7 @@ class FakeWalletBackend implements WalletBackend {
         'spendable': '0.75000000',
         'lockedFunds': '0.25000000',
       },
-      'unlockWallet' || 'lockWallet' => {
+      'openWallet' || 'unlockWallet' || 'lockWallet' => {
         'id': params['walletId'],
         'name': 'Saved DCR',
         'asset': 'DCR',

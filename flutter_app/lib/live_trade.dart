@@ -328,6 +328,27 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> chooseTradingWallet(int? id) async {
+    final previous = wallet == id ? source : null;
+    wallet = id;
+    accounts = [];
+    source = null;
+    if (id == null) return;
+    accounts = await eligible(id, spending: true);
+    source = accounts.any((a) => a['number'] == previous)
+        ? previous
+        : accounts.firstOrNull?['number'];
+  }
+
+  Future<void> refreshTradingWallet() async {
+    final selected = wallets.length == 1
+        ? wallets.single['id'] as int
+        : wallets.any((w) => w['id'] == wallet)
+        ? wallet
+        : null;
+    await chooseTradingWallet(selected);
+  }
+
   Future<void> load() async {
     if (!mounted) return;
     if (widget.dex) {
@@ -336,6 +357,7 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
       wallets = ((await backend.call('status'))['wallets'] as List)
           .where((w) => w['opened'] == true && w['watchOnly'] != true)
           .toList();
+      if (mounted && data['loggedIn'] == true) await refreshTradingWallet();
     } else {
       data = await _snapshot('exchangeHistory');
       if (!mounted) return;
@@ -394,20 +416,25 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
     int? selected,
     String title,
     ValueChanged<int?> select,
-  ) => DropdownButtonFormField<int>(
-    key: ValueKey((title, selected)),
-    isExpanded: true,
-    decoration: InputDecoration(labelText: title),
-    initialValue: selected,
-    items: [
-      for (final a in rows)
-        DropdownMenuItem(
-          value: a['number'] as int,
-          child: Text(a['name'], overflow: TextOverflow.ellipsis),
-        ),
-    ],
-    onChanged: (v) => setState(() => select(v)),
-  );
+  ) => rows.length < 2
+      ? FixedTradeSelection(
+          title,
+          rows.isEmpty ? 'No eligible accounts' : rows.single['name'],
+        )
+      : DropdownButtonFormField<int>(
+          key: ValueKey((title, selected)),
+          isExpanded: true,
+          decoration: InputDecoration(labelText: title),
+          initialValue: selected,
+          items: [
+            for (final a in rows)
+              DropdownMenuItem(
+                value: a['number'] as int,
+                child: Text(a['name'], overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: (v) => setState(() => select(v)),
+        );
   Widget field(
     String label,
     ValueChanged<String> change, {
@@ -535,6 +562,7 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
       'password': pw,
       if (seed != null) 'seed': seed.trim(),
     });
+    if (mounted && data['loggedIn'] == true) await refreshTradingWallet();
   }
 
   Future<void> linkWallet() async {
@@ -874,24 +902,31 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
         onPressed: () => run(backup),
         child: const Text('Backup DEX seed'),
       ),
-      DropdownButtonFormField<int>(
-        decoration: const InputDecoration(labelText: 'Trading wallet'),
-        initialValue: wallet,
-        items: [
-          for (final w in wallets)
-            DropdownMenuItem(
-              value: w['id'] as int,
-              child: Text("${w['name']} · ${w['asset']}"),
-            ),
-        ],
-        onChanged: (v) => run(() async {
-          wallet = v;
-          accounts = [];
-          source = null;
-          accounts = await eligible(v!, spending: true);
-          source = accounts.firstOrNull?['number'];
-        }),
-      ),
+      if (wallets.length == 1)
+        FixedTradeSelection(
+          'Trading wallet',
+          "${wallets.single['name']} · ${wallets.single['asset']}",
+        )
+      else if (wallets.isEmpty)
+        const Text('Open a spending wallet to link it to DCRDEX.')
+      else
+        DropdownButtonFormField<int>(
+          key: ValueKey(('Trading wallet', wallet)),
+          decoration: const InputDecoration(labelText: 'Trading wallet'),
+          initialValue: wallet,
+          isExpanded: true,
+          items: [
+            for (final w in wallets)
+              DropdownMenuItem(
+                value: w['id'] as int,
+                child: Text(
+                  "${w['name']} · ${w['asset']}",
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: (v) => run(() => chooseTradingWallet(v)),
+        ),
       if (wallet != null)
         accountSelector(accounts, source, 'Trading account', (v) => source = v),
       OutlinedButton(

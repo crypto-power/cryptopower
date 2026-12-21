@@ -28,6 +28,9 @@ class _ExchangeState extends State<_Exchange> {
   List<String> get servers => (parent.data['servers'] as List).cast<String>();
   bool get enabled => parent.data['enabled'] == true;
   bool get ready => from != null && to != null;
+  bool get canChooseSource => sources.length > 1;
+  bool get canChooseDestination =>
+      targets.where((w) => w['asset'] != from?['asset']).length > 1;
   Map<String, Object?> get params => {
     'walletId': from?['id'],
     'account': from?['number'],
@@ -110,23 +113,30 @@ class _ExchangeState extends State<_Exchange> {
             List<Map> list,
             Map? selected,
             ValueChanged<Map?> onSelect,
-          ) => DropdownButtonFormField<Map>(
-            key: ValueKey((title, selected)),
-            isExpanded: true,
-            initialValue: selected,
-            decoration: InputDecoration(labelText: title),
-            items: [
-              for (final a in list)
-                DropdownMenuItem(
-                  value: a,
-                  child: Text(
-                    "${a['name']}[${a['account']}] · ${a['asset']}",
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-            ],
-            onChanged: onSelect,
-          );
+          ) => list.length < 2
+              ? FixedTradeSelection(
+                  title,
+                  selected == null
+                      ? 'No eligible accounts'
+                      : "${selected['name']}[${selected['account']}] · ${selected['asset']}",
+                )
+              : DropdownButtonFormField<Map>(
+                  key: ValueKey((title, selected)),
+                  isExpanded: true,
+                  initialValue: selected,
+                  decoration: InputDecoration(labelText: title),
+                  items: [
+                    for (final a in list)
+                      DropdownMenuItem(
+                        value: a,
+                        child: Text(
+                          "${a['name']}[${a['account']}] · ${a['asset']}",
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: onSelect,
+                );
           return AlertDialog(
             title: const Text('Exchange settings'),
             scrollable: true,
@@ -190,6 +200,7 @@ class _ExchangeState extends State<_Exchange> {
 
   Widget amount(bool source) {
     final w = source ? from : to;
+    final canChoose = source ? canChooseSource : canChooseDestination;
     final n = double.tryParse(input.text.replaceAll(',', '.'));
     final estimate = rate == null || n == null || !n.isFinite || n <= 0
         ? null
@@ -198,7 +209,7 @@ class _ExchangeState extends State<_Exchange> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InkWell(
-          onTap: fetching ? null : accounts,
+          onTap: fetching || !canChoose ? null : accounts,
           child: Padding(
             padding: const EdgeInsets.only(bottom: 6, top: 6),
             child: Text(
@@ -236,18 +247,24 @@ class _ExchangeState extends State<_Exchange> {
             ),
             const SizedBox(width: 10),
             if (w != null)
-              TextButton(
-                onPressed: fetching ? null : accounts,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _coin(w['asset']),
-                    const SizedBox(width: 5),
-                    Text(w['asset']),
-                    const Icon(Icons.expand_more, size: 16),
-                  ],
-                ),
-              ),
+              if (canChoose)
+                TextButton(
+                  onPressed: fetching ? null : accounts,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _coin(w['asset']),
+                      const SizedBox(width: 5),
+                      Text(w['asset']),
+                      const Icon(Icons.expand_more, size: 16),
+                    ],
+                  ),
+                )
+              else ...[
+                _coin(w['asset']),
+                const SizedBox(width: 5),
+                Text(w['asset']),
+              ],
           ],
         ),
       ],
@@ -302,11 +319,12 @@ class _ExchangeState extends State<_Exchange> {
                           },
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Exchange settings',
-                  onPressed: fetching || sources.isEmpty ? null : accounts,
-                  icon: const Icon(Icons.settings_outlined),
-                ),
+                if (canChooseSource || canChooseDestination)
+                  IconButton(
+                    tooltip: 'Exchange settings',
+                    onPressed: fetching || sources.isEmpty ? null : accounts,
+                    icon: const Icon(Icons.settings_outlined),
+                  ),
               ],
             ),
             Row(
@@ -362,15 +380,14 @@ class _ExchangeState extends State<_Exchange> {
                 'Open eligible accounts on two different chains to exchange.',
               ),
             amount(true),
-            Center(
-              child: IconButton.filledTonal(
-                tooltip: 'Swap wallets',
-                icon: const Icon(Icons.swap_vert),
-                onPressed: !ready || fetching || !sources.contains(to)
-                    ? null
-                    : () => updatePair(to!, from!),
+            if (ready && sources.contains(to))
+              Center(
+                child: IconButton.filledTonal(
+                  tooltip: 'Swap wallets',
+                  icon: const Icon(Icons.swap_vert),
+                  onPressed: fetching ? null : () => updatePair(to!, from!),
+                ),
               ),
-            ),
             amount(false),
             _gap,
             if (fetching) const LinearProgressIndicator(),
@@ -468,33 +485,58 @@ class RecentTrades extends StatefulWidget {
 }
 
 class _RecentTradesState extends State<RecentTrades> {
-  late final _history = widget.backend.call('exchangeHistory');
+  Future<Map<String, dynamic>>? _history;
+  bool _visible = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The dashboard remounts after switching tabs. A pushed trade screen
+    // leaves it mounted, so reread the local cache when that route closes.
+    final visible = ModalRoute.isCurrentOf(context) ?? true;
+    if (visible && !_visible) _history = widget.backend.call('exchangeHistory');
+    _visible = visible;
+  }
+
+  @override
+  void didUpdateWidget(RecentTrades oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_visible && oldWidget.backend != widget.backend) {
+      _history = widget.backend.call('exchangeHistory');
+    }
+  }
 
   @override
   Widget build(BuildContext context) => FutureBuilder(
     future: _history,
     builder: (context, snapshot) {
-      if (snapshot.hasError) {
-        return const Center(child: Text('Trade history unavailable'));
+      if (snapshot.connectionState != ConnectionState.done ||
+          !snapshot.hasData) {
+        return const SizedBox.shrink();
       }
-      if (!snapshot.hasData) return const LinearProgressIndicator();
-      final orders = (snapshot.data?['orders'] as List? ?? []).cast<Map>();
-      if (orders.isEmpty) {
-        return const Padding(
-          padding: EdgeInsets.all(16),
-          child: Center(child: Text('No recent trades')),
-        );
-      }
-      return Column(
-        children: [
-          for (final order in orders.take(3))
+      final orders = (snapshot.data?['orders'] as List? ?? [])
+          .whereType<Map>()
+          .take(3);
+      if (orders.isEmpty) return const SizedBox.shrink();
+      return Card(
+        child: Column(
+          children: [
             ListTile(
-              leading: _coin(order['from']),
-              title: Text(_orderAmounts(order)),
-              subtitle: Text(_orderStatus(order)),
-              onTap: widget.onViewAll,
+              title: const GioLabel('Recent Trades'),
+              trailing: TextButton(
+                onPressed: widget.onViewAll,
+                child: const Text('View all'),
+              ),
             ),
-        ],
+            for (final order in orders)
+              ListTile(
+                leading: _coin(order['from']),
+                title: Text(_orderAmounts(order)),
+                subtitle: Text(_orderStatus(order)),
+                onTap: widget.onViewAll,
+              ),
+          ],
+        ),
       );
     },
   );

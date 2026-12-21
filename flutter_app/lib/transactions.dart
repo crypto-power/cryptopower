@@ -48,12 +48,14 @@ Future<({List<_Transaction> rows, bool more})> _transactionPage(
   required int offset,
   required int limit,
   required bool newest,
+  required bool staking,
 }) async {
   final response = await backend.call('transactions', {
     'walletId': wallet['id'],
     'offset': offset,
     'limit': limit,
     'newestFirst': newest,
+    if (staking) 'staking': true,
   });
   final rows = [
     for (final tx in response['transactions'] as List)
@@ -85,7 +87,10 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   final _rows = <_Transaction>[];
   final _nextOffset = <int, int>{};
   String _search = '';
-  late bool _staking = widget.initialStaking;
+  bool get _startsOnStaking => widget.activity == null
+      ? widget.initialStaking
+      : _stakingTypes.contains(widget.activity);
+  late bool _staking = _startsOnStaking;
   bool _newestFirst = true, _loading = false, _starting = false;
   int _revision = 0;
   int? _walletId;
@@ -104,6 +109,10 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             (_global || wallet['id'] == widget.walletId))
           wallet,
   ];
+
+  List<Map<String, dynamic>> get _categoryWallets => _staking
+      ? _wallets.where((wallet) => wallet['asset'] == 'DCR').toList()
+      : _wallets;
 
   bool _matches(_Transaction tx) {
     if (_walletId != null && tx['walletId'] != _walletId) return false;
@@ -125,16 +134,28 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   @override
   void initState() {
     super.initState();
+    if (_staking && _categoryWallets.isEmpty && widget.activity == null) {
+      _staking = false;
+    }
     _load(refresh: true);
   }
 
   @override
   void didUpdateWidget(TransactionHistoryScreen old) {
     super.didUpdateWidget(old);
-    if (widget.backend != old.backend ||
+    final categoryChanged =
+        widget.initialStaking != old.initialStaking ||
+        widget.activity != old.activity;
+    if (categoryChanged ||
+        widget.backend != old.backend ||
         widget.walletId != old.walletId ||
+        widget.asset != old.asset ||
         _walletRevision(widget.wallets) != _walletRevision(old.wallets)) {
-      if (!_wallets.any((w) => w['id'] == _walletId)) _walletId = null;
+      if (categoryChanged) _staking = _startsOnStaking;
+      if (_staking && _categoryWallets.isEmpty && widget.activity == null) {
+        _staking = false;
+      }
+      if (!_categoryWallets.any((w) => w['id'] == _walletId)) _walletId = null;
       _load(refresh: true);
     }
   }
@@ -142,7 +163,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   Future<void> _load({bool refresh = false}) async {
     if (_loading && !refresh) return;
     final revision = ++_revision;
-    final wallets = _wallets;
+    final wallets = _categoryWallets;
     setState(() {
       _loading = true;
       _error = null;
@@ -169,6 +190,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
           offset: offset,
           limit: _limit,
           newest: _newestFirst,
+          staking: _staking,
         );
         if (!mounted || revision != _revision) return;
         _rows.addAll(page.rows);
@@ -196,10 +218,13 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   Future<void> _startSync() async {
     setState(() => _starting = true);
     try {
-      await widget.backend.call('setWalletAutoSync', {
-        'walletId': widget.walletId,
-        'enabled': true,
-      });
+      await setWalletSync(
+        context,
+        widget.backend,
+        widget.walletId,
+        enabled: true,
+        name: _wallets.firstOrNull?['name'],
+      );
     } on Object catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -215,13 +240,13 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
   Future<void> _export() async {
     if (_exporting) return;
-    final wallets = _wallets
+    final wallets = _categoryWallets
         .where((wallet) => _walletId == null || wallet['id'] == _walletId)
         .toList();
     if (wallets.isEmpty) return;
     final scope = wallets.length == 1
         ? wallets.first['name'] ?? wallets.first['asset']
-        : 'all ${wallets.length} open wallets';
+        : 'all ${wallets.length} open ${_staking ? 'DCR ' : ''}wallets';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -256,27 +281,34 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     try {
       final csv = TransactionCsv();
       for (final wallet in wallets) {
-        final seen = <String>{};
-        while (true) {
-          final page = await _transactionPage(
-            widget.backend,
-            wallet,
-            offset: seen.length,
-            limit: 100,
-            newest: true,
-          );
-          if (!mounted) return;
-          for (final tx in page.rows) {
-            if (!seen.add(tx['hash'] as String)) {
-              // A new transaction can shift the next page during export.
-              notify('Transaction history changed. Please export again.');
-              return;
+        final regular = <String>{};
+        for (final staking in [false, if (wallet['asset'] == 'DCR') true]) {
+          final seen = staking ? <String>{} : regular;
+          while (true) {
+            final page = await _transactionPage(
+              widget.backend,
+              wallet,
+              offset: seen.length,
+              limit: 100,
+              newest: true,
+              staking: staking,
+            );
+            if (!mounted) return;
+            for (final tx in page.rows) {
+              final hash = tx['hash'] as String;
+              if (!seen.add(hash)) {
+                // A new transaction can shift the next page during export.
+                notify('Transaction history changed. Please export again.');
+                return;
+              }
+              // Older backends can return the same rows for both filters.
+              if (!staking || !regular.contains(hash)) csv.add(tx);
             }
-            csv.add(tx);
+            if (!page.more) break;
           }
-          if (!page.more) break;
         }
       }
+
       if (csv.count == 0) {
         notify('No transactions to export.');
       } else if (await csv.save()) {
@@ -294,7 +326,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   Widget _walletPicker(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final all = {'id': -1, 'name': 'All Wallets'};
-    final wallets = [all, ..._wallets];
+    final wallets = [all, ..._categoryWallets];
     final selected = _walletId ?? -1;
     Widget label(Map<String, dynamic> wallet, {bool menu = false}) => Row(
       children: [
@@ -324,10 +356,6 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
         constraints: BoxConstraints.tightFor(width: constraints.maxWidth),
         onSelected: (id) => setState(() {
           _walletId = id < 0 ? null : id;
-          if (!_wallets.any((w) => w['id'] == id && w['asset'] == 'DCR') &&
-              id >= 0) {
-            _staking = false;
-          }
         }),
         itemBuilder: (context) => [
           for (final wallet in wallets)
@@ -434,17 +462,17 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                         ])
                           Expanded(
                             child: InkWell(
-                              onTap: () => setState(() {
+                              onTap: () {
+                                if (_staking == staking) return;
                                 _staking = staking;
-                                if (staking &&
-                                    !_wallets.any(
-                                      (w) =>
-                                          w['id'] == _walletId &&
-                                          w['asset'] == 'DCR',
-                                    )) {
+                                _direction = null;
+                                if (!_categoryWallets.any(
+                                  (w) => w['id'] == _walletId,
+                                )) {
                                   _walletId = null;
                                 }
-                              }),
+                                _load(refresh: true);
+                              },
                               child: Container(
                                 alignment: Alignment.center,
                                 padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
@@ -477,7 +505,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      if (_global)
+                      if (_global && _categoryWallets.length > 1)
                         Expanded(child: _walletPicker(context))
                       else
                         Expanded(
@@ -569,7 +597,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
 String _walletRevision(List<Map<String, dynamic>> wallets) => [
   for (final w in wallets)
-    '${w["id"]}/${w["opened"]}/${w["synced"]}/${w["revision"]}',
+    '${w["id"]}/${w["asset"]}/${w["name"]}/${w["opened"]}/${w["synced"]}/${w["revision"]}/${w["transactionEvents"]}',
 ].join(',');
 
 class RecentTransactionsCard extends StatefulWidget {
@@ -578,10 +606,13 @@ class RecentTransactionsCard extends StatefulWidget {
     required this.backend,
     required this.wallets,
     required this.onViewAll,
+    this.staking = false,
   });
   final WalletBackend backend;
   final List<Map<String, dynamic>> wallets;
   final VoidCallback onViewAll;
+  final bool staking;
+
   @override
   State<RecentTransactionsCard> createState() => _RecentTransactionsCardState();
 }
@@ -593,72 +624,89 @@ class _RecentTransactionsCardState extends State<RecentTransactionsCard> {
   void didUpdateWidget(RecentTransactionsCard old) {
     super.didUpdateWidget(old);
     if (widget.backend != old.backend ||
+        widget.staking != old.staking ||
         _walletRevision(widget.wallets) != _walletRevision(old.wallets)) {
       _recent = _load();
     }
   }
 
   Future<List<_Transaction>> _load() async {
+    final staking = widget.staking;
+    final backend = widget.backend;
+    Future<List<_Transaction>> read(Map<String, dynamic> wallet) async {
+      try {
+        final page = await _transactionPage(
+          backend,
+          wallet,
+          offset: 0,
+          limit: staking ? 6 : 3,
+          newest: true,
+          staking: staking,
+        );
+        return page.rows;
+      } on WalletBackendException {
+        // A wallet may close between the dashboard snapshot and this read.
+        // Other wallets can still have valid activity.
+        return const [];
+      }
+    }
+
     final pages = await Future.wait([
       for (final wallet in widget.wallets)
-        if (wallet['opened'] != false)
-          _transactionPage(
-            widget.backend,
-            wallet,
-            offset: 0,
-            limit: 3,
-            newest: true,
-          ),
+        if (wallet['opened'] != false && (!staking || wallet['asset'] == 'DCR'))
+          read(wallet),
     ]);
-    final rows = pages.expand((page) => page.rows).toList()
-      ..sort(_compareTransactions);
+    final rows = pages.expand((page) => page).where((tx) {
+      if (!staking) return !_isStakingTransaction(tx);
+      // Gio samples the latest six staking transactions, then omits votes
+      // from the overview. The full staking history still includes votes.
+      final type = tx['type']?.toString().toLowerCase();
+      return WalletActivity.tickets.types.contains(type) ||
+          WalletActivity.revocations.types.contains(type);
+    }).toList()..sort(_compareTransactions);
     return rows.take(3).toList();
   }
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: Column(
-        children: [
-          Row(
+  Widget build(BuildContext context) => FutureBuilder<List<_Transaction>>(
+    future: _recent,
+    builder: (context, snapshot) {
+      final rows = snapshot.data;
+      if (snapshot.connectionState != ConnectionState.done ||
+          rows == null ||
+          rows.isEmpty) {
+        return const SizedBox.shrink();
+      }
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: Column(
             children: [
-              const Expanded(
-                child: Text(
-                  'Recent transactions',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 18),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.staking
+                          ? 'Staking Activities'
+                          : 'Recent transactions',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 18,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: widget.onViewAll,
+                    child: const Text('View All'),
+                  ),
+                ],
               ),
-              TextButton(
-                onPressed: widget.onViewAll,
-                child: const Text('View All'),
-              ),
+              ..._transactionTiles(widget.backend, rows),
             ],
           ),
-          FutureBuilder<List<_Transaction>>(
-            future: _recent,
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return TextButton(
-                  onPressed: () => setState(() => _recent = _load()),
-                  child: const Text('Could not load transactions. Try again'),
-                );
-              }
-              if (!snapshot.hasData) return const LinearProgressIndicator();
-              if (snapshot.data!.isEmpty) {
-                return const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text('No transactions'),
-                );
-              }
-              return Column(
-                children: _transactionTiles(widget.backend, snapshot.data!),
-              );
-            },
-          ),
-        ],
-      ),
-    ),
+        ),
+      );
+    },
   );
 }
 

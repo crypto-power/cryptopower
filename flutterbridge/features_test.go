@@ -45,7 +45,7 @@ func TestProtectedSession(t *testing.T) {
 	if locked["startupLocked"] != true || len(locked["wallets"].([]any)) != 0 || locked["settings"] != nil {
 		t.Fatal("protected status exposed data")
 	}
-	for _, method := range []string{"accounts", "unlockWallet", "getSeed", "settings", "walletOverview", "walletActivity", "dashboard", "refreshMarket", "setPreference", "createWallet", "openWallets"} {
+	for _, method := range []string{"accounts", "openWallet", "unlockWallet", "getSeed", "settings", "walletOverview", "walletActivity", "dashboard", "refreshMarket", "setPreference", "createWallet", "openWallets"} {
 		rejected(t, s, method, args)
 	}
 	call(t, s, "6", "openWallets", `{"passphrase":"secret-value"}`)
