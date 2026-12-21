@@ -24,6 +24,7 @@ func TestGioWalletUpgrade(t *testing.T) {
 	}
 	const pass = "fixture-only"
 	ids := map[int]string{}
+	accountKeys := map[int]string{}
 	var address string
 	dir := filepath.Base(m.RootDir())
 	func() {
@@ -34,6 +35,11 @@ func TestGioWalletUpgrade(t *testing.T) {
 				t.Fatal(name, e)
 			}
 			ids[a.GetWalletID()] = name
+			key, err := a.GetExtendedPubKey(0)
+			if err != nil || key == "" {
+				t.Fatal("missing source account", name)
+			}
+			accountKeys[a.GetWalletID()] = key
 			if name == "DCR" {
 				address, e = a.CurrentAddress(0)
 				if e != nil || address == "" {
@@ -71,6 +77,10 @@ func TestGioWalletUpgrade(t *testing.T) {
 					t.Fatal("wallet identity changed", name)
 				}
 				call(t, s, "accounts", "accounts", p)
+				key, err := s.manager.WalletWithID(id).GetExtendedPubKey(0)
+				if err != nil || key != accountKeys[id] {
+					t.Fatal("account identity changed", name)
+				}
 				if name == "DCR" && callForResult[object](t, s, "addr", "receiveAddress", p)["address"] != address {
 					t.Fatal("address changed")
 				}

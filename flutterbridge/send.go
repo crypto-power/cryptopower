@@ -5,6 +5,7 @@ import (
 	"github.com/crypto-power/cryptopower/libwallet/assets/dcr"
 	"github.com/crypto-power/cryptopower/libwallet/assets/ltc"
 
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,6 +46,9 @@ func (s *Service) sendPrepare(raw json.RawMessage) (object, error) {
 	}
 	if a.IsWatchingOnlyWallet() || !accountCanSendReceive(a, *p.AccountNumber) {
 		return nil, errors.New("unavailable spending account")
+	}
+	if !a.IsSynced() || a.ConnectedPeers() < 1 {
+		return nil, errors.New("wait for wallet sync and a peer connection before sending")
 	}
 	if len(p.Recipients) > 63 || p.SendMax && (len(p.Recipients) > 0 || len(p.Inputs) > 0) {
 		return nil, errors.New("send max requires one destination and automatic coin selection")
@@ -133,6 +137,9 @@ func (s *Service) sendBroadcast(raw json.RawMessage) (map[string]string, error) 
 	if a.IsWatchingOnlyWallet() || d.author == nil || author(a) != d.author {
 		return nil, errors.New("wallet transaction changed")
 	}
+	if !a.IsSynced() || a.ConnectedPeers() < 1 {
+		return nil, errors.New("connection or sync lost, review the transaction again")
+	}
 	fee, e := a.EstimateFeeAndSize()
 	if e != nil {
 		return nil, e
@@ -142,7 +149,19 @@ func (s *Service) sendBroadcast(raw json.RawMessage) (map[string]string, error) 
 	}
 	hash, e := a.Broadcast(p.Passphrase, strings.TrimSpace(p.Label))
 	if e != nil {
+		// Decred returns a hash only after successful publication. Saving
+		// its optional local label can still fail. BTC and LTC compute the
+		// hash even if publication failed, so preserve the uncertainty there.
+		if validTxID(hash) {
+			if _, ok := a.(*dcr.Asset); ok {
+				return map[string]string{"hash": hash, "warning": "Transaction sent, but its label could not be saved."}, nil
+			}
+			return nil, fmt.Errorf("broadcast status unknown for %s, check history before retrying", hash)
+		}
 		return nil, e
+	}
+	if !validTxID(hash) {
+		return nil, errors.New("broadcast status unknown, check history before retrying")
 	}
 	return map[string]string{"hash": hash}, nil
 }
@@ -156,4 +175,12 @@ func author(a w.Asset) any {
 		return v.GetUnsignedTx()
 	}
 	return nil
+}
+
+func validTxID(hash string) bool {
+	if len(hash) != 64 || hash == strings.Repeat("0", 64) {
+		return false
+	}
+	_, err := hex.DecodeString(hash)
+	return err == nil
 }

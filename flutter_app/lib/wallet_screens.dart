@@ -875,7 +875,25 @@ class SendScreen extends StatefulWidget {
   State<SendScreen> createState() => _SendScreenState();
 }
 
-class _SendScreenState extends State<SendScreen> {
+class _SendScreenState extends State<SendScreen> with WidgetsBindingObserver {
+  String? _network;
+  int _session = 0;
+  bool _unknownOutcome = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.paused &&
+        state != AppLifecycleState.hidden) {
+      return;
+    }
+    _session++;
+    _passphraseController.clear();
+    setState(() {
+      draft = null;
+      _estimatedFee = null;
+    });
+  }
+
   final _addressController = TextEditingController();
   final _amountController = TextEditingController();
   final _labelController = TextEditingController();
@@ -1005,11 +1023,13 @@ class _SendScreenState extends State<SendScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadAccounts();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _addressController.dispose();
     _amountController.dispose();
     _labelController.dispose();
@@ -1037,6 +1057,7 @@ class _SendScreenState extends State<SendScreen> {
       if (!mounted) return;
       setState(() {
         _accounts = accounts;
+        _network = response['network'] as String?;
         reviewedSend = response['reviewedSend'] == true;
         _accountNumber ??= accounts.first['number'] as int;
       });
@@ -1048,6 +1069,9 @@ class _SendScreenState extends State<SendScreen> {
   }
 
   Future<void> _prepare() async {
+    if (_isSubmitting || _unknownOutcome) return;
+    final session = _session;
+    draft = null;
     if (!reviewedSend && _additionalRecipients.isNotEmpty) return;
     final accountNumber = _accountNumber;
     final address = _addressController.text.trim();
@@ -1072,7 +1096,7 @@ class _SendScreenState extends State<SendScreen> {
         'amount': amount,
         'sendMax': _sendMax,
       });
-      if (!mounted) return;
+      if (!mounted || session != _session) return;
       setState(() {
         draft = result['draft'] as int?;
         _estimatedFee = result['fee'] as String?;
@@ -1088,6 +1112,8 @@ class _SendScreenState extends State<SendScreen> {
   }
 
   Future<void> _send() async {
+    if (_isSubmitting || _unknownOutcome) return;
+    final session = _session;
     if (!reviewedSend && _additionalRecipients.isNotEmpty) return;
     if (reviewedSend || _estimatedFee == null) {
       await _prepare();
@@ -1097,6 +1123,13 @@ class _SendScreenState extends State<SendScreen> {
       setState(() => _error = 'Wallet passphrase is required.');
       return;
     }
+    if (reviewedSend && draft == null) {
+      setState(
+        () => _error = "Missing transaction review. Please review again.",
+      );
+      return;
+    }
+    final reviewedFee = _estimatedFee!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1106,6 +1139,7 @@ class _SendScreenState extends State<SendScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (_network != null) Text('Network: ${_network!.toUpperCase()}'),
             const GioLabel('From'),
             Text(
               _accounts.firstWhere(
@@ -1125,10 +1159,12 @@ class _SendScreenState extends State<SendScreen> {
             const GioLabel('To'),
             SelectableText(_addressController.text.trim()),
             const SizedBox(height: 12),
-            Text('Amount: ${_amountController.text.trim()} ${widget.asset}'),
+            Text(
+              'Amount: ${formatWalletAmount(_amountController.text.trim(), widget.asset)}',
+            ),
             Text(
               'Estimated fee: '
-              '${formatWalletAmount(_estimatedFee!, widget.asset)}',
+              '${formatWalletAmount(reviewedFee, widget.asset)}',
             ),
           ],
         ),
@@ -1145,7 +1181,20 @@ class _SendScreenState extends State<SendScreen> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (!mounted) return;
+    if (confirmed != true || session != _session) {
+      _passphraseController.clear();
+      if (session != _session) {
+        setState(
+          () =>
+              _error = 'Wallet was backgrounded. Review the transaction again.',
+        );
+      }
+      return;
+    }
+    final passphrase = _passphraseController.text;
+    _passphraseController.clear();
+
     setState(() {
       _isSubmitting = true;
       _error = null;
@@ -1159,16 +1208,25 @@ class _SendScreenState extends State<SendScreen> {
         'address': _addressController.text.trim(),
         'amount': _amountController.text.trim(),
         'sendMax': _sendMax,
-        'passphrase': _passphraseController.text,
+        'passphrase': passphrase,
         'label': _labelController.text.trim(),
       });
       if (!mounted) return;
       final hash = result['hash'] as String? ?? '';
+      if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(hash) || hash == '0' * 64) {
+        throw const WalletBackendException('No valid transaction ID returned.');
+      }
       await showDialog<void>(
         context: context,
         builder: (_) => AlertDialog(
           title: const Text('Transaction sent'),
-          content: SelectableText(hash),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SelectableText(hash),
+              if (result['warning'] case final String warning) Text(warning),
+            ],
+          ),
           actions: [
             FilledButton(
               onPressed: () => Navigator.pop(context),
@@ -1179,7 +1237,23 @@ class _SendScreenState extends State<SendScreen> {
       );
       if (mounted) Navigator.of(context).pop();
     } on Object catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (!mounted) return;
+      if (error is WalletBackendException &&
+          error.message == 'invalid_passphrase') {
+        setState(() {
+          _estimatedFee = null;
+          draft = null;
+          _error = 'Incorrect wallet passphrase. Review the transaction again.';
+        });
+        return;
+      }
+      // A transport error can arrive after the wallet published the transaction.
+      // Require reconciliation in history before starting another submission.
+      setState(() {
+        _unknownOutcome = true;
+        _error =
+            'Could not confirm submission. Check transaction history before sending again.\n$error';
+      });
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -1194,253 +1268,269 @@ class _SendScreenState extends State<SendScreen> {
           IconButton(
             tooltip: 'Coin selection',
             icon: const Icon(Icons.tune),
-            onPressed: () async {
-              if (PreviewScope.of(context) == null) {
-                if (reviewedSend) {
-                  await coins();
-                  return;
-                }
-                await openPage(context, const CoinSelection());
-                return;
-              }
-              final selection = await Navigator.push<String>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => CoinSelection(
-                    outputs: [
-                      for (final n in [1, 2])
-                        (
-                          account: 'Default',
-                          address: 'Sample output $n',
-                          amount: '${n * .25} ${widget.asset}',
-                          confirmations: n * 6,
-                          date: 'Today',
+            onPressed: _isSubmitting || _unknownOutcome
+                ? null
+                : () async {
+                    if (PreviewScope.of(context) == null) {
+                      if (reviewedSend) {
+                        await coins();
+                        return;
+                      }
+                      await openPage(context, const CoinSelection());
+                      return;
+                    }
+                    final selection = await Navigator.push<String>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CoinSelection(
+                          outputs: [
+                            for (final n in [1, 2])
+                              (
+                                account: 'Default',
+                                address: 'Sample output $n',
+                                amount: '${n * .25} ${widget.asset}',
+                                confirmations: n * 6,
+                                date: 'Today',
+                              ),
+                          ],
+                          returnAmount: true,
                         ),
-                    ],
-                    returnAmount: true,
-                  ),
-                ),
-              );
-              if (mounted && selection != null) {
-                setState(() => _coins = selection);
-              }
-            },
+                      ),
+                    );
+                    if (mounted && selection != null) {
+                      setState(() => _coins = selection);
+                    }
+                  },
           ),
         ],
       ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null && _accounts.isEmpty
-                ? _ScreenError(message: _error!, onRetry: _loadAccounts)
-                : ListView(
-                    padding: const EdgeInsets.all(24),
-                    children: [
-                      DropdownButtonFormField<int>(
-                        key: const ValueKey('send-account'),
-                        initialValue: _accountNumber,
-                        decoration: const InputDecoration(
-                          labelText: 'Source account',
-                        ),
-                        items: [
-                          for (final account in _accounts)
-                            DropdownMenuItem(
-                              value: account['number'] as int,
-                              child: Text(
-                                account['name'] as String? ?? 'Account',
+      body: AbsorbPointer(
+        absorbing: _isSubmitting,
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error != null && _accounts.isEmpty
+                  ? _ScreenError(message: _error!, onRetry: _loadAccounts)
+                  : ListView(
+                      padding: const EdgeInsets.all(24),
+                      children: [
+                        DropdownButtonFormField<int>(
+                          key: const ValueKey('send-account'),
+                          initialValue: _accountNumber,
+                          decoration: const InputDecoration(
+                            labelText: 'Source account',
+                          ),
+                          items: [
+                            for (final account in _accounts)
+                              DropdownMenuItem(
+                                value: account['number'] as int,
+                                child: Text(
+                                  account['name'] as String? ?? 'Account',
+                                ),
                               ),
-                            ),
-                        ],
-                        onChanged: (value) => setState(() {
-                          _accountNumber = value;
-                          selected.clear();
-                          _coins = null;
-                          _estimatedFee = null;
-                        }),
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        key: const ValueKey('send-address'),
-                        controller: _addressController,
-                        decoration: const InputDecoration(
-                          labelText: 'Destination address',
-                        ),
-                        onChanged: (_) => setState(() => _estimatedFee = null),
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        key: const ValueKey('send-amount'),
-                        controller: _amountController,
-                        enabled: !_sendMax,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: InputDecoration(
-                          labelText: 'Amount (${widget.asset})',
-                        ),
-                        onChanged: (_) => setState(() => _estimatedFee = null),
-                      ),
-                      if (_additionalRecipients.isEmpty && selected.isEmpty)
-                        CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          value: _sendMax,
-                          title: const Text('Send maximum amount'),
+                          ],
                           onChanged: (value) => setState(() {
-                            _sendMax = value ?? false;
+                            _accountNumber = value;
+                            selected.clear();
+                            _coins = null;
                             _estimatedFee = null;
-                            if (!_sendMax) _amountController.clear();
                           }),
                         ),
-                      if (_coins != null) Text('Selected UTXOs · $_coins'),
-                      for (final key in _additionalRecipients)
-                        Card(
-                          key: key,
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        'Recipient ${_additionalRecipients.indexOf(key) + 2}',
+                        const SizedBox(height: 16),
+                        TextField(
+                          key: const ValueKey('send-address'),
+                          controller: _addressController,
+                          decoration: const InputDecoration(
+                            labelText: 'Destination address',
+                          ),
+                          onChanged: (_) =>
+                              setState(() => _estimatedFee = null),
+                        ),
+                        const SizedBox(height: 16),
+                        TextField(
+                          key: const ValueKey('send-amount'),
+                          controller: _amountController,
+                          enabled: !_sendMax,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: 'Amount (${widget.asset})',
+                          ),
+                          onChanged: (_) =>
+                              setState(() => _estimatedFee = null),
+                        ),
+                        if (_additionalRecipients.isEmpty && selected.isEmpty)
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            value: _sendMax,
+                            title: const Text('Send maximum amount'),
+                            onChanged: (value) => setState(() {
+                              _sendMax = value ?? false;
+                              _estimatedFee = null;
+                              if (!_sendMax) _amountController.clear();
+                            }),
+                          ),
+                        if (_coins != null) Text('Selected UTXOs · $_coins'),
+                        for (final key in _additionalRecipients)
+                          Card(
+                            key: key,
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          'Recipient ${_additionalRecipients.indexOf(key) + 2}',
+                                        ),
                                       ),
-                                    ),
-                                    IconButton(
-                                      tooltip: 'Remove recipient',
-                                      onPressed: () => setState(() {
-                                        _additionalRecipients.remove(key);
-                                        _estimatedFee = null;
-                                        _addresses.remove(key);
-                                        _amounts.remove(key);
-                                      }),
-                                      icon: const Icon(Icons.close),
-                                    ),
-                                  ],
-                                ),
-                                TextFormField(
-                                  initialValue: _addresses[key],
-                                  onChanged: (v) => setState(() {
-                                    _addresses[key] = v;
-                                    _estimatedFee = null;
-                                  }),
-                                  autocorrect: false,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Destination address',
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                TextFormField(
-                                  initialValue: _amounts[key],
-                                  onChanged: (v) => setState(() {
-                                    _amounts[key] = v;
-                                    _estimatedFee = null;
-                                  }),
-                                  keyboardType:
-                                      const TextInputType.numberWithOptions(
-                                        decimal: true,
+                                      IconButton(
+                                        tooltip: 'Remove recipient',
+                                        onPressed: () => setState(() {
+                                          _additionalRecipients.remove(key);
+                                          _estimatedFee = null;
+                                          _addresses.remove(key);
+                                          _amounts.remove(key);
+                                        }),
+                                        icon: const Icon(Icons.close),
                                       ),
-                                  decoration: InputDecoration(
-                                    labelText: 'Amount (${widget.asset})',
+                                    ],
                                   ),
-                                ),
-                              ],
+                                  TextFormField(
+                                    initialValue: _addresses[key],
+                                    onChanged: (v) => setState(() {
+                                      _addresses[key] = v;
+                                      _estimatedFee = null;
+                                    }),
+                                    autocorrect: false,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Destination address',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  TextFormField(
+                                    initialValue: _amounts[key],
+                                    onChanged: (v) => setState(() {
+                                      _amounts[key] = v;
+                                      _estimatedFee = null;
+                                    }),
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                    decoration: InputDecoration(
+                                      labelText: 'Amount (${widget.asset})',
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: _isSubmitting || _sendMax
-                              ? null
-                              : () => setState(() {
-                                  _estimatedFee = null;
-                                  _additionalRecipients.add(UniqueKey());
-                                }),
-                          icon: const Icon(Icons.add),
-                          label: const Text('Add recipient'),
-                        ),
-                      ),
-                      if (_additionalRecipients.isNotEmpty &&
-                          PreviewScope.of(context) != null)
-                        OutlinedButton(
-                          onPressed: _reviewRecipients,
-                          child: const Text('Review transaction'),
-                        )
-                      else if (!reviewedSend &&
-                          _additionalRecipients.isNotEmpty)
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 12),
-                          child: Text(
-                            'Multiple recipients are available for layout preview only. Remove the extra recipients to send.',
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: _isSubmitting || _sendMax
+                                ? null
+                                : () => setState(() {
+                                    _estimatedFee = null;
+                                    _additionalRecipients.add(UniqueKey());
+                                  }),
+                            icon: const Icon(Icons.add),
+                            label: const Text('Add recipient'),
                           ),
                         ),
-                      TextField(
-                        controller: _labelController,
-                        decoration: const InputDecoration(
-                          labelText: 'Transaction label (optional)',
+                        if (_additionalRecipients.isNotEmpty &&
+                            PreviewScope.of(context) != null)
+                          OutlinedButton(
+                            onPressed: _reviewRecipients,
+                            child: const Text('Review transaction'),
+                          )
+                        else if (!reviewedSend &&
+                            _additionalRecipients.isNotEmpty)
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 12),
+                            child: Text(
+                              'Multiple recipients are available for layout preview only. Remove the extra recipients to send.',
+                            ),
+                          ),
+                        TextField(
+                          controller: _labelController,
+                          decoration: const InputDecoration(
+                            labelText: 'Transaction label (optional)',
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        key: const ValueKey('send-passphrase'),
-                        controller: _passphraseController,
-                        obscureText: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Wallet passphrase',
-                        ),
-                      ),
-                      if (_estimatedFee != null) ...[
                         const SizedBox(height: 16),
-                        Card(
-                          child: ListTile(
-                            title: const Text('Estimated network fee'),
-                            trailing: Text('$_estimatedFee ${widget.asset}'),
+                        TextField(
+                          key: const ValueKey('send-passphrase'),
+                          controller: _passphraseController,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          obscureText: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Wallet passphrase',
                           ),
                         ),
-                      ],
-                      if (_error != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 20),
-                      OutlinedButton(
-                        onPressed:
-                            _isSubmitting ||
-                                (!reviewedSend &&
-                                    _additionalRecipients.isNotEmpty)
-                            ? null
-                            : _prepare,
-                        child: const Text('Review fee'),
-                      ),
-                      const SizedBox(height: 8),
-                      FilledButton(
-                        key: const ValueKey('send-confirm'),
-                        onPressed:
-                            _isSubmitting ||
-                                (!reviewedSend &&
-                                    _additionalRecipients.isNotEmpty)
-                            ? null
-                            : _send,
-                        child: _isSubmitting
-                            ? const SizedBox.square(
-                                dimension: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+                        if (_estimatedFee != null) ...[
+                          const SizedBox(height: 16),
+                          Card(
+                            child: ListTile(
+                              title: const Text('Estimated network fee'),
+                              trailing: Text(
+                                formatWalletAmount(
+                                  _estimatedFee!,
+                                  widget.asset,
                                 ),
-                              )
-                            : const GioLabel('Send'),
-                      ),
-                    ],
-                  ),
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (_error != null) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            _error!,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 20),
+                        OutlinedButton(
+                          onPressed:
+                              _unknownOutcome ||
+                                  _isSubmitting ||
+                                  (!reviewedSend &&
+                                      _additionalRecipients.isNotEmpty)
+                              ? null
+                              : _prepare,
+                          child: const Text('Review fee'),
+                        ),
+                        const SizedBox(height: 8),
+                        FilledButton(
+                          key: const ValueKey('send-confirm'),
+                          onPressed:
+                              _unknownOutcome ||
+                                  _isSubmitting ||
+                                  (!reviewedSend &&
+                                      _additionalRecipients.isNotEmpty)
+                              ? null
+                              : _send,
+                          child: _isSubmitting
+                              ? const SizedBox.square(
+                                  dimension: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const GioLabel('Send'),
+                        ),
+                      ],
+                    ),
+            ),
           ),
         ),
       ),
