@@ -27,7 +27,7 @@ jobs:
           go vet ./cmd/... ./dexc/... ./flutterbridge/... ./libwallet/...
 
       - name: Lint changed Go code
-        uses: golangci/golangci-lint-action@v10
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: v2.16.0
           args: >-
