@@ -53,6 +53,9 @@ func TestEVMIsolation(t *testing.T) {
 	}
 	request(s, "evmReview", object{"chainId": 1}, true)
 	s.manager.SetPrivacyMode(true)
+	for _, method := range []string{"evmHistory", "evmInspectToken", "evmImportToken", "evmRemoveToken"} {
+		request(s, method, object{"chainId": 97}, true)
+	}
 	request(s, "evmBalance", object{"chainId": 97, "asset": "tBNB"}, true)
 	s.Close()
 	s = open("testnet")

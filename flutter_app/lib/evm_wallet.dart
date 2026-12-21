@@ -46,14 +46,22 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
   final transfers = <Map<String, dynamic>>[];
   Map<String, dynamic>? status;
   int network = 0;
-  bool working = false, restoring = false, token = false, sending = false;
+  bool working = false, restoring = false, sending = false;
   String? balance, error;
   int epoch = 0;
   Map get chain => status!['networks'][network] as Map;
-  String get symbol => token ? 'USDC' : chain['symbol'] as String;
+  String? contract;
+  List<Map> get tokens => (chain['tokens'] as List? ?? []).cast<Map>();
+  Map? get token => tokens.where((t) => t['contract'] == contract).firstOrNull;
+  String get symbol => (token?['symbol'] ?? chain['symbol']) as String;
+  Map? cursor;
+  int? oldest;
+  int limit = 20;
+  bool synced = false;
+  final tokenInput = TextEditingController();
   Map<String, Object> get params => {
     'chainId': chain['chainId'] as int,
-    'asset': symbol,
+    'asset': contract ?? symbol,
   };
   WalletBackend get backend => widget.backend;
 
@@ -77,6 +85,7 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     phrase.dispose();
+    tokenInput.dispose();
     address.dispose();
     amount.dispose();
     super.dispose();
@@ -118,6 +127,126 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
         }
       });
     }
+  }
+
+  Future<void> importToken() async {
+    tokenInput.clear();
+    final id = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Add custom token'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '${chain["name"]} · Check the contract with ${Uri.parse(chain["endpoint"] as String).host}.',
+            ),
+            TextField(
+              controller: tokenInput,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(
+                labelText: 'Contract address',
+                hintText: '0x…',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, tokenInput.text.trim()),
+            child: const Text('Check contract'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || id == null) return;
+    final request = {...params, 'asset': id};
+    final t = await backend.perform('evmInspectToken', request);
+    if (!mounted ||
+        !await confirmAction(
+          context,
+          'Add ${t["symbol"]}?',
+          '${chain["name"]} · ${t["decimals"]} decimals\n\n${t["contract"]}\n\nAnyone can reuse a token symbol. Verify the contract address independently.',
+        )) {
+      return;
+    }
+    if (!mounted) return;
+    await backend.perform('evmImportToken', {...request, 'token': t});
+    await load();
+    if (mounted) change(network, t['contract'] as String);
+  }
+
+  Future<void> removeToken() async {
+    if (!await confirmAction(
+      context,
+      'Remove $symbol?',
+      'Hide $contract on ${chain["name"]}. Your funds and saved activity will remain.',
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    await backend.perform('evmRemoveToken', {...params, 'token': token});
+    if (!mounted) return;
+    change(network, null);
+    await load();
+  }
+
+  Future<void> jumpToBlock() async {
+    String value = '';
+    final height = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Scan through block'),
+        content: TextField(
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(12),
+          ],
+          decoration: const InputDecoration(labelText: 'Block number'),
+          onChanged: (s) => value = s,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final h = int.tryParse(value);
+              if (h != null) Navigator.pop(ctx, h);
+            },
+            child: const Text('Scan'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || height == null) return;
+    await history(height: height);
+  }
+
+  Future<void> history({bool older = false, int? height}) async {
+    final data = await backend.perform('evmHistory', {
+      ...params,
+      if (older) 'cursor': cursor,
+      if (height != null) 'cursor': {'before': height + 1},
+    });
+    if (!mounted) return;
+    setState(() {
+      transfers
+        ..clear()
+        ..addAll((data['rows'] as List? ?? []).cast<Map<String, dynamic>>());
+      cursor = data['next'] as Map?;
+      oldest = data['oldest'] as int?;
+      synced = true;
+    });
   }
 
   Future<void> backup() async {
@@ -177,6 +306,7 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(chain['name'] as String),
+            if (contract != null) SelectableText('Token contract\n$contract'),
             const SizedBox(height: 12),
             SizedBox.square(
               dimension: 196,
@@ -232,7 +362,7 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
           'Send ${review["amount"]} ${review["asset"]}\n'
           'From ${review["from"]}\n\nTo ${review["recipient"]}\n\n'
           'Maximum fee ${review["maxFee"]} ${net["symbol"]}'
-          '${token ? "\n\nToken contract ${net["usdc"]}" : ""}',
+          '${review["contract"] != null ? "\n\nToken contract ${review["contract"]}" : ""}',
     );
     if (!mounted || !agreed || generation != epoch) return;
     final pass = await passwordFor(context, 'Authorize transfer');
@@ -252,10 +382,14 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
     });
   }
 
-  void change(int index, bool useToken) {
+  void change(int index, String? selected) {
     setState(() {
       network = index;
-      token = useToken;
+      contract = selected;
+      cursor = null;
+      oldest = null;
+      synced = false;
+      limit = 20;
       address.clear();
       amount.clear();
       balance = null;
@@ -322,6 +456,12 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
 
   List<Widget> account() {
     final networks = status!['networks'] as List;
+    final activity = transfers
+        .where((r) => r['chainId'] == chain['chainId'])
+        .toList();
+    final provider = Uri.parse(
+      (chain['explorer'] ?? chain['endpoint']) as String,
+    ).host;
     final private = status!['privacy'] == true;
     return [
       panel([
@@ -340,21 +480,51 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
               ),
           ],
           onChanged: (i) {
-            if (i != null) change(i, false);
+            if (i != null) change(i, null);
           },
         ),
-        if (chain['usdc'] != null)
-          SegmentedButton<bool>(
-            segments: [
-              ButtonSegment(
-                value: false,
-                label: Text(chain['symbol'] as String),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            ChoiceChip(
+              label: Text(chain['symbol'] as String),
+              selected: contract == null,
+              onSelected: (_) => change(network, null),
+            ),
+            for (final t in tokens)
+              ChoiceChip(
+                label: Text(
+                  t['custom'] == true
+                      ? '${t["symbol"]} · ${(t["contract"] as String).substring(0, 8)}…'
+                      : t['symbol'] as String,
+                ),
+                selected: contract == t['contract'],
+                onSelected: (_) => change(network, t['contract'] as String),
               ),
-              const ButtonSegment(value: true, label: Text('USDC')),
-            ],
-            selected: {token},
-            onSelectionChanged: (s) => change(network, s.first),
+            if (!private)
+              ActionChip(
+                avatar: const Icon(Icons.add, size: 18),
+                label: const Text('Add token'),
+                onPressed: () => run(importToken),
+              ),
+          ],
+        ),
+        if (contract != null) ...[
+          if (token?['custom'] == true)
+            const Text('Custom token · Verify the contract before sending.')
+          else if (symbol == 'USDT')
+            const Text('Aave test USDT · Sepolia only'),
+          SelectableText(
+            contract!,
+            style: Theme.of(context).textTheme.bodySmall,
           ),
+          if (!private && token?['custom'] == true)
+            TextButton(
+              onPressed: () => run(removeToken),
+              child: const Text('Remove token'),
+            ),
+        ],
         const Text('Balance'),
         Text(
           '${widget.hidden ? "••••" : balance ?? "—"} $symbol',
@@ -419,25 +589,83 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
             child: const Text('Review transfer'),
           ),
         ]),
-      for (final row in transfers.where(
-        (r) => r['chainId'] == chain['chainId'],
-      ))
-        panel([
-          Text('${widget.hidden ? "••••" : row["label"]} · ${row["state"]}'),
-          SelectableText(row['hash'] as String),
-          OutlinedButton(
-            onPressed: private
-                ? null
-                : () => run(() async {
-                    final data = await backend.perform('evmReceipt', {
-                      'chainId': row['chainId'],
-                      'hash': row['hash'],
-                    });
-                    if (mounted) setState(() => row['state'] = data['state']);
-                  }),
-            child: const Text('Check transaction'),
+      panel([
+        Text(
+          'Transaction history',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        if (!private) ...[
+          Text(
+            chain['explorer'] == null
+                ? 'Scan 16 blocks at a time for direct transactions and listed token transfers. This shares your address with $provider when tokens are listed.'
+                : 'Fetch transactions, internal transfers and ERC-20 activity from $provider. This shares your address.',
           ),
+          OutlinedButton.icon(
+            onPressed: () => run(history),
+            icon: const Icon(Icons.sync),
+            label: const Text('Refresh history'),
+          ),
+          if (chain['explorer'] == null)
+            TextButton(
+              onPressed: () => run(jumpToBlock),
+              child: const Text('Scan a specific block'),
+            ),
+          if (oldest != null) Text('Last scan reached block $oldest'),
+          if (cursor != null)
+            TextButton(
+              onPressed: () => run(() => history(older: true)),
+              child: Text(
+                oldest == null ? 'Load older activity' : 'Scan older blocks',
+              ),
+            ),
+        ],
+        if (activity.isEmpty)
+          Text(
+            synced
+                ? 'No activity found in the pages checked.'
+                : 'No saved activity on this network.',
+          ),
+      ]),
+      for (final row in activity.take(limit))
+        panel([
+          Text(
+            '${row["direction"] ?? "Sent"} · ${row["state"]}',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          Text(widget.hidden ? '••••' : row['label'] as String),
+          if (row['time'] != null)
+            Text(
+              DateTime.fromMillisecondsSinceEpoch(
+                (row['time'] as int) * 1000,
+              ).toLocal().toString().split('.').first,
+            ),
+          if (row['block'] != null) Text('Block ${row["block"]}'),
+          if (row['fee'] != null && !widget.hidden)
+            Text('Gas fee ${row["fee"]}'),
+          if (row['contract'] != null)
+            SelectableText('Token contract\n${row["contract"]}'),
+          if (row['from'] != null) SelectableText('From ${row["from"]}'),
+          if (row['to'] != null) SelectableText('To ${row["to"]}'),
+          SelectableText(row['hash'] as String),
+          if (row['event'] == null)
+            OutlinedButton(
+              onPressed: private
+                  ? null
+                  : () => run(() async {
+                      final data = await backend.perform('evmReceipt', {
+                        'chainId': row['chainId'],
+                        'hash': row['hash'],
+                      });
+                      if (mounted) setState(() => row['state'] = data['state']);
+                    }),
+              child: const Text('Check transaction'),
+            ),
         ]),
+      if (activity.length > limit)
+        TextButton(
+          onPressed: () => setState(() => limit += 20),
+          child: const Text('Show more saved activity'),
+        ),
       TextButton.icon(
         onPressed: () => run(backup),
         icon: const Icon(Icons.lock_outline),
