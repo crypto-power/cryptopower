@@ -24,26 +24,29 @@ import (
 // Network names, IDs and endpoints are bound by Go. No RPC URL or arbitrary
 // call data is accepted from a send request.
 type Network struct {
-	ReadOnly bool   `json:"readOnly"`
-	Name     string `json:"name"`
-	Symbol   string `json:"symbol"`
-	ID       int64  `json:"chainId"`
-	URL      string `json:"endpoint"`
-	USDC     string `json:"usdc,omitempty"`
+	ReadOnly bool    `json:"readOnly"`
+	Name     string  `json:"name"`
+	Symbol   string  `json:"symbol"`
+	ID       int64   `json:"chainId"`
+	URL      string  `json:"endpoint"`
+	Tokens   []Token `json:"tokens"`
+	Explorer string  `json:"explorer,omitempty"`
 }
 
 func Networks(profile string) []Network {
 	switch profile {
 	case "testnet":
 		return []Network{
-			{Name: "Ethereum Sepolia", Symbol: "ETH", ID: 11155111, URL: "https://ethereum-sepolia-rpc.publicnode.com", USDC: "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"},
+			{Name: "Ethereum Sepolia", Symbol: "ETH", ID: 11155111, Explorer: "https://eth-sepolia.blockscout.com", URL: "https://ethereum-sepolia-rpc.publicnode.com", Tokens: []Token{{Symbol: "USDC", Contract: "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238", Decimals: 6}, {Symbol: "USDT", Contract: "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0", Decimals: 6}}},
 			{Name: "BNB Smart Chain Testnet", Symbol: "tBNB", ID: 97, URL: "https://bsc-testnet-rpc.publicnode.com"},
-			{Name: "Polygon Amoy", Symbol: "POL", ID: 80002, URL: "https://polygon-amoy-bor-rpc.publicnode.com", USDC: "0x41E94Eb019C0762f9Bfcf9Fb1E58725BfB0e7582"},
-			{Name: "Avalanche Fuji", Symbol: "AVAX", ID: 43113, URL: "https://avalanche-fuji-c-chain-rpc.publicnode.com", USDC: "0x5425890298aed601595a70AB815c96711a31Bc65"},
+			{Name: "Polygon Amoy", Symbol: "POL", ID: 80002, URL: "https://polygon-amoy-bor-rpc.publicnode.com", Tokens: []Token{{Symbol: "USDC", Contract: "0x41E94Eb019C0762f9Bfcf9Fb1E58725BfB0e7582", Decimals: 6}}},
+			{Name: "Avalanche Fuji", Symbol: "AVAX", ID: 43113, URL: "https://api.avax-test.network/ext/bc/C/rpc", Tokens: []Token{{Symbol: "USDC", Contract: "0x5425890298aed601595a70AB815c96711a31Bc65", Decimals: 6}}},
 			// Require network-specific fee accounting before enabling rollup sends.
-			{Name: "Base Sepolia", Symbol: "ETH", ID: 84532, URL: "https://base-sepolia-rpc.publicnode.com", USDC: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", ReadOnly: true},
-			{Name: "Arbitrum Sepolia", Symbol: "ETH", ID: 421614, URL: "https://arbitrum-sepolia-rpc.publicnode.com", USDC: "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d", ReadOnly: true},
-			{Name: "OP Sepolia", Symbol: "ETH", ID: 11155420, URL: "https://optimism-sepolia-rpc.publicnode.com", USDC: "0x5fd84259d66Cd46123540766Be93DFE6D43130D7", ReadOnly: true},
+			{Name: "Unichain Sepolia", Symbol: "ETH", ID: 1301, URL: "https://sepolia.unichain.org", Explorer: "https://unichain-sepolia.blockscout.com", Tokens: []Token{{Symbol: "USDC", Contract: "0x31d0220469e10c4E71834a79b1f276d740d3768F", Decimals: 6}}, ReadOnly: true},
+			{Name: "World Chain Sepolia", Symbol: "ETH", ID: 4801, URL: "https://worldchain-sepolia.g.alchemy.com/public", Tokens: []Token{{Symbol: "USDC", Contract: "0x66145f38cBAC35Ca6F1Dfb4914dF98F1614aeA88", Decimals: 6}}, ReadOnly: true},
+			{Name: "Base Sepolia", Symbol: "ETH", ID: 84532, Explorer: "https://base-sepolia.blockscout.com", URL: "https://base-sepolia-rpc.publicnode.com", Tokens: []Token{{Symbol: "USDC", Contract: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", Decimals: 6}}, ReadOnly: true},
+			{Name: "Arbitrum Sepolia", Symbol: "ETH", ID: 421614, URL: "https://arbitrum-sepolia-rpc.publicnode.com", Tokens: []Token{{Symbol: "USDC", Contract: "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d", Decimals: 6}}, ReadOnly: true},
+			{Name: "OP Sepolia", Symbol: "ETH", ID: 11155420, URL: "https://optimism-sepolia-rpc.publicnode.com", Tokens: []Token{{Symbol: "USDC", Contract: "0x5fd84259d66Cd46123540766Be93DFE6D43130D7", Decimals: 6}}, ReadOnly: true},
 		}
 	case "simulation":
 		return []Network{
@@ -78,7 +81,7 @@ func (n Network) call(ctx context.Context, method string, params []any, dest any
 		Result  json.RawMessage
 		Error   json.RawMessage
 	}
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 128<<10)).Decode(&reply) != nil || reply.ID != 1 || reply.JSONRPC != "2.0" || len(reply.Error) > 0 || len(reply.Result) == 0 || (string(reply.Result) == "null" && method != "eth_getTransactionReceipt") || json.Unmarshal(reply.Result, dest) != nil {
+	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&reply) != nil || reply.ID != 1 || reply.JSONRPC != "2.0" || len(reply.Error) > 0 || len(reply.Result) == 0 || (string(reply.Result) == "null" && method != "eth_getTransactionReceipt") || json.Unmarshal(reply.Result, dest) != nil {
 		return errRPC
 	}
 	return nil
@@ -126,11 +129,12 @@ func (n Network) funds(ctx context.Context, addr common.Address, asset string) (
 		}
 		return b.ToInt(), nil
 	}
-	if asset != "USDC" || n.USDC == "" {
+	token, ok := n.token(asset)
+	if !ok {
 		return nil, errors.New("unsupported token on this network")
 	}
 	var data hexutil.Bytes
-	msg := map[string]string{"to": n.USDC, "data": "0x70a08231" + hex.EncodeToString(common.LeftPadBytes(addr[:], 32))}
+	msg := map[string]string{"to": token.Contract, "data": "0x70a08231" + hex.EncodeToString(common.LeftPadBytes(addr[:], 32))}
 	if err := n.call(ctx, "eth_call", []any{msg, "latest"}, &data); err != nil || len(data) != 32 {
 		return nil, errors.New("cannot read token balance")
 	}
@@ -145,16 +149,12 @@ func (n Network) Balance(ctx context.Context, from common.Address, asset string)
 	if err != nil {
 		return "", err
 	}
-	return format(b, precision(asset)), nil
-}
-func precision(asset string) int {
-	if asset == "USDC" {
-		return 6
-	}
-	return 18
+	t, _ := n.token(asset)
+	return format(b, t.Decimals), nil
 }
 
 type Review struct {
+	Contract  string         `json:"contract,omitempty"`
 	ID        string         `json:"reviewId"`
 	From      common.Address `json:"from"`
 	Recipient common.Address `json:"recipient"`
@@ -177,7 +177,11 @@ func (n Network) Review(ctx context.Context, from common.Address, recipient, amo
 	if to == (common.Address{}) || to == from || (recipient != strings.ToLower(recipient) && recipient != to.Hex()) {
 		return nil, errors.New("check the destination and address checksum")
 	}
-	value, err := parseAmount(amount, precision(asset))
+	token, ok := n.token(asset)
+	if !ok {
+		return nil, errors.New("unsupported asset on this network")
+	}
+	value, err := parseAmount(amount, token.Decimals)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +202,7 @@ func (n Network) Review(ctx context.Context, from common.Address, recipient, amo
 		if tokens.Cmp(value) < 0 {
 			return nil, errors.New("insufficient token balance")
 		}
-		destination = common.HexToAddress(n.USDC)
+		destination = common.HexToAddress(token.Contract)
 		if to == destination {
 			return nil, errors.New("cannot send to the token contract")
 		}
@@ -213,6 +217,12 @@ func (n Network) Review(ctx context.Context, from common.Address, recipient, amo
 		return nil, errRPC
 	}
 	message := map[string]string{"from": from.Hex(), "to": destination.Hex(), "value": hexutil.EncodeBig(value), "data": hexutil.Encode(input)}
+	if token.Custom {
+		var result hexutil.Bytes
+		if n.call(ctx, "eth_call", []any{message, "pending"}, &result) != nil || (len(result) != 0 && (len(result) != 32 || new(big.Int).SetBytes(result).Cmp(big.NewInt(1)) != 0)) {
+			return nil, errors.New("token transfer simulation failed")
+		}
+	}
 	if n.call(ctx, "eth_estimateGas", []any{message}, &gas) != nil || gas < 21000 || gas > 500000 {
 		return nil, errors.New("cannot estimate gas. Check funds and destination")
 	}
@@ -221,7 +231,7 @@ func (n Network) Review(ctx context.Context, from common.Address, recipient, amo
 		return nil, fmt.Errorf("insufficient %s for amount and gas", n.Symbol)
 	}
 	tx := types.NewTx(&types.LegacyTx{Nonce: uint64(nonce), GasPrice: price.ToInt(), Gas: uint64(gas), To: &destination, Value: value, Data: input})
-	return &Review{rand.Text(), from, to, amount, format(fee, 18), asset, n, tx, time.Now().Add(3 * time.Minute)}, nil
+	return &Review{Contract: token.Contract, ID: rand.Text(), From: from, Recipient: to, Amount: amount, Fee: format(fee, 18), Asset: token.Symbol, Network: n, tx: tx, expires: time.Now().Add(3 * time.Minute)}, nil
 }
 
 func (v Vault) Send(ctx context.Context, r *Review, password string) (common.Hash, error) {

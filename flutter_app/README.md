@@ -266,24 +266,50 @@ their original chain. This account is separate from BTC, DCR and LTC.
 
 | Network | Chain ID | Assets | Actions |
 | --- | ---: | --- | --- |
-| Ethereum Sepolia | 11155111 | ETH, USDC | Receive and send |
+| Ethereum Sepolia | 11155111 | ETH, USDC, test USDT | Receive and send |
 | BNB Smart Chain Testnet | 97 | tBNB | Receive and send |
 | Polygon Amoy | 80002 | POL, USDC | Receive and send |
 | Avalanche Fuji | 43113 | AVAX, USDC | Receive and send |
 | Base Sepolia | 84532 | ETH, USDC | Receive and check balance |
 | Arbitrum Sepolia | 421614 | ETH, USDC | Receive and check balance |
 | OP Sepolia | 11155420 | ETH, USDC | Receive and check balance |
+| Unichain Sepolia | 1301 | ETH, USDC | Receive and check balance |
+| World Chain Sepolia | 4801 | ETH, USDC | Receive and check balance |
 
 USDC uses [Circle's test contracts](https://developers.circle.com/stablecoins/usdc-contract-addresses).
+The USDT entry is the six-decimal [Aave Sepolia test asset](https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV3Sepolia.sol).
+Use **Add token** to check an ERC-20 contract on the selected test chain.
+Compare the contract address independently before confirming. A symbol alone
+cannot establish authenticity. The wallet checks for bytecode, a short
+ASCII symbol, 0–77 decimals and a readable balance. Custom sends also simulate
+the transfer. Removing a token hides it locally and keeps saved history.
 Rollup sends are disabled pending network-specific fee handling. No RPC calls
 are needed to create or recover an account or display its QR code. Explicit
 balance, receipt and transfer requests use the selected network's provider.
 Network Privacy disables those requests. A review binds the chain, recipient,
 amount, gas price, gas limit and nonce for three minutes. A transaction hash
 may be returned even if the provider times out. Check its receipt before
-retrying. Mined means included in a block, not finality. Only the 50 most
-recent outgoing transactions from this installation are stored locally.
-Recovery from words does not restore this list.
+retrying. Mined means included in a block, not finality.
+
+### Transaction history
+
+**Refresh history** queries only the selected chain and shares the account
+address with the providers shown in the wallet. Network Privacy blocks these
+requests. Ethereum, Base and Unichain Sepolia use Blockscout's address index
+for transactions, internal transfers and ERC-20 logs. **Load older activity**
+pages through each feed. Provider indexing can lag or omit events.
+
+Other chains and local nodes scan 16 blocks per page using JSON-RPC. This
+covers direct transactions and Transfer events for listed ERC-20 contracts.
+Internal calls are unavailable without a trace index. Use **Scan a specific
+block** to jump to a known height, then page backward. A refresh starts at the
+latest block. To find older activity after importing a token, rescan its range.
+Gas fees shown from receipts may exclude extra rollup costs.
+
+Local sends and previously loaded activity persist across restarts without
+a 50-row cap. The cache is local to this installation and may contain stale
+entries after a reorganization or a local node reset. Restore the test
+account, add its custom contracts again and refresh to rebuild history.
 
 ### Local verification
 
@@ -291,8 +317,10 @@ Use an Anvil executable and the example exchange configuration from the
 build instructions. The integration test uses disposable wallets and
 starts two temporary Anvil instances on loopback ports 8545 and 8546.
 These simulate Ethereum-compatible transactions, including chain ID and
-nonce checks. They do not reproduce BNB consensus. The token test uses a
-mock balance and verifies the mined call data.
+nonce checks. They do not reproduce BNB consensus. The basic token test verifies mined call data. Set
+`CP_SOLCJS` to a solcjs executable (tested with 0.8.30) to also compile and
+deploy TestToken.sol, import the contract and check balances and events for
+both parties on each chain.
 
 ```sh
 # From the repository root
@@ -304,8 +332,8 @@ CRYPTOPOWER_GO_BRIDGE="$PWD/build/tools/cryptopower-flutter-bridge" flutter test
 ```
 
 To check public RPCs separately, run
-`CP_EVM_READS=1 go test -count=1 -run TestPublicNetworks ./libwallet/assets/evm`
-from the repository root. It queries only the zero address.
+`CP_EVM_READS=1 go test -count=1 -run TestPublic ./libwallet/assets/evm`
+from the repository root. It uses only public dummy addresses for balance and history checks.
 
 For interactive local testing, run these two nodes in separate terminals.
 The Android USB routes are only needed when testing on a phone.

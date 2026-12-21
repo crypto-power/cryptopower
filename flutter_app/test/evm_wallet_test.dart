@@ -10,6 +10,14 @@ class _Backend implements WalletBackend {
   final calls = <String>[];
   bool verified = true;
   bool privacy = false;
+  bool imported = false;
+  final sample = {
+    'symbol': 'DEMO',
+    'custom': true,
+    'contract': '0x1234567812345678123456781234567812345678',
+    'decimals': 8,
+  };
+  Object? asset;
   @override
   Future<Map<String, dynamic>> initialize(String network) => call('evmStatus');
   @override
@@ -33,7 +41,11 @@ class _Backend implements WalletBackend {
               'name': 'Ethereum Sepolia',
               'symbol': 'ETH',
               'endpoint': 'https://example.invalid',
-              'usdc': '0x11',
+              'tokens': [
+                if (imported) sample,
+                {'contract': '0x11', 'symbol': 'USDC'},
+                {'contract': '0x22', 'symbol': 'USDT'},
+              ],
             },
             {
               'chainId': 97,
@@ -43,7 +55,28 @@ class _Backend implements WalletBackend {
             },
           ],
         };
+      case 'evmInspectToken':
+        return sample;
+      case 'evmImportToken':
+        imported = params['token'] == sample;
+        return sample;
+      case 'evmRemoveToken':
+        imported = false;
+        return {};
+      case 'evmHistory':
+        return {
+          'rows': [
+            {
+              'chainId': 11155111,
+              'direction': 'Received',
+              'label': '5 DEMO',
+              'state': 'Mined',
+              'hash': '0xabc',
+            },
+          ],
+        };
       case 'evmBalance':
+        asset = params['asset'];
         return {'amount': '1.23'};
       default:
         throw StateError(method);
@@ -70,6 +103,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('— tBNB'), findsOneWidget);
       expect(find.text('USDC'), findsNothing);
+      await tester.ensureVisible(find.text('Receive'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Receive'));
       await tester.pumpAndSettle();
       expect(find.text('Receive tBNB'), findsOneWidget);
@@ -105,6 +140,40 @@ void main() {
     );
   });
 
+  testWidgets(
+    'Review a custom contract before adding it and fetch received activity',
+    (tester) async {
+      final backend = _Backend();
+      await tester.pumpWidget(MaterialApp(home: EvmWallet(backend)));
+      await tester.pumpAndSettle();
+      Future<void> tap(String text) async {
+        final target = find.text(text);
+        await tester.ensureVisible(target);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(target);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      await tap('Add token');
+      await tester.enterText(
+        find.byType(TextField),
+        backend.sample['contract'] as String,
+      );
+      await tap('Check contract');
+      expect(backend.imported, isFalse);
+      await tap('Confirm');
+      expect(backend.imported, isTrue);
+      await tap('Check balance');
+      expect(backend.asset, backend.sample['contract']);
+      await tap('Remove token');
+      await tap('Confirm');
+      expect(backend.imported, isFalse);
+      await tap('Refresh history');
+      expect(find.text('Received · Mined'), findsOneWidget);
+    },
+  );
   final bridge = Platform.environment['CRYPTOPOWER_GO_BRIDGE'];
   final anvil = Platform.environment['CP_ANVIL'];
   test(
@@ -173,6 +242,13 @@ void main() {
             expect(recent['hash'], result['hash']);
             expect(recent['state'], 'Mined');
             expect(recent['chainId'], id);
+            final page = await backend.perform('evmHistory', params);
+            final rows = (page['rows'] as List).where(
+              (r) => r['chainId'] == id,
+            );
+            expect(rows.single['direction'], 'Sent');
+            expect(rows.single['block'], 1);
+            expect(rows.single['label'], '0.01 $asset');
           } finally {
             node.kill();
             await node.exitCode;

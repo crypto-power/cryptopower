@@ -168,7 +168,7 @@ func TestLocalTransfers(t *testing.T) {
 			}
 			// Install a mock ERC-20 contract returning a 1-token balance, then check
 			// the exact calldata in the signed, mined transaction.
-			n.USDC = "0x1111111111111111111111111111111111111111"
+			n.Tokens = []Token{{Symbol: "USDC", Contract: "0x1111111111111111111111111111111111111111", Decimals: 6}}
 			resp, err := http.Post(n.URL, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"anvil_setCode","params":["0x1111111111111111111111111111111111111111","0x620f424060005260206000f3"]}`))
 			if err != nil {
 				t.Fatal(err)
@@ -190,9 +190,10 @@ func TestLocalTransfers(t *testing.T) {
 				Input hexutil.Bytes
 				To    common.Address
 			}
-			if err = n.call(ctx, "eth_getTransactionByHash", []any{hash.Hex()}, &tx); err != nil || tx.To != common.HexToAddress(n.USDC) || len(tx.Input) != 68 || !bytes.Equal(tx.Input[:4], common.FromHex("0xa9059cbb")) || common.BytesToAddress(tx.Input[4:36]) != to || new(big.Int).SetBytes(tx.Input[36:]).Int64() != 123456 {
+			if err = n.call(ctx, "eth_getTransactionByHash", []any{hash.Hex()}, &tx); err != nil || tx.To != common.HexToAddress(n.Tokens[0].Contract) || len(tx.Input) != 68 || !bytes.Equal(tx.Input[:4], common.FromHex("0xa9059cbb")) || common.BytesToAddress(tx.Input[4:36]) != to || new(big.Int).SetBytes(tx.Input[36:]).Int64() != 123456 {
 				t.Fatal("unexpected transfer calldata")
 			}
+			checkTokenActivity(ctx, t, n, v, from, to, waitMined)
 		})
 	}
 }
@@ -208,11 +209,11 @@ func TestPublicNetworks(t *testing.T) {
 			if _, err := n.Balance(t.Context(), common.Address{}, n.Symbol); err != nil {
 				t.Fatal(err)
 			}
-			if n.USDC != "" {
-				if !common.IsHexAddress(n.USDC) {
-					t.Fatal("invalid USDC contract")
+			for _, token := range n.Tokens {
+				if !common.IsHexAddress(token.Contract) {
+					t.Fatal("invalid token contract")
 				}
-				if _, err := n.Balance(t.Context(), common.Address{}, "USDC"); err != nil {
+				if _, err := n.Balance(t.Context(), common.Address{}, token.Contract); err != nil {
 					t.Fatal(err)
 				}
 			}
