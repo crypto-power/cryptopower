@@ -703,11 +703,29 @@ String transactionDirection(Map<String, dynamic> tx) =>
       _ => tx['type'] ?? 'Transaction',
     };
 
-String transactionDate(int? timestamp) {
+String transactionDate(int? timestamp, {bool detailed = false}) {
   if (timestamp == null || timestamp <= 0) return '';
   final date = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
   String two(int n) => n.toString().padLeft(2, '0');
-  return '${date.year}-${two(date.month)}-${two(date.day)} at ${two((date.hour + 11) % 12 + 1)}:${two(date.minute)} ${date.hour < 12 ? "AM" : "PM"}';
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final day = detailed
+      ? '${months[date.month - 1]} ${date.day}, ${date.year}'
+      : '${date.year}-${two(date.month)}-${two(date.day)}';
+  final seconds = detailed ? ':${two(date.second)}' : '';
+  return '$day at ${two((date.hour + 11) % 12 + 1)}:${two(date.minute)}$seconds ${date.hour < 12 ? "AM" : "PM"}';
 }
 
 ({String label, bool complete, int? count}) transactionStatus(
@@ -731,60 +749,84 @@ String transactionDate(int? timestamp) {
 }
 
 class TransactionGlyph extends StatelessWidget {
-  const TransactionGlyph(this.tx, {super.key});
+  const TransactionGlyph(this.tx, {super.key, this.size = 26});
   final Map<String, dynamic> tx;
+  final double size;
   @override
   Widget build(BuildContext context) {
-    final (icon, color) = switch (tx['direction']) {
-      0 => (Icons.north_east, const Color(0xffed6d47)),
-      1 => (Icons.south_west, const Color(0xff00a05f)),
-      _ => (Icons.swap_horiz, Theme.of(context).colorScheme.primary),
+    final image = switch (tx['type']?.toString().toLowerCase()) {
+      'mixed' => 'assets/gio/ic_mixer.png',
+      _ => switch (tx['direction']) {
+        0 => 'assets/go_ic_send.png',
+        1 => 'assets/go_ic_receive.png',
+        _ => null,
+      },
     };
-    return CircleAvatar(
-      radius: 17,
-      backgroundColor: color.withValues(alpha: .12),
-      child: Icon(
-        icon,
-        size: 21,
-        color: color,
-        semanticLabel: transactionDirection(tx),
-      ),
+    final label = transactionDirection(tx);
+    if (image != null) {
+      return Image.asset(
+        image,
+        width: size,
+        height: size,
+        semanticLabel: label,
+      );
+    }
+    return Icon(
+      Icons.swap_horiz,
+      color: Theme.of(context).colorScheme.primary,
+      size: size,
+      semanticLabel: label,
     );
   }
 }
 
+// Preserve every significant atom without round-tripping through a double.
+String _compactAmount(String value, String asset) {
+  final amount = formatWalletAmount(value, asset);
+  final space = amount.indexOf(' ');
+  if (space < 0 || !amount.substring(0, space).contains('.')) return amount;
+  return amount.substring(0, space).replaceFirst(RegExp(r'\.?0+$'), '') +
+      amount.substring(space);
+}
+
 class TransactionAmount extends StatelessWidget {
-  const TransactionAmount(this.tx, this.asset, {super.key, this.size = 19});
+  const TransactionAmount(
+    this.tx,
+    this.asset, {
+    super.key,
+    this.size = 17,
+    this.bold = true,
+  });
   final Map<String, dynamic> tx;
   final String asset;
   final double size;
+  final bool bold;
 
   @override
   Widget build(BuildContext context) {
-    final sign = switch (tx['direction']) {
-      0 => '−',
-      1 => '+',
-      _ => '',
-    };
-    final amount = formatWalletAmount(tx['amount'] ?? '0', asset);
+    final raw = tx['amount'] ?? '0';
+    final amount = tx.containsKey('direction')
+        ? _compactAmount(raw, asset)
+        : formatWalletAmount(raw, asset);
+    final sign = tx['direction'] == 0 && !amount.startsWith('-') ? '-' : '';
     final point = amount.indexOf('.');
-    final split = point < 0
-        ? amount.length
-        : (point + 3).clamp(0, amount.length);
-    final end = amount.indexOf(' ', split);
+    final space = amount.indexOf(' ');
+    final end = space < 0 ? amount.length : space;
+    final split = point < 0 ? end : (point + 3).clamp(0, end);
     return FittedBox(
       fit: BoxFit.scaleDown,
       child: Text.rich(
         TextSpan(
           text: '$sign${amount.substring(0, split)}',
-          style: TextStyle(fontSize: size, fontWeight: FontWeight.bold),
+          style: TextStyle(
+            fontSize: size,
+            fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+          ),
           children: [
-            if (split < amount.length)
-              TextSpan(
-                text: amount.substring(split, end < 0 ? null : end),
-                style: TextStyle(fontSize: size * .73),
-              ),
-            if (end >= 0) TextSpan(text: amount.substring(end)),
+            TextSpan(
+              text: amount.substring(split),
+              style: TextStyle(fontSize: size * .76),
+            ),
           ],
         ),
         maxLines: 1,
@@ -872,230 +914,304 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
         color: Theme.of(context).colorScheme.primary,
         fontWeight: FontWeight.w600,
       ),
-      textAlign: TextAlign.end,
+      textAlign: TextAlign.start,
     ),
   );
 
   Widget _entries(String name, List rows) {
     final input = name == 'Inputs';
-    return Card(
-      child: ExpansionTile(
-        title: Text(name),
-        leading: CircleAvatar(radius: 15, child: Text('${rows.length}')),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        children: [
-          for (final item in rows) ...[
-            const Divider(height: 16),
-            _DetailBalanceRow(
-              label: [
-                if (!input) 'Output ${item["index"]}',
-                if ((item['accountNumber'] as int? ?? -1) >= 0)
-                  item['accountName'] ?? 'Account ${item["accountNumber"]}',
-                if (item['internal'] == true) 'Change',
-                if (item['scriptType'] != null) item['scriptType'],
-              ].join(' · '),
-              amount: formatWalletAmount(item['amount'] ?? '0', widget.asset),
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      shape: const Border(),
+      title: Text('${rows.length} $name ${input ? "consumed" : "created"}'),
+      childrenPadding: const EdgeInsets.only(bottom: 12),
+      children: [
+        for (final item in rows) ...[
+          const Divider(height: 16),
+          _DetailBalanceRow(
+            label: [
+              if (!input) 'Output ${item["index"]}',
+              if ((item['accountNumber'] as int? ?? -1) >= 0)
+                item['accountName'] ?? 'Account ${item["accountNumber"]}',
+              if (item['internal'] == true) 'Change',
+              if (item['scriptType'] != null) item['scriptType'],
+            ].join(' · '),
+            amount: formatWalletAmount(item['amount'] ?? '0', widget.asset),
+          ),
+          if ((item[input ? 'previousOutpoint' : 'address'] as String? ?? '')
+              .isNotEmpty)
+            _copyable(
+              input ? 'Outpoint' : 'Address',
+              item[input ? 'previousOutpoint' : 'address'],
             ),
-            if ((item[input ? 'previousOutpoint' : 'address'] as String? ?? '')
-                .isNotEmpty)
-              _copyable(
-                input ? 'Outpoint' : 'Address',
-                item[input ? 'previousOutpoint' : 'address'],
-              ),
-          ],
         ],
-      ),
+      ],
+    );
+  }
+
+  Widget _line(String label, Widget value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          flex: 2,
+          child: Text(
+            label,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(flex: 3, child: value),
+      ],
+    ),
+  );
+
+  Widget _menu(Map<String, dynamic> tx) {
+    final hash = tx['hash'] as String? ?? '';
+    final explorer = Uri.tryParse(tx['explorerUrl'] as String? ?? '');
+    final canOpen =
+        explorer != null &&
+        explorer.scheme == 'https' &&
+        explorer.host.isNotEmpty &&
+        hash.isNotEmpty &&
+        explorer.pathSegments.lastOrNull == hash;
+    return PopupMenuButton<String>(
+      tooltip: 'Transaction options',
+      icon: const Icon(Icons.more_horiz),
+      itemBuilder: (_) => [
+        for (final label in [
+          if (canOpen) 'View on explorer',
+          if (hash.isNotEmpty) 'Copy transaction ID',
+          'Technical details',
+          'Refresh transaction details',
+        ])
+          PopupMenuItem(value: label, child: Text(label)),
+      ],
+      onSelected: (action) {
+        switch (action) {
+          case 'View on explorer':
+            if (canOpen) _viewExplorer(explorer);
+          case 'Copy transaction ID':
+            _copy('Transaction ID', hash);
+          case 'Refresh transaction details':
+            setState(() => _details = _loadDetails());
+          case 'Technical details':
+            showDialog<void>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                scrollable: true,
+                title: const Text('Technical details'),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _line('Size', Text('${tx["size"] ?? "—"} bytes')),
+                    _line('Version', Text('${tx["version"] ?? "—"}')),
+                    _line('Lock time', Text('${tx["lockTime"] ?? "—"}')),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('OK'),
+                  ),
+                ],
+              ),
+            );
+        }
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const GioLabel('Transaction details'),
-      actions: [
-        IconButton(
-          tooltip: 'Refresh transaction details',
-          onPressed: () => setState(() => _details = _loadDetails()),
-          icon: const Icon(Icons.refresh),
-        ),
-      ],
-    ),
-    body: FutureBuilder<Map<String, dynamic>>(
-      future: _details,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return _ScreenError(
-            message: 'Could not load transaction details: ${snapshot.error}',
-            onRetry: () => setState(() => _details = _loadDetails()),
-          );
-        }
-        if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final tx = {...widget.transaction, ...snapshot.data!};
-        final hash = tx['hash'] as String? ?? '';
-        final inputs = tx['inputs'] as List? ?? const [];
-        final outputs = tx['outputs'] as List? ?? const [];
-        final status = transactionStatus(tx);
-        final source = {
-          for (final input in inputs)
-            if ((input['accountNumber'] as int? ?? -1) >= 0)
-              input['accountName'] ?? 'Account ${input["accountNumber"]}',
-        };
-        final explorer = Uri.tryParse(tx['explorerUrl'] as String? ?? '');
-        final toAccounts = {
-          for (final output in outputs)
-            if (output['internal'] != true &&
-                output['accountName'] is String &&
-                tx['direction'] != 0)
-              output['accountName'] as String,
-        };
-        final destinations = {
-          for (final output in outputs)
-            if (output['internal'] != true &&
-                (output['address'] as String? ?? '').isNotEmpty &&
-                (tx['direction'] != 1 ||
-                    (output['accountNumber'] as int? ?? -1) >= 0))
-              output['address'] as String,
-        };
-        final date = transactionDate(tx['timestamp']);
-        return Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+    body: SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: Card(
+            margin: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
+            child: FutureBuilder<Map<String, dynamic>>(
+              future: _details,
+              builder: (context, snapshot) {
+                final tx = {...widget.transaction, ...?snapshot.data};
+                return Column(
+                  children: [
+                    Row(
                       children: [
-                        Row(
-                          children: [
-                            TransactionGlyph(tx),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  TransactionAmount(tx, widget.asset, size: 24),
-                                  Text(
-                                    [
-                                      transactionDirection(tx),
-                                      ?tx['walletName'],
-                                      if (date.isNotEmpty) date,
-                                    ].join(' · '),
-                                  ),
-                                ],
-                              ),
+                        const BackButton(),
+                        Expanded(
+                          child: Text(
+                            translate(context, 'Transaction details'),
+                            style: const TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.bold,
                             ),
-                          ],
-                        ),
-                        const Divider(height: 28),
-                        if (source.isNotEmpty && tx['direction'] != 1)
-                          _DetailBalanceRow(
-                            label: 'From',
-                            amount: source.join(', '),
-                          ),
-                        if (toAccounts.isNotEmpty)
-                          _DetailBalanceRow(
-                            label: 'To',
-                            amount: toAccounts.join(', '),
-                          )
-                        else if (destinations.isNotEmpty)
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('To'),
-                              const SizedBox(width: 32),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    for (final address in destinations)
-                                      _copyable('Address', address),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        if ((tx['blockHeight'] as int? ?? -1) >= 0)
-                          _DetailBalanceRow(
-                            label: 'Included in block',
-                            amount: '${tx["blockHeight"]}',
-                          ),
-                        _DetailBalanceRow(
-                          label: 'Type',
-                          amount: tx['type'] ?? '—',
-                        ),
-                        _DetailBalanceRow(
-                          label: 'Confirmation status',
-                          amount: status.label,
-                        ),
-                        if (status.count != null)
-                          _DetailBalanceRow(
-                            label: 'Confirmations',
-                            amount: '${status.count}',
-                          ),
-                        _DetailBalanceRow(
-                          label: 'Transaction fee',
-                          amount: formatWalletAmount(
-                            tx['fee'] ?? '0',
-                            widget.asset,
                           ),
                         ),
-                        if ((tx['label'] as String? ?? '').isNotEmpty)
-                          _DetailBalanceRow(
-                            label: 'Label',
-                            amount: tx['label'],
-                          ),
-                        const SizedBox(height: 8),
-                        const GioLabel('Transaction ID'),
-                        if (hash.isNotEmpty) _copyable('Transaction ID', hash),
-                        if (explorer != null &&
-                            explorer.scheme == 'https' &&
-                            explorer.host.isNotEmpty &&
-                            hash.isNotEmpty &&
-                            explorer.pathSegments.lastOrNull == hash)
-                          TextButton.icon(
-                            onPressed: () => _viewExplorer(explorer),
-                            icon: const Icon(Icons.open_in_new, size: 16),
-                            label: const Text('View on explorer'),
-                          ),
+                        if (snapshot.hasData) _menu(tx),
                       ],
                     ),
-                  ),
-                ),
-                _entries('Inputs', inputs),
-                _entries('Outputs', outputs),
-                Card(
-                  child: ExpansionTile(
-                    title: const Text('Technical details'),
-                    childrenPadding: const EdgeInsets.symmetric(horizontal: 16),
+                    Expanded(child: _content(snapshot, tx)),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _content(
+    AsyncSnapshot<Map<String, dynamic>> snapshot,
+    Map<String, dynamic> tx,
+  ) {
+    if (snapshot.hasError) {
+      return _ScreenError(
+        message: 'Could not load transaction details: ${snapshot.error}',
+        onRetry: () => setState(() => _details = _loadDetails()),
+      );
+    }
+    if (!snapshot.hasData) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final colors = Theme.of(context).colorScheme;
+    final hash = tx['hash'] as String? ?? '';
+    final inputs = tx['inputs'] as List? ?? const [];
+    final outputs = tx['outputs'] as List? ?? const [];
+    final status = transactionStatus(tx);
+    final source = {
+      for (final input in inputs)
+        if ((input['accountNumber'] as int? ?? -1) >= 0)
+          input['accountName'] ?? 'Account ${input["accountNumber"]}',
+    };
+    final toAccounts = {
+      for (final output in outputs)
+        if (output['internal'] != true &&
+            output['accountName'] is String &&
+            tx['direction'] != 0)
+          output['accountName'] as String,
+    };
+    final destinations = {
+      for (final output in outputs)
+        if (output['internal'] != true &&
+            (output['address'] as String? ?? '').isNotEmpty &&
+            (tx['direction'] != 1 ||
+                (output['accountNumber'] as int? ?? -1) >= 0))
+          output['address'] as String,
+    };
+    final date = transactionDate(tx['timestamp'], detailed: true);
+    final statusColor = status.complete
+        ? const Color(0xff21835b)
+        : colors.onSurfaceVariant;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TransactionGlyph(tx, size: 30),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TransactionAmount(tx, widget.asset, size: 23, bold: false),
+                  if (date.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      date,
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+        const Divider(height: 44),
+        Padding(
+          padding: EdgeInsets.only(
+            left: MediaQuery.sizeOf(context).width < 360 ? 0 : 44,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (source.isNotEmpty && tx['direction'] != 1)
+                _line('From', Text(source.join(', '))),
+              if (toAccounts.isNotEmpty)
+                _line('To', Text(toAccounts.join(', ')))
+              else if (destinations.isNotEmpty)
+                _line(
+                  'To',
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _DetailBalanceRow(
-                        label: 'Size',
-                        amount: '${tx["size"] ?? "—"} bytes',
-                      ),
-                      _DetailBalanceRow(
-                        label: 'Version',
-                        amount: '${tx["version"] ?? "—"}',
-                      ),
-                      _DetailBalanceRow(
-                        label: 'Lock time',
-                        amount: '${tx["lockTime"] ?? "—"}',
-                      ),
+                      for (final address in destinations)
+                        _copyable('Address', address),
                     ],
                   ),
                 ),
-              ],
-            ),
+              if ((tx['blockHeight'] as int? ?? -1) >= 0)
+                _line('Included in block', Text('${tx["blockHeight"]}')),
+              _line('Type', Text(tx['type'] ?? '—')),
+              _line(
+                'Confirmation Status',
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 3,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: Icon(
+                              status.complete
+                                  ? Icons.check_circle_outline
+                                  : Icons.schedule,
+                              size: 16,
+                              color: statusColor,
+                            ),
+                          ),
+                          TextSpan(
+                            text:
+                                ' ${status.complete ? "Confirmed" : status.label}',
+                          ),
+                        ],
+                      ),
+                      style: TextStyle(color: statusColor),
+                    ),
+                    if (status.count != null)
+                      Text(
+                        '· ${status.count} ${status.count == 1 ? "Confirmation" : "Confirmations"}',
+                      ),
+                  ],
+                ),
+              ),
+              _line(
+                'Transaction Fee',
+                Text(_compactAmount(tx['fee'] ?? '0', widget.asset)),
+              ),
+              if ((tx['label'] as String? ?? '').isNotEmpty)
+                _line('Label', Text(tx['label'])),
+              if (hash.isNotEmpty)
+                _line('Transaction ID', _copyable('Transaction ID', hash)),
+              _entries('Inputs', inputs),
+              _entries('Outputs', outputs),
+            ],
           ),
-        );
-      },
-    ),
-  );
+        ),
+      ],
+    );
+  }
 }
 
 class _ScreenError extends StatelessWidget {

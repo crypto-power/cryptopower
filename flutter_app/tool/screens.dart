@@ -14,6 +14,91 @@ import 'package:cryptopower_flutter/wallet_screens.dart';
 import 'package:cryptopower_flutter/gio_features.dart';
 import 'package:cryptopower_flutter/gio_settings.dart';
 
+class _HistoryPreview extends FakeWalletBackend {
+  static const hash =
+      '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  @override
+  Future<Map<String, dynamic>> call(
+    String method, [
+    Map<String, Object?> params = const {},
+  ]) async {
+    if (method == 'walletActivity') return {'synced': true, 'revision': 1};
+    if (method == 'dashboard') {
+      return {
+        'wallets': [
+          {
+            'id': 43,
+            'name': 'Savings',
+            'asset': 'BTC',
+            'opened': true,
+            'synced': true,
+            'total': '0 BTC',
+          },
+        ],
+      };
+    }
+    if (method == 'walletOverview') {
+      return {
+        ...await super.call(method, params),
+        'name': 'dex-dcr',
+        'activitySupported': true,
+        'total': '0.0999749 DCR',
+      };
+    }
+    if (method != 'transactions' && method != 'transactionDetails') {
+      return super.call(method, params);
+    }
+    final stamp =
+        DateTime(2026, 12, 21, 14, 43, 15).millisecondsSinceEpoch ~/ 1000;
+    final rows = [
+      for (final (i, amount) in const [
+        '0.0999749',
+        '19.9998461',
+        '0.0999749',
+        '0.1',
+        '9.9999747',
+        '6.64961758',
+        '5',
+        '39.999965',
+        '4',
+      ].indexed)
+        {
+          'hash': i == 0 ? hash : 'sample-$i',
+          'type': 'Regular',
+          'blockHeight': 1143069 - i,
+          'timestamp': stamp - i * 2592000,
+          'amount': amount,
+          'direction': [0, 2, 7].contains(i) ? 1 : 0,
+        },
+    ];
+    final tip = {'bestHeight': 1143081, 'requiredConfirmations': 2};
+    if (method == 'transactions') {
+      return {
+        ...tip,
+        'transactions': params['walletId'] == 42 && params['staking'] != true
+            ? rows
+            : [],
+      };
+    }
+    return {
+      ...tip,
+      ...rows.first,
+      'fee': '0.0000251 DCR',
+      'inputs': [
+        {'previousOutpoint': 'sample:0', 'amount': '0.1 DCR'},
+      ],
+      'outputs': [
+        {
+          'index': 0,
+          'amount': '0.0999749 DCR',
+          'accountNumber': 0,
+          'accountName': 'default',
+        },
+      ],
+    };
+  }
+}
+
 void main() {
   testWidgets('screens', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -527,6 +612,30 @@ void main() {
     await tester.pumpAndSettle();
     await press(find.text('Export transactions'));
     await snap('93-export');
+    final history = _HistoryPreview()..verified = true;
+    await show(
+      WalletHomeScreen(
+        backend: history,
+        walletId: 42,
+        name: 'dex-dcr',
+        asset: 'DCR',
+        quotes: const {'DCR': (price: r'$7.40', change: '+1%')},
+      ),
+      '103-portfolio',
+      sample: false,
+    );
+    await tap('Transactions');
+    await snap('104-transactions');
+    await tester.tap(
+      find.byKey(const ValueKey('transaction-${_HistoryPreview.hash}')),
+    );
+    await snap('105-transaction-details');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('transaction-${_HistoryPreview.hash}')),
+      findsOneWidget,
+    );
     await show(const StakingPreview(), '94-staking');
     await tester.drag(find.byType(ListView), const Offset(0, -950));
     await tester.pumpAndSettle();

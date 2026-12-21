@@ -614,6 +614,7 @@ func (asset *Asset) resetSyncData() {
 	asset.syncData.synced = false
 	asset.syncData.cancelSync = nil
 	asset.syncData.syncCanceled = nil
+	asset.syncData.stopTransactions = nil
 	asset.syncData.activeSyncData = nil
 	asset.syncData.mu.Unlock()
 

@@ -25,11 +25,12 @@ type SyncData struct {
 	syncProgressListeners map[string]*sharedW.SyncProgressListener
 	showLogs              bool
 
-	synced       bool
-	syncing      bool
-	cancelSync   context.CancelFunc
-	cancelRescan context.CancelFunc
-	syncCanceled chan struct{}
+	synced           bool
+	syncing          bool
+	cancelSync       context.CancelFunc
+	cancelRescan     context.CancelFunc
+	syncCanceled     chan struct{}
+	stopTransactions func()
 
 	bestBlockHeight int32 // Synced peers best block height.
 
@@ -233,7 +234,8 @@ func (asset *Asset) SpvSync() error {
 	asset.syncData.restartSyncRequested = false
 	asset.syncData.syncing = true
 	asset.syncData.cancelSync = cancel
-	asset.syncData.syncCanceled = make(chan struct{})
+	stopped := make(chan struct{})
+	asset.syncData.syncCanceled = stopped
 	asset.syncData.activeSyncData.syncer = syncer
 	asset.syncData.mu.Unlock()
 
@@ -259,10 +261,16 @@ func (asset *Asset) SpvSync() error {
 			}
 		}
 
-		// Close the syncer channel after the syncer.Run stops.
-		close(asset.syncData.syncCanceled)
-		// reset sync variables
+		// No new sync callbacks can register a listener after Run returns.
+		// Wait for the old subscription before closing or reopening the wallet.
+		asset.syncData.mu.RLock()
+		stopTransactions := asset.syncData.stopTransactions
+		asset.syncData.mu.RUnlock()
+		if stopTransactions != nil {
+			stopTransactions()
+		}
 		asset.resetSyncData()
+		close(stopped)
 	}()
 	return nil
 }
@@ -279,6 +287,7 @@ func (asset *Asset) RestartSpvSync() error {
 func (asset *Asset) CancelSync() {
 	asset.syncData.mu.RLock()
 	cancelSync := asset.syncData.cancelSync
+	stopped := asset.syncData.syncCanceled
 	asset.syncData.mu.RUnlock()
 
 	if cancelSync != nil {
@@ -299,7 +308,7 @@ func (asset *Asset) CancelSync() {
 		cancelSync()
 
 		// When sync terminates and syncer.Run returns, we will get notified on this channel.
-		<-asset.syncData.syncCanceled
+		<-stopped
 	}
 
 	// Indicate that the sync shutdown process is fully complete.

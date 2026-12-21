@@ -2,68 +2,121 @@ package dcr
 
 import (
 	"decred.org/dcrwallet/v5/errors"
+	"decred.org/dcrwallet/v5/wallet"
 	sharedW "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
 	"github.com/crypto-power/cryptopower/libwallet/utils"
 )
 
 func (asset *Asset) listenForTransactions() {
+	asset.syncData.mu.Lock()
+	defer asset.syncData.mu.Unlock()
+	if asset.syncData.stopTransactions != nil || asset.syncData.syncCanceled == nil {
+		return
+	}
+	done := make(chan struct{})
+	stop := make(chan struct{})
+	asset.syncData.stopTransactions = func() {
+		close(stop)
+		<-done
+	}
 	go func() {
+		defer close(done)
 		n := asset.Internal().DCR.NtfnServer.TransactionNotifications()
+		processNotifications(n.C, stop, n.Done, asset.processTransactionNotification)
+	}()
+}
 
-		for {
-			select {
-			case v := <-n.C:
-				if v == nil {
-					return
-				}
-				for _, transaction := range v.UnminedTransactions {
-					tempTransaction, err := asset.decodeTransactionWithTxSummary(&transaction, nil)
-					if err != nil {
-						log.Errorf("[%d] Error ntfn parse tx: %v", asset.ID, err)
-						return
-					}
-
-					overwritten, err := asset.GetWalletDataDb().SaveOrUpdate(&sharedW.Transaction{}, tempTransaction)
-					if err != nil {
-						log.Errorf("[%d] New Tx save err: %v", asset.ID, err)
-						return
-					}
-
-					if !overwritten {
-						log.Infof("[%d] New Transaction %s", asset.ID, tempTransaction.Hash)
-						asset.mempoolTransactionNotification(tempTransaction)
-					}
-				}
-
-				for _, block := range v.AttachedBlocks {
-					blockHash := block.Header.BlockHash()
-					for _, transaction := range block.Transactions {
-						tempTransaction, err := asset.decodeTransactionWithTxSummary(&transaction, &blockHash)
-						if err != nil {
-							log.Errorf("[%d] Error ntfn parse tx: %v", asset.ID, err)
-							return
-						}
-
-						_, err = asset.GetWalletDataDb().SaveOrUpdate(&sharedW.Transaction{}, tempTransaction)
-						if err != nil {
-							log.Errorf("[%d] Incoming block replace tx error :%v", asset.ID, err)
-							return
-						}
-						asset.publishTransactionConfirmed(transaction.Hash.String(), int32(block.Header.Height))
-					}
-
-					asset.publishBlockAttached(int32(block.Header.Height))
-				}
-
-				if len(v.AttachedBlocks) > 0 {
-					asset.checkWalletMixers()
-				}
-
-			case <-asset.syncData.syncCanceled:
-				n.Done()
-			}
+// dcrwallet can send on its unbuffered notification channel while holding
+// the wallet lock. Both transaction decoding and mixer checks need that
+// same lock. Keep receiving while a single worker processes events in order
+// so an unmined transaction can never overwrite its later confirmation.
+func processNotifications(in <-chan *wallet.TransactionNotifications, stop <-chan struct{}, unsubscribe func(), process func(*wallet.TransactionNotifications)) {
+	work := make(chan *wallet.TransactionNotifications)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for notification := range work {
+			process(notification)
 		}
 	}()
+	var pending []*wallet.TransactionNotifications
+	defer func() {
+		// Done starts draining the upstream channel. Release the producer
+		// before waiting on any wallet reads in the consumer.
+		unsubscribe()
+		for _, v := range pending {
+			work <- v
+		}
+		close(work)
+		<-done
+	}()
+	for {
+		var send chan<- *wallet.TransactionNotifications
+		var next *wallet.TransactionNotifications
+		if len(pending) > 0 {
+			send, next = work, pending[0]
+		}
+		select {
+		case <-stop:
+			return
+		case v, ok := <-in:
+			if !ok {
+				return
+			}
+			if v != nil {
+				pending = append(pending, v)
+			}
+		case send <- next:
+			pending[0] = nil
+			pending = pending[1:]
+		}
+	}
+}
+
+func (asset *Asset) processTransactionNotification(v *wallet.TransactionNotifications) {
+	for _, transaction := range v.UnminedTransactions {
+		tempTransaction, err := asset.decodeTransactionWithTxSummary(&transaction, nil)
+		if err != nil {
+			log.Errorf("[%d] Error ntfn parse tx: %v", asset.ID, err)
+			continue
+		}
+
+		overwritten, err := asset.GetWalletDataDb().SaveOrUpdate(&sharedW.Transaction{}, tempTransaction)
+		if err != nil {
+			log.Errorf("[%d] New Tx save err: %v", asset.ID, err)
+			continue
+		}
+
+		if !overwritten {
+			log.Infof("[%d] New Transaction %s", asset.ID, tempTransaction.Hash)
+			asset.mempoolTransactionNotification(tempTransaction)
+		}
+	}
+
+	for _, block := range v.AttachedBlocks {
+		blockHash := block.Header.BlockHash()
+		for _, transaction := range block.Transactions {
+			tempTransaction, err := asset.decodeTransactionWithTxSummary(&transaction, &blockHash)
+			if err != nil {
+				log.Errorf("[%d] Error ntfn parse tx: %v", asset.ID, err)
+				continue
+			}
+
+			_, err = asset.GetWalletDataDb().SaveOrUpdate(&sharedW.Transaction{}, tempTransaction)
+			if err != nil {
+				log.Errorf("[%d] Incoming block replace tx error :%v", asset.ID, err)
+				continue
+			}
+			asset.publishTransactionConfirmed(transaction.Hash.String(), int32(block.Header.Height))
+		}
+
+		asset.publishBlockAttached(int32(block.Header.Height))
+	}
+
+	if len(v.AttachedBlocks) > 0 {
+		asset.checkWalletMixers()
+	}
+
 }
 
 // AddTxAndBlockNotificationListener registers a set of functions to be invoked
