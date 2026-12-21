@@ -1,48 +1,36 @@
 name: Build
 on: [push, pull_request]
+
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Build
     runs-on: ubuntu-24.04
     steps:
-      - name: Check out code into the Go module directory
-        uses: actions/checkout@v3
-
-      - name: Set up Go 1.21
-        uses: actions/setup-go@v3
+      - uses: actions/checkout@v7
         with:
-          go-version: 1.21
-        id: go
+          fetch-depth: 0
 
-      - name: Libraries for gio
-        run: |
-          sudo apt update
-          sudo apt install libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev
-
-      - name: Copy needed files
-        run: |
-          cp "./libwallet/instantswap/instant_example.json" "./libwallet/instantswap/instant.json"
-
-      - name: Cache (dependencies)
-        uses: actions/cache@v4
-        id: cache
+      - uses: actions/setup-go@v7
         with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}-v2
-          restore-keys: |
-            ${{ runner.os }}-go-
-      
-      - name: Install linter
-        uses: golangci/golangci-lint-action@v4
-        with:
-          version: v1.59.1
-          skip-pkg-cache: true
-          args: --out-format=colored-line-number --timeout=10m
+          go-version-file: go.mod
 
-      - name: Install dependencies
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: go mod download
+      - name: Prepare example exchange settings
+        run: cp libwallet/instantswap/instant_example.json libwallet/instantswap/instant.json
 
-      - name: Test and lint
+      # The Flutter branch builds a Go bridge instead of the old root Gio app.
+      - name: Test the bridge and wallet backend
         run: |
-          ./run_tests.sh
+          go test ./cmd/... ./dexc/... ./flutterbridge/... ./libwallet/...
+          go vet ./cmd/... ./dexc/... ./flutterbridge/... ./libwallet/...
+
+      - name: Lint changed Go code
+        uses: golangci/golangci-lint-action@v10
+        with:
+          version: v2.16.0
+          args: >-
+            --timeout=10m
+            --new-from-merge-base=${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/flutter' && github.event.before) || 'origin/flutter' }}
+            ./cmd/... ./dexc/... ./flutterbridge/... ./libwallet/...

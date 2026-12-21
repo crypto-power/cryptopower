@@ -5,12 +5,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
+
 	"github.com/crypto-power/cryptopower/libwallet"
 	"github.com/crypto-power/cryptopower/libwallet/assets/dcr"
 	w "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
 	"github.com/crypto-power/cryptopower/libwallet/utils"
-	"sort"
-	"strings"
 )
 
 // Progress describes balances in the two designated accounts. Unrelated
@@ -215,7 +216,7 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 		return s.launch("governance", func(ctx context.Context) (any, error) {
 			if m.NetType() == utils.Testnet {
 				if err := m.ConsensusAgenda.Sync(ctx); err != nil {
-					return nil, errors.New("Testnet agenda status unavailable. Showing local consensus changes.")
+					return nil, errors.New("agenda status unavailable on Testnet. Showing local consensus changes")
 				}
 				return object{}, nil
 			}
