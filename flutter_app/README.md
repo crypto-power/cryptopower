@@ -249,3 +249,74 @@ compare exact APK signer certificates or the signed iOS application identifier.
 They cannot verify store eligibility, signer rotation, the selected network,
 data retention or wallet recovery. Confirm those separately on a disposable
 installation. Never use the debug Testnet build to replace a shipping wallet.
+
+## Ethereum and BNB test accounts
+
+Build with `--dart-define=CRYPTOPOWER_NETWORK=testnet` for public testnets or
+`--dart-define=CRYPTOPOWER_NETWORK=simulation` for two local EVM nodes. Open
+**Wallets → Ethereum & BNB Smart Chain** or use the same entry on the welcome
+screen. Mainnet builds do not offer this account. Use a dedicated test phrase.
+
+Each profile has one independent encrypted account. A new account generates
+24 English BIP39 words and requires backup verification before use. Restore
+uses the first address at `m/44'/60'/0'/0/0` with no additional BIP39
+passphrase. The spending password encrypts the phrase locally. The same
+address is used across EVM networks within the profile. Funds remain on
+their original chain. This account is separate from BTC, DCR and LTC.
+
+| Network | Chain ID | Assets | Actions |
+| --- | ---: | --- | --- |
+| Ethereum Sepolia | 11155111 | ETH, USDC | Receive and send |
+| BNB Smart Chain Testnet | 97 | tBNB | Receive and send |
+| Polygon Amoy | 80002 | POL, USDC | Receive and send |
+| Avalanche Fuji | 43113 | AVAX, USDC | Receive and send |
+| Base Sepolia | 84532 | ETH, USDC | Receive and check balance |
+| Arbitrum Sepolia | 421614 | ETH, USDC | Receive and check balance |
+| OP Sepolia | 11155420 | ETH, USDC | Receive and check balance |
+
+USDC uses [Circle's test contracts](https://developers.circle.com/stablecoins/usdc-contract-addresses).
+Rollup sends are disabled pending network-specific fee handling. No RPC calls
+are needed to create or recover an account or display its QR code. Explicit
+balance, receipt and transfer requests use the selected network's provider.
+Network Privacy disables those requests. A review binds the chain, recipient,
+amount, gas price, gas limit and nonce for three minutes. A transaction hash
+may be returned even if the provider times out. Check its receipt before
+retrying. Mined means included in a block, not finality. Only the 50 most
+recent outgoing transactions from this installation are stored locally.
+Recovery from words does not restore this list.
+
+### Local verification
+
+Use an Anvil executable and the example exchange configuration from the
+build instructions. The integration test uses disposable wallets and
+starts two temporary Anvil instances on loopback ports 8545 and 8546.
+These simulate Ethereum-compatible transactions, including chain ID and
+nonce checks. They do not reproduce BNB consensus. The token test uses a
+mock balance and verifies the mined call data.
+
+```sh
+# From the repository root
+export CP_ANVIL="$(command -v anvil)"
+go test -count=1 ./libwallet/assets/evm ./flutterbridge
+bash flutter_app/tool/build_bridge.sh desktop
+cd flutter_app
+CRYPTOPOWER_GO_BRIDGE="$PWD/build/tools/cryptopower-flutter-bridge" flutter test test/evm_wallet_test.dart
+```
+
+To check public RPCs separately, run
+`CP_EVM_READS=1 go test -count=1 -run TestPublicNetworks ./libwallet/assets/evm`
+from the repository root. It queries only the zero address.
+
+For interactive local testing, run these two nodes in separate terminals.
+The Android USB routes are only needed when testing on a phone.
+
+```sh
+anvil --silent --host 127.0.0.1 --port 8545 --chain-id 31337
+anvil --silent --host 127.0.0.1 --port 8546 --chain-id 31338
+adb reverse --no-rebind tcp:8545 tcp:8545
+adb reverse --no-rebind tcp:8546 tcp:8546
+```
+
+Use an isolated development device. Local Anvil control methods are
+unauthenticated. Remove the routes after testing with
+`adb reverse --remove tcp:8545` and `adb reverse --remove tcp:8546`.

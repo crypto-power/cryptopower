@@ -13,11 +13,13 @@ import (
 	"sync/atomic"
 
 	"github.com/crypto-power/cryptopower/libwallet"
+	"github.com/crypto-power/cryptopower/libwallet/assets/evm"
 	sharedwallet "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
 	"github.com/crypto-power/cryptopower/libwallet/utils"
 )
 
 type Service struct {
+	evmReview        *evm.Review
 	logs             *diagnosticLogs
 	rateRevision     atomic.Uint64
 	proposalRevision atomic.Uint64
@@ -289,6 +291,8 @@ func (s *Service) Call(payload string) string {
 	switch req.Method {
 	case "status":
 		result, err = s.status()
+	case "evmStatus", "evmCreate", "evmRestore", "evmGetSeed", "evmVerifySeed", "evmBalance", "evmReview", "evmSend", "evmReceipt":
+		result, err = s.evmCall(req)
 	case "recordLaunch":
 		// Store this independently of wallet creation. A user may dismiss the
 		// tutorial and return later to restore a wallet.
@@ -879,7 +883,8 @@ func (s *Service) status() (map[string]any, error) {
 	return map[string]any{
 		"network":            string(s.manager.NetType()),
 		"startupSecuritySet": s.manager.IsStartupSecuritySet(), "startupLocked": false, "settings": s.settings(),
-		"wallets": infos,
+		"wallets":      infos,
+		"evmAvailable": len(evm.Networks(string(s.manager.NetType()))) > 0,
 	}, nil
 }
 
