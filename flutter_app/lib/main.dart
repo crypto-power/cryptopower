@@ -282,7 +282,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                 children: [
                                   Image.asset(
                                     page.asset,
-                                    width: 280,
+                                    width: 278,
                                     height: imageHeight,
                                     fit: BoxFit.fill,
                                   ),
@@ -336,7 +336,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                   shape: BoxShape.circle,
                                   color: dot == _page
                                       ? colors.primary
-                                      : const Color(0xffc4cbd2),
+                                      : const Color(0xffc4c4c4),
                                 ),
                               ),
                           ],
@@ -442,7 +442,7 @@ class _SetupTypeScreenState extends State<SetupTypeScreen> {
                               textAlign: TextAlign.center,
                               style: const TextStyle(
                                 fontSize: 16,
-                                fontWeight: FontWeight.bold,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                             const SizedBox(height: 38),
@@ -485,14 +485,20 @@ class _SetupTypeScreenState extends State<SetupTypeScreen> {
               child: Row(
                 children: [
                   const SizedBox(width: 8),
-                  const BackButton(),
-                  const Spacer(),
-                  Flexible(
+                  BackButton(
+                    color: colors.onSurfaceVariant,
+                    style: const ButtonStyle(
+                      iconSize: WidgetStatePropertyAll(18),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
                     child: Text(
                       translate(context, 'Language'),
+                      textAlign: TextAlign.end,
                       style: const TextStyle(
                         fontSize: 16,
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
@@ -557,7 +563,7 @@ class _SetupChoice extends StatelessWidget {
                     translate(context, title),
                     style: const TextStyle(
                       fontSize: 20,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
@@ -593,9 +599,9 @@ class _SetupChoice extends StatelessWidget {
               translate(context, description),
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                color: Theme.of(context).colorScheme.onSurface,
                 fontSize: 16,
-                height: 1.15,
+                height: 1.2,
                 letterSpacing: 0,
               ),
             ),
@@ -900,27 +906,31 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 70,
-        leadingWidth: 48,
+        leadingWidth: 46,
         titleSpacing: 0,
         leading: IconButton(
           tooltip: 'Back',
           onPressed: () => Navigator.of(context).maybePop(),
-          icon: const Icon(Icons.arrow_back),
+          icon: Icon(
+            Icons.arrow_back,
+            size: 18,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
         ),
         title: const Text(
           'Create wallet',
-          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 18),
+          style: TextStyle(fontWeight: FontWeight.normal, fontSize: 18),
         ),
       ),
       body: SafeArea(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 3, 36, 24),
+            padding: const EdgeInsets.fromLTRB(16, 3, 34, 24),
             children: [
               const Text(
                 'Select Asset Type',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
@@ -935,7 +945,7 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
                 ),
                 items: [
                   for (final (ticker, image) in const [
-                    ('DCR', 'logo_dcr_blue'),
+                    ('DCR', 'logo_dcr'),
                     ('BTC', 'go_logo_btc'),
                     ('LTC', 'go_logo_ltc'),
                   ])
@@ -945,11 +955,17 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
                         children: [
                           Image.asset(
                             'assets/$image.png',
-                            width: 24,
+                            width: 21,
                             height: 24,
                           ),
-                          const SizedBox(width: 10),
-                          Text(ticker),
+                          const SizedBox(width: 7),
+                          Text(
+                            ticker,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ],
                       ),
                     ),

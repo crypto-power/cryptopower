@@ -92,6 +92,7 @@ type activity struct {
 	wallet   w.Asset
 	revision atomic.Uint64
 	percent  atomic.Int32
+	target   atomic.Int32
 }
 
 const listenerID = "flutterbridge"
@@ -108,7 +109,8 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 			}
 		}
 		err := wallet.AddSyncProgressListener(&w.SyncProgressListener{
-			OnSyncStarted: func() { a.percent.Store(0); changed() }, OnSyncCompleted: func() { a.percent.Store(100); changed() },
+			OnSyncStarted:        func() { a.target.Store(0); a.percent.Store(0); changed() },
+			OnSyncCompleted:      func() { a.percent.Store(100); changed() },
 			OnSyncEndedWithError: func(error) { changed() }, OnSyncCanceled: func(bool) { changed() },
 			OnPeerConnectedOrDisconnected: func(int32) { changed() },
 			OnCFiltersFetchProgress: func(r *w.CFiltersFetchProgressReport) {
@@ -118,6 +120,7 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 			},
 			OnHeadersFetchProgress: func(r *w.HeadersFetchProgressReport) {
 				if r != nil {
+					a.target.Store(r.TotalHeadersToFetch)
 					progress(r.GeneralSyncProgress)
 				}
 			},
@@ -144,7 +147,29 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 		}
 		s.activity[id] = a
 	}
-	return object{"network": s.manager.NetType(), "autoSync": wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false), "ratesRevision": s.rateRevision.Load(), "walletId": id, "revision": a.revision.Load(), "progress": a.percent.Load(), "peers": wallet.ConnectedPeers(), "synced": wallet.IsSynced(), "syncing": wallet.IsSyncing(), "rescanning": wallet.IsRescanning()}, nil
+	// Whole percentages can stay at zero for minutes on a long initial
+	// download. Give iOS the actual header counts for continued processing.
+	var height int32
+	target := a.target.Load()
+	if target > 0 && wallet.IsSyncing() {
+		if block := wallet.GetBestBlock(); block != nil {
+			height = block.Height
+		}
+	}
+	return object{
+		"syncHeight":    height,
+		"syncTarget":    target,
+		"network":       s.manager.NetType(),
+		"autoSync":      wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false),
+		"ratesRevision": s.rateRevision.Load(),
+		"walletId":      id,
+		"revision":      a.revision.Load(),
+		"progress":      a.percent.Load(),
+		"peers":         wallet.ConnectedPeers(),
+		"synced":        wallet.IsSynced(),
+		"syncing":       wallet.IsSyncing(),
+		"rescanning":    wallet.IsRescanning(),
+	}, nil
 }
 
 func (s *Service) unwatch(id int) {

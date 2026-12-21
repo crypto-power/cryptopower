@@ -86,11 +86,13 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
               child: Column(
                 children: [
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       SizedBox(
-                        width: 26,
+                        width: 24,
                         child: IconButton(
-                          padding: EdgeInsets.zero,
+                          alignment: Alignment.topCenter,
+                          padding: const EdgeInsets.only(top: 2),
                           onPressed: () => Navigator.maybePop(context),
                           icon: const Icon(Icons.close, size: 18),
                           tooltip: 'Close',
@@ -105,7 +107,8 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
                           ),
                         ),
                       ),
-                      DecoratedBox(
+                      Container(
+                        padding: const EdgeInsets.all(5),
                         decoration: BoxDecoration(
                           color: colors.outlineVariant,
                           borderRadius: BorderRadius.circular(8),
@@ -122,7 +125,15 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
                                       ? colors.surface
                                       : null,
                                   foregroundColor: colors.onSurface,
-                                  minimumSize: const Size(58, 42),
+                                  minimumSize: const Size(54, 37),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  textStyle: const TextStyle(
+                                    fontFamily: 'Source Sans 3',
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 0,
+                                  ),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 10,
                                   ),
@@ -141,19 +152,37 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
                       ),
                     ],
                   ),
-                  if (!hex)
+                  if (!hex) ...[
+                    const SizedBox(height: 13),
                     Row(
                       children: [
-                        SizedBox(
-                          width: 44,
-                          child: Transform.scale(
-                            scale: .7,
-                            child: Switch(value: paste, onChanged: toggle),
+                        Expanded(
+                          child: MergeSemantics(
+                            child: InkWell(
+                              onTap: () => toggle(!paste),
+                              child: Row(
+                                children: [
+                                  GioSwitch(value: paste, onChanged: toggle),
+                                  const SizedBox(width: 4),
+                                  const Expanded(
+                                    child: Text(
+                                      'Paste Seed Words',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        letterSpacing: 0,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
-                        const Expanded(child: Text('Paste Seed Words')),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
                           decoration: BoxDecoration(
                             color: colors.outlineVariant,
                             borderRadius: BorderRadius.circular(8),
@@ -161,6 +190,14 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
                           child: DropdownButtonHideUnderline(
                             child: DropdownButton<int>(
                               value: length,
+                              isDense: true,
+                              style: TextStyle(
+                                fontFamily: 'Source Sans 3',
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14,
+                                color: colors.onSurface,
+                              ),
+                              iconSize: 20,
                               items: [
                                 for (final n in [
                                   12,
@@ -184,15 +221,18 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
                         ),
                       ],
                     ),
+                  ],
                   Expanded(
                     child: Scrollbar(
                       controller: scroll,
                       thumbVisibility: true,
+                      thickness: 6,
+                      radius: const Radius.circular(3),
                       child: ListView(
                         controller: scroll,
                         key: ValueKey((hex, paste)),
                         padding: const EdgeInsets.only(
-                          top: 16,
+                          top: 11,
                           bottom: 16,
                           right: 10,
                         ),
@@ -229,9 +269,9 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
                             Card(
                               child: Padding(
                                 padding: const EdgeInsets.fromLTRB(
-                                  16,
                                   15,
-                                  16,
+                                  15,
+                                  15,
                                   16,
                                 ),
                                 child: Column(
@@ -276,7 +316,7 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
                                                 ),
                                             prefixIcon: Container(
                                               alignment: Alignment.center,
-                                              width: 36,
+                                              width: 39,
                                               decoration: BoxDecoration(
                                                 border: Border(
                                                   right: BorderSide(
@@ -288,14 +328,14 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
                                               child: Text(
                                                 '${i + 1}',
                                                 style: const TextStyle(
-                                                  fontSize: 12,
+                                                  fontSize: 13,
                                                 ),
                                               ),
                                             ),
                                             prefixIconConstraints:
                                                 const BoxConstraints.tightFor(
-                                                  width: 36,
-                                                  height: 36,
+                                                  width: 39,
+                                                  height: 31,
                                                 ),
                                           ),
                                         ),

@@ -20,10 +20,14 @@ func TestWalletLifecycle(t *testing.T) {
 				DBDirPath:       t.TempDir(),
 				StakeOptions:    &StakeOptions{},
 				GapLimit:        20,
+				MixSplitLimit:   10,
 				AccountGapLimit: wallet.DefaultAccountGapLimit,
 				DBMutex:         new(sync.Mutex),
 			})
 			l.SetDatabaseDriver(driver)
+			if cfg := l.(*dcrLoader).walletConfig(nil, nil); !cfg.MixingEnabled || cfg.MixSplitLimit != 10 {
+				t.Fatal("wallet did not receive configured mix limit")
+			}
 			t.Cleanup(func() {
 				if _, loaded := l.GetLoadedWallet(); loaded {
 					if err := l.UnloadWallet(); err != nil {
@@ -53,6 +57,15 @@ func TestWalletLifecycle(t *testing.T) {
 				if w.WatchingOnly() != watchingOnly {
 					t.Fatalf("WatchingOnly = %v, want %v", w.WatchingOnly(), watchingOnly)
 				}
+				worker := l.(*dcrLoader).workerDone
+				if (worker == nil) != watchingOnly {
+					t.Fatal("incorrect wallet worker state")
+				}
+				select {
+				case <-worker:
+					t.Fatal("wallet worker exited early")
+				default:
+				}
 				if !w.MixingEnabled() {
 					t.Fatal("mixing must remain enabled after the v5 migration")
 				}
@@ -69,8 +82,14 @@ func TestWalletLifecycle(t *testing.T) {
 			for _, watchingOnly := range []bool{false, true} {
 				walletID := "spending"
 				if watchingOnly {
+					done := l.(*dcrLoader).workerDone
 					if err := l.UnloadWallet(); err != nil {
 						t.Fatal(err)
+					}
+					select {
+					case <-done:
+					default:
+						t.Fatal("wallet unloaded before worker stopped")
 					}
 					walletID = "watching"
 					loaded, err = l.CreateWatchingOnlyWallet(ctx, &loader.WatchOnlyWalletParams{

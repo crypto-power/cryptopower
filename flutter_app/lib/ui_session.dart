@@ -64,6 +64,49 @@ Future<bool> reviewPreview(
     ) ??
     false;
 
+class GioSwitch extends StatelessWidget {
+  const GioSwitch({super.key, required this.value, required this.onChanged});
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 38,
+    height: 28,
+    child: FittedBox(
+      child: Switch(
+        value: value,
+        onChanged: onChanged,
+        thumbIcon: const WidgetStatePropertyAll(
+          Icon(Icons.circle, color: Colors.transparent),
+        ),
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+    ),
+  );
+}
+
+class GioSwitchTile extends StatelessWidget {
+  const GioSwitchTile({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.onChanged,
+  });
+  final Widget title;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: ListTile(
+      title: title,
+      onTap: onChanged == null ? null : () => onChanged!(!value),
+      trailing: GioSwitch(value: value, onChanged: onChanged),
+    ),
+  );
+}
+
 class SessionToggle extends StatelessWidget {
   const SessionToggle(this.label, {super.key, this.group = '', this.warning});
   final String label, group;
@@ -72,7 +115,7 @@ class SessionToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     final session = PreviewScope.of(context);
     final id = '$group/$label';
-    return SwitchListTile(
+    return GioSwitchTile(
       title: Text(
         translate(context, label),
         style: const TextStyle(
@@ -106,7 +149,13 @@ class SessionChoice extends StatelessWidget {
     final current = session?.read(id, options.first) ?? options.first;
     return ListTile(
       title: Text(title),
-      trailing: Text(current),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(current, style: const TextStyle(fontSize: 14, letterSpacing: 0)),
+          const Icon(Icons.chevron_right, size: 18),
+        ],
+      ),
       onTap: session == null
           ? null
           : () async {
