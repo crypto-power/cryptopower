@@ -12,6 +12,15 @@ Future<void> main() async {
     if (!ok) throw StateError(stage);
   }
 
+  Future<void> expectDenied(String method, Map<String, Object?> params) async {
+    try {
+      await backend.call(method, params);
+    } on WalletBackendException {
+      return;
+    }
+    throw StateError('Unexpected access during $stage');
+  }
+
   final addresses = <int, String>{};
   const password = 'disposable-only';
   Future<void> verify(int id) async {
@@ -68,6 +77,10 @@ Future<void> main() async {
     stage = 'reopen';
     final status = await backend.initialize('testnet');
     check(status['startupLocked'] == true && status['wallets'].isEmpty);
+    stage = 'protected startup';
+    await expectDenied('dashboard', {});
+    await expectDenied('openWallets', {'passphrase': 'wrong'});
+    await expectDenied('accounts', {'walletId': addresses.keys.first});
     stage = 'unlock';
     final wallets =
         (await backend.call('openWallets', {'passphrase': password}))['wallets']
@@ -76,6 +89,8 @@ Future<void> main() async {
     for (final w in wallets) {
       final id = w['id'] as int;
       check(addresses.containsKey(id));
+      stage = 'reject incorrect spending password';
+      await expectDenied('getSeed', {'walletId': id, 'passphrase': 'wrong'});
       await verify(id);
     }
     debugPrint('CPQA reopened');

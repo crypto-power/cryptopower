@@ -142,7 +142,7 @@ class FakeWalletBackend implements WalletBackend {
         'fee': '0.00001000',
         'estimatedSize': 250,
       },
-      'sendBroadcast' => {'hash': 'deadbeef01234567'},
+      'sendBroadcast' => {'hash': 'ab' * 32},
       'changeWalletPassphrase' => {'network': 'mainnet', 'wallets': <Object>[]},
       'deleteWallet' => {'network': 'mainnet', 'wallets': <Object>[]},
       'receiveAddress' => {

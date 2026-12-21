@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -366,7 +367,7 @@ func (s *Service) accounts(params json.RawMessage) (map[string]any, error) {
 	for _, account := range accounts.Accounts {
 		result = append(result, summarizeAccount(wallet, account))
 	}
-	return map[string]any{"accounts": result, "reviewedSend": true}, nil
+	return map[string]any{"accounts": result, "reviewedSend": true, "network": s.manager.NetType()}, nil
 }
 
 func (s *Service) createAccount(params json.RawMessage) (accountInfo, error) {
@@ -479,8 +480,15 @@ func (s *Service) accountDetails(params json.RawMessage) (accountDetailsResult, 
 	}, nil
 }
 
+// Accept only the decimal format shown on the confirmation screen.
+// big.Rat also accepts fractions, exponents and non-decimal bases.
+var coinDecimal = regexp.MustCompile(`^[0-9]{1,19}([.][0-9]{1,8})?$`)
+
 func parseCoinAmount(amount string) (int64, error) {
 	amount = strings.TrimSpace(amount)
+	if !coinDecimal.MatchString(amount) {
+		return 0, errors.New("enter a positive decimal amount with up to 8 decimal places")
+	}
 	rat, ok := new(big.Rat).SetString(amount)
 	if !ok || rat.Sign() <= 0 {
 		return 0, errors.New("amount must be a positive coin value")
@@ -1054,16 +1062,16 @@ func (s *Service) verifySeed(params json.RawMessage) (map[string]bool, error) {
 
 func (s *Service) getSeed(params json.RawMessage) (string, error) {
 	var input struct {
-		WalletID   int    `json:"walletId"`
+		WalletID   *int   `json:"walletId"`
 		Passphrase string `json:"passphrase"`
 	}
 	if err := json.Unmarshal(params, &input); err != nil {
 		return "", errors.New("invalid getSeed parameters")
 	}
-	if input.WalletID < 0 || input.Passphrase == "" {
+	if input.WalletID == nil || *input.WalletID < 0 || input.Passphrase == "" {
 		return "", errors.New("wallet id and passphrase are required")
 	}
-	w := s.manager.WalletWithID(input.WalletID)
+	w := s.manager.WalletWithID(*input.WalletID)
 	if w == nil {
 		return "", errors.New("wallet not found")
 	}
