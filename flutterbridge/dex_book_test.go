@@ -23,7 +23,7 @@ func TestDexVolumeFromClosedCandles(t *testing.T) {
 	v := new(volumeWindow)
 	v.update(&core.CandlesPayload{DurMilliSecs: hour, Candles: rows})
 	totals := v.totals()
-	if totals["quote"] != uint64(300) || totals["base"] != uint64(48) || totals["end"] != uint64(25*hour) {
+	if totals["quote"] != uint64(300) || totals["base"] != uint64(48) || totals["end"] != 25*hour {
 		t.Fatalf("unexpected candle totals %v", totals)
 	}
 	v.update(core.CandleUpdate{DurMilliSecs: hour, Candle: &msgjson.Candle{EndStamp: 25*hour + 1, QuoteVolume: 31}})

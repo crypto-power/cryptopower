@@ -732,7 +732,7 @@ func (s *Service) transactions(params json.RawMessage) (map[string]any, error) {
 		newestFirst = *input.NewestFirst
 	}
 	// TxFilterAll covers regular, mixed and coinbase transactions only.
-	filter := int32(utils.TxFilterAll)
+	filter := utils.TxFilterAll
 	if input.Staking {
 		if wallet.GetAssetType() != utils.DCRWalletAsset {
 			return nil, errors.New("staking transactions require a DCR wallet")

@@ -589,13 +589,13 @@ func (s *Service) dexBondReview(c libwallet.DEXClient, p dexRequest, ex *core.Ex
 				return nil, errors.New("invalid renewal stop request")
 			}
 		} else {
-			cap, err := bondLimit(max(ex.Auth.TargetTier, p.Lots)+uint64(ex.Auth.PenaltyComps), unit)
+			limit, err := bondLimit(max(ex.Auth.TargetTier, p.Lots)+uint64(ex.Auth.PenaltyComps), unit)
 			if err != nil {
 				return nil, err
 			}
 			f.BondAssetID = &id
-			f.MaxBondedAmt = &cap
-			out["cap"], out["amount"], out["buffer"] = cap, unit*p.Lots, c.BondsFeeBuffer(id)
+			f.MaxBondedAmt = &limit
+			out["cap"], out["amount"], out["buffer"] = limit, unit*p.Lots, c.BondsFeeBuffer(id)
 		}
 		r.options = f
 		r.previousTarget = ex.Auth.TargetTier
@@ -609,12 +609,12 @@ func (s *Service) dexBondReview(c libwallet.DEXClient, p dexRequest, ex *core.Ex
 		} else {
 			f.MaintainTier = &p.MaintainTier
 			if p.MaintainTier {
-				cap, err := bondLimit(p.Lots, unit)
+				limit, err := bondLimit(p.Lots, unit)
 				if err != nil {
 					return nil, err
 				}
-				f.MaxBondedAmt = &cap
-				out["cap"] = cap
+				f.MaxBondedAmt = &limit
+				out["cap"] = limit
 			}
 		}
 		r.bond = f
