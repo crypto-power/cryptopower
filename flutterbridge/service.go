@@ -291,7 +291,7 @@ func (s *Service) Call(payload string) string {
 	switch req.Method {
 	case "status":
 		result, err = s.status()
-	case "evmStatus", "evmCreate", "evmRestore", "evmGetSeed", "evmVerifySeed", "evmBalance", "evmReview", "evmSend", "evmReceipt":
+	case "evmStatus", "evmCreate", "evmRestore", "evmGetSeed", "evmVerifySeed", "evmBalance", "evmReview", "evmSend", "evmReceipt", "evmHistory", "evmInspectToken", "evmImportToken", "evmRemoveToken":
 		result, err = s.evmCall(req)
 	case "recordLaunch":
 		// Store this independently of wallet creation. A user may dismiss the
