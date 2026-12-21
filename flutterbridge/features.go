@@ -173,23 +173,23 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 		reset := func() { a.syncReport.Store(nil); changed() }
 		err := wallet.AddSyncProgressListener(&w.SyncProgressListener{
 			OnSyncStarted: func() {
-				a.events.add(slog.LevelInfo, "Sync started")
-				s.logs.app.add(slog.LevelInfo, "Wallet sync started")
+				a.events.event(slog.LevelInfo, "Sync started")
+				s.logs.app.add(slog.LevelInfo, "CRPW: Wallet sync started")
 				reset()
 			},
 			OnSyncCompleted: func() {
-				a.events.add(slog.LevelInfo, "Sync completed")
-				s.logs.app.add(slog.LevelInfo, "Wallet sync completed")
+				a.events.event(slog.LevelInfo, "Sync completed")
+				s.logs.app.add(slog.LevelInfo, "CRPW: Wallet sync completed")
 				reset()
 			},
 			OnSyncEndedWithError: func(error) {
-				a.events.add(slog.LevelError, "Sync failed")
-				s.logs.app.add(slog.LevelError, "Wallet sync failed")
+				a.events.event(slog.LevelError, "Sync failed")
+				s.logs.app.add(slog.LevelError, "CRPW: Wallet sync failed")
 				reset()
 			},
 			OnSyncCanceled: func(bool) {
-				a.events.add(slog.LevelInfo, "Sync canceled")
-				s.logs.app.add(slog.LevelInfo, "Wallet sync canceled")
+				a.events.event(slog.LevelInfo, "Sync canceled")
+				s.logs.app.add(slog.LevelInfo, "CRPW: Wallet sync canceled")
 				reset()
 			},
 			OnPeerConnectedOrDisconnected: a.recordPeerCount,
@@ -239,9 +239,9 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 			wallet.RemoveSyncProgressListener(listenerID)
 			return nil, err
 		}
-		a.events.add(slog.LevelInfo, fmt.Sprintf("Monitoring %s wallet on %s", wallet.GetAssetType(), wallet.NetType()))
+		a.events.event(slog.LevelInfo, fmt.Sprintf("Monitoring %s wallet on %s", wallet.GetAssetType(), wallet.NetType()))
 		a.recordPeerCount(wallet.ConnectedPeers())
-		s.logs.app.add(slog.LevelDebug, "Listening for wallet activity")
+		s.logs.app.add(slog.LevelDebug, "CRPW: Listening for wallet activity")
 		s.activity[id] = a
 	}
 	// Whole percentages can stay at zero for minutes on a long initial
@@ -353,15 +353,15 @@ func (s *Service) feature(req request) (any, error) {
 	case "walletSettings", "setWalletPreference", "walletStats", "walletLog":
 		return s.walletSettings(req.Method, p)
 	case "applicationLog":
-		return s.logs.app.page(p.Cursor)
+		return s.logs.app.view(p.Cursor)
 	case "settings":
 		return s.settings(), nil
 	case "setPreference":
 		result, err := s.setPreference(p)
 		if err != nil {
-			s.logs.app.add(slog.LevelWarn, "Preference change rejected")
+			s.logs.app.add(slog.LevelWarn, "CRPW: Preference change rejected")
 		} else {
-			s.logs.app.add(slog.LevelInfo, "Application preferences updated")
+			s.logs.app.add(slog.LevelInfo, "CRPW: Application preferences updated")
 		}
 		if err == nil && (p.Name == "privacy" || p.Name == "exchange") {
 			s.rateRevision.Add(1)
@@ -420,13 +420,13 @@ func (s *Service) feature(req request) (any, error) {
 			if err := wallet.RescanBlocks(); err != nil {
 				return nil, err
 			}
-			a.events.add(slog.LevelInfo, "Requested blockchain rescan")
-			s.logs.app.add(slog.LevelInfo, "Wallet rescan requested")
+			a.events.event(slog.LevelInfo, "Requested blockchain rescan")
+			s.logs.app.add(slog.LevelInfo, "CRPW: Wallet rescan requested")
 			return nil, nil
 		case "cancelRescan":
 			wallet.CancelRescan()
 			if a := s.activity[wallet.GetWalletID()]; a != nil {
-				a.events.add(slog.LevelInfo, "Cancellation requested")
+				a.events.event(slog.LevelInfo, "Cancellation requested")
 			}
 			return nil, nil
 		default:

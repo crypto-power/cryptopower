@@ -71,6 +71,17 @@ void main() {
             reason: method,
           );
         }
+        final appLog = (await backend.call('applicationLog'))['log'] as String;
+        final walletLog =
+            (await backend.call('walletLog', {'walletId': wallet['id']}))['log']
+                as String;
+        expect(appLog, contains('[INF] CRPW: Wallet service started'));
+        expect(walletLog, contains('[INF] DCR: Connected peers:'));
+        for (final log in [appLog, walletLog]) {
+          expect(log, isNot(contains('integration-only passphrase')));
+          expect(log, isNot(contains(seed['value'] as String)));
+          expect(log, isNot(contains(dataDirectory.path)));
+        }
         await backend.call('setPreference', {
           'name': 'privacy',
           'enabled': true,

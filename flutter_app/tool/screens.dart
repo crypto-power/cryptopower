@@ -257,7 +257,53 @@ void main() {
       '30-coins',
     );
     await show(const MigrationPage(['Sample DCR']), '31-migrate');
-    await show(const LogPage(log: '[INF] Wallet opened'), '32-log');
+    await show(
+      const LogPage(
+        log: '''
+2026-12-21 15:14:52.975 [INF] CRPW: Wallet service started on Testnet
+2026-12-21 15:14:52.976 [INF] DLWL: Loaded 0 wallets
+2026-12-21 15:14:56.912 [INF] SHWL: Creating Wallet
+2026-12-21 15:15:00.076 [INF] SHWL: Created Wallet
+2026-12-21 15:15:05.195 [INF] CRPW: Wallet sync started
+2026-12-21 15:18:33.899 [INF] EXT: fetching DCR-USDT rate from binance
+2026-12-21 15:18:34.003 [INF] EXT: fetching from other exchanges
+2026-12-21 15:18:34.003 [INF] EXT: fetching DCR-USDT rate from binanceus
+2026-12-21 15:18:34.224 [INF] EXT: fetching DCR-USDT rate from messari
+2026-12-21 15:18:34.226 [INF] EXT: fetching DCR-USDT rate from kucoin
+2026-12-21 15:18:35.483 [INF] EXT: kucoin is chosen
+2026-12-21 15:18:56.832 [INF] EXT: fetching BTC-USDT rate from kucoin
+2026-12-21 15:18:56.836 [INF] EXT: fetching from other exchanges
+2026-12-21 15:18:56.836 [INF] EXT: fetching BTC-USDT rate from binance
+2026-12-21 15:18:57.559 [INF] EXT: binance is chosen
+2026-12-21 15:18:57.559 [INF] EXT: fetching LTC-USDT rate from binance
+2026-12-21 15:18:57.609 [INF] EXT: fetching LTC-USDT rate from binanceus
+2026-12-21 15:18:57.611 [INF] EXT: fetching LTC-USDT rate from messari
+2026-12-21 15:18:58.368 [INF] EXT: kucoin is chosen
+2026-12-21 15:19:02.671 [INF] CRPW: Wallet sync completed''',
+      ),
+      '32-log',
+    );
+    await show(
+      const LogPage(
+        title: 'Wallet log',
+        log: '''
+2026-12-21 16:02:00.624 [INF] DCR: The wallet has been unlocked without a time limit
+2026-12-21 16:24:33.467 [INF] DCR: Discovering used accounts
+2026-12-21 16:24:33.647 [INF] DCR: Discovering used addresses for 1 account(s)
+2026-12-21 16:24:33.835 [INF] DCR: Updated address discovery indexes
+2026-12-21 16:24:33.835 [INF] DCR: Updating DB with discovered addresses...
+2026-12-21 16:24:33.836 [INF] DCR: Finished address discovery
+2026-12-21 16:24:33.839 [INF] DCR: Loading active addresses and unspent outputs...
+2026-12-21 16:24:33.857 [INF] DCR: Registered for HD address notifications
+2026-12-21 16:24:33.861 [INF] DCR: Registered for transaction notifications for all relevant outputs
+2026-12-21 16:24:33.862 [INF] DCR: Rescanning block range [1143079, 1143081]...
+2026-12-21 16:24:33.865 [INF] DCR: Rescan complete
+2026-12-21 16:24:33.867 [INF] DCR: Indexing transactions start height: 1143072, end height: 1143081
+2026-12-21 16:24:33.890 [INF] DCR: Transaction index finished at 1143081, 22 transaction(s) indexed in total
+2026-12-21 16:24:37.890 [INF] DCR: Sync completed''',
+      ),
+      '91-wallet-log',
+    );
     await show(
       const DexMarket(server: 'Example', pair: 'DCR/BTC'),
       '33-market',

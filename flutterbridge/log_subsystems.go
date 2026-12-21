@@ -1,9 +1,6 @@
 package flutterbridge
 
 import (
-	"fmt"
-	"path/filepath"
-	"runtime"
 	"sync"
 	"sync/atomic"
 
@@ -75,50 +72,7 @@ func (l *subsystem[L]) Level() L {
 }
 func (l *subsystem[L]) SetLevel(level L) { l.minimum.Store(uint32(level)) }
 
-// Never format a caller's arguments. Errors, unformatted messages and even
-// format strings may carry a wallet name, a seed, a URL or transaction data.
-// Keep a reviewed description for known events, and only the source location
-// for other messages so they are still traceable in the corresponding build.
-var diagnosticMessages = map[string]string{
-	"Shutting down libwallet":                                                   "Shutting down libwallet",
-	"db closed successfully":                                                    "Database closed",
-	"Shutting down log rotator":                                                 "Shutting down log rotator",
-	"Shutdown log rotator successfully":                                         "Log rotator stopped",
-	"DB.Save error: %v":                                                         "Database write failed",
-	"closing upstream db failed: %v":                                            "Database close failed",
-	"Canceling sync. May take a while for sync to fully cancel.":                "Canceling sync",
-	"Cancelling sync. May take a while for sync to fully cancel.":               "Canceling sync",
-	"Sync fully cancelled.":                                                     "Sync canceled",
-	"Stopping (%s) wallet and its neutrino interface":                           "Stopping wallet and Neutrino",
-	"Synchronizing wallet (%s) with network...":                                 "Synchronizing wallet with network",
-	"(%v) SPV wallet closed":                                                    "SPV wallet closed",
-	"Current sync progress update is on block %v, target sync block is %v":      "Sync progress updated",
-	"Connected to %d peer on %s.":                                               "Peer connected",
-	"Connected to %d peers on %s.":                                              "Peers connected",
-	"Step 1 of 3 - fetching fetchCFiltersStarted.":                              "Fetching compact filters",
-	"Step 1 of 3 - fetching %d block headers.":                                  "Fetching block headers",
-	"Fetch headers completed.":                                                  "Fetch headers completed",
-	"Step 2 of 3 - discovering used addresses.":                                 "Discovering used addresses",
-	"Address discovery complete.":                                               "Address discovery complete",
-	"Step 3 of 3 - Scanning block headers.":                                     "Scanning block headers",
-	"Syncing %d%%, %s remaining, discovering used addresses.":                   "Address discovery in progress",
-	"Syncing %d%%, %s remaining, scanning %d of %d block headers.":              "Scanning block headers",
-	"rescan job failed: %v":                                                     "Rescan failed",
-	"Rescan complete":                                                           "Rescan complete",
-	"Rescan canceled.":                                                          "Rescan canceled",
-	"Rescan canceled through context":                                           "Rescan canceled",
-	"[%d] Indexing transactions start height: %d, end height: %d":               "Indexing transactions",
-	"[%d] Transaction index finished at %d, %d transaction(s) indexed in total": "Transaction index complete",
-	"[%d] New Transaction %s":                                                   "New transaction",
-	"Running account mixer":                                                     "Running account mixer",
-	"[%d] Stopping cspp mixer":                                                  "Stopping mixer",
-	"Consensus agenda sync: stopped":                                            "Agenda sync stopped",
-	"Consensus Agenda sync: started":                                            "Agenda sync started",
-	"Consensus Agenda sync: update complete":                                    "Agenda sync complete",
-	"Returning address (account=%v branch=%v child=%v)":                         "Returning wallet address",
-}
-
-func (l *subsystem[L]) emit(level slog.Level, template string) {
+func (l *subsystem[L]) emit(level slog.Level, template string, args []any) {
 	d := activeDiagnostics.Load()
 	if d == nil || level < l.floor || uint32(level) < l.minimum.Load() || uint32(level) < d.minimum.Load() {
 		return
@@ -127,12 +81,9 @@ func (l *subsystem[L]) emit(level slog.Level, template string) {
 	if l.asset != "" {
 		dest = d.wallets[l.asset]
 	}
-	message := diagnosticMessages[template]
-	if message == "" {
-		_, file, line, _ := runtime.Caller(2)
-		message = fmt.Sprintf("%s:%d (details withheld)", filepath.Base(file), line)
+	if message := reviewedLogMessage(l.tag, template, args); message != "" {
+		dest.add(level, l.tag+": "+message)
 	}
-	dest.add(level, l.tag+" "+message)
 }
 
 func firstString(args []any) string {
@@ -142,18 +93,18 @@ func firstString(args []any) string {
 	s, _ := args[0].(string)
 	return s
 }
-func (l *subsystem[L]) Tracef(s string, _ ...any)    { l.emit(slog.LevelTrace, s) }
-func (l *subsystem[L]) Debugf(s string, _ ...any)    { l.emit(slog.LevelDebug, s) }
-func (l *subsystem[L]) Infof(s string, _ ...any)     { l.emit(slog.LevelInfo, s) }
-func (l *subsystem[L]) Warnf(s string, _ ...any)     { l.emit(slog.LevelWarn, s) }
-func (l *subsystem[L]) Errorf(s string, _ ...any)    { l.emit(slog.LevelError, s) }
-func (l *subsystem[L]) Criticalf(s string, _ ...any) { l.emit(slog.LevelCritical, s) }
-func (l *subsystem[L]) Trace(v ...any)               { l.emit(slog.LevelTrace, firstString(v)) }
-func (l *subsystem[L]) Debug(v ...any)               { l.emit(slog.LevelDebug, firstString(v)) }
-func (l *subsystem[L]) Info(v ...any)                { l.emit(slog.LevelInfo, firstString(v)) }
-func (l *subsystem[L]) Warn(v ...any)                { l.emit(slog.LevelWarn, firstString(v)) }
-func (l *subsystem[L]) Error(v ...any)               { l.emit(slog.LevelError, firstString(v)) }
-func (l *subsystem[L]) Critical(v ...any)            { l.emit(slog.LevelCritical, firstString(v)) }
+func (l *subsystem[L]) Tracef(s string, v ...any)    { l.emit(slog.LevelTrace, s, v) }
+func (l *subsystem[L]) Debugf(s string, v ...any)    { l.emit(slog.LevelDebug, s, v) }
+func (l *subsystem[L]) Infof(s string, v ...any)     { l.emit(slog.LevelInfo, s, v) }
+func (l *subsystem[L]) Warnf(s string, v ...any)     { l.emit(slog.LevelWarn, s, v) }
+func (l *subsystem[L]) Errorf(s string, v ...any)    { l.emit(slog.LevelError, s, v) }
+func (l *subsystem[L]) Criticalf(s string, v ...any) { l.emit(slog.LevelCritical, s, v) }
+func (l *subsystem[L]) Trace(v ...any)               { l.emit(slog.LevelTrace, firstString(v), nil) }
+func (l *subsystem[L]) Debug(v ...any)               { l.emit(slog.LevelDebug, firstString(v), nil) }
+func (l *subsystem[L]) Info(v ...any)                { l.emit(slog.LevelInfo, firstString(v), nil) }
+func (l *subsystem[L]) Warn(v ...any)                { l.emit(slog.LevelWarn, firstString(v), nil) }
+func (l *subsystem[L]) Error(v ...any)               { l.emit(slog.LevelError, firstString(v), nil) }
+func (l *subsystem[L]) Critical(v ...any)            { l.emit(slog.LevelCritical, firstString(v), nil) }
 
 func init() {
 	app := func(tag string) slog.Logger { return &subsystem[slog.Level]{tag: tag} }
