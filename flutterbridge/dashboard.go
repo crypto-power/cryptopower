@@ -34,17 +34,36 @@ func (s *Service) dashboard() object {
 			out["updated"] = updated.Unix()
 		}
 	}
-	if !m.IsPrivacyModeOn() && m.IsHTTPAPIPrivacyModeOff(utils.GovernanceHTTPAPI) && m.Politeia != nil && m.NetType() == utils.Mainnet {
-		rows := []object{}
-		proposals, err := m.Politeia.GetProposalsRaw(libwallet.ProposalCategoryAll, 0, 3, true, "")
-		if err == nil {
-			for _, p := range proposals {
-				rows = append(rows, proposalRow(libwallet.Proposal{Proposal: p}))
-			}
+	if m.IsHTTPAPIPrivacyModeOff(utils.GovernanceHTTPAPI) {
+		if rows, err := s.proposalRows(3, ""); err == nil {
+			out["proposals"] = rows
 		}
-		out["proposals"] = rows
 	}
 	return out
+}
+
+// Both pages use the same source. Public Testnet browsing is read-only
+// and never initiates a refresh from the dashboard.
+func (s *Service) proposalRows(limit int32, query string) ([]object, error) {
+	m := s.manager
+	rows := []object{}
+	if m.NetType() == utils.Testnet {
+		if feed := s.publicFeed.Load(); feed != nil && m.IsHTTPAPIPrivacyModeOff(utils.GovernanceHTTPAPI) {
+			rows = (*feed)[:min(int(limit), len(*feed))]
+		}
+		return rows, nil
+	}
+	if m.NetType() != utils.Mainnet || m.Politeia == nil {
+		return rows, nil
+	}
+	proposals, err := m.Politeia.GetProposalsRaw(libwallet.ProposalCategoryAll, 0, limit, true, query)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range proposals {
+		rows = append(rows, proposalRow(libwallet.Proposal{Proposal: p}))
+	}
+	return rows, nil
 }
 
 func proposalRow(p libwallet.Proposal) object {

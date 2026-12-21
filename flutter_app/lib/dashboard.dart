@@ -541,6 +541,14 @@ class _ProposalFeed extends StatelessWidget {
                     ),
                   ],
                 ),
+            if (header == null && items.firstOrNull?['readOnly'] == true)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Mainnet · Read only',
+                  style: TextStyle(color: c.onSurfaceVariant),
+                ),
+              ),
             for (final p in items)
               Builder(
                 builder: (context) {

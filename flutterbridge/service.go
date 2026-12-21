@@ -18,23 +18,24 @@ import (
 )
 
 type Service struct {
-	logs          *diagnosticLogs
-	rateRevision  atomic.Uint64
-	dexReview     *dexReview
-	dexCancel     func()
-	dexStream     *dexBookStream
-	alerts        transactionAlerts
-	mu            sync.Mutex
-	manager       *libwallet.AssetsManager
-	closed        bool
-	startupLocked bool
-	activity      map[int]*activity
-	job           *operation
-	operations    map[uint64]*operation
-	publicFeed    atomic.Pointer[[]object]
-	sequence      uint64
-	draft         *sendDraft
-	quote         *quote
+	logs             *diagnosticLogs
+	rateRevision     atomic.Uint64
+	proposalRevision atomic.Uint64
+	dexReview        *dexReview
+	dexCancel        func()
+	dexStream        *dexBookStream
+	alerts           transactionAlerts
+	mu               sync.Mutex
+	manager          *libwallet.AssetsManager
+	closed           bool
+	startupLocked    bool
+	activity         map[int]*activity
+	job              *operation
+	operations       map[uint64]*operation
+	publicFeed       atomic.Pointer[[]object]
+	sequence         uint64
+	draft            *sendDraft
+	quote            *quote
 }
 
 type request struct {
@@ -229,6 +230,9 @@ func NewService(rootDir, network string) (*Service, error) {
 
 	s := &Service{manager: manager, startupLocked: manager.VerifyStartupPassphrase("") != nil, activity: make(map[int]*activity)}
 	s.logs = logs
+	if netType == utils.Testnet {
+		s.restorePublicFeed()
+	}
 	s.startLogging()
 	manager.ListenForRate(func() { s.rateRevision.Add(1); s.rateUpdated() })
 	return s, nil

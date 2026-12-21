@@ -85,6 +85,10 @@ func TestPublicServices(t *testing.T) {
 				haveVotes = true
 			}
 		}
+		recent := invoke(t, "dashboard", p)["proposals"].([]any)
+		if len(recent) == 0 || len(recent) > 3 || recent[0].(map[string]any)["token"] != item["token"] {
+			t.Fatal("overview feed differs from governance")
+		}
 		if !haveVotes {
 			t.Fatal("missing public vote results")
 		}
@@ -187,5 +191,50 @@ func TestPublicProposalRow(t *testing.T) {
 	}
 	if row := publicProposalRow(p, www.VoteSummary{}); row["yes"] != nil || row["status"] != "Vote data unavailable" {
 		t.Fatal(row)
+	}
+}
+
+func TestOverviewPublicFeed(t *testing.T) {
+	root := t.TempDir()
+	open := func() *Service {
+		s, err := NewService(root, "testnet")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	s.manager.SetHTTPAPIPrivacyMode(utils.GovernanceHTTPAPI, true)
+	if rows, _ := s.dashboard()["proposals"].([]object); len(rows) != 0 {
+		t.Fatal("unexpected proposals before browsing")
+	}
+	rows := []object{}
+	for _, token := range []string{"0123456789abcdef", "0123456789abcdee", "0123456789abcded", "0123456789abcdec"} {
+		rows = append(rows, object{"name": "Example", "token": token, "active": false, "readOnly": true, "yes": 12, "no": 5, "pass": 60})
+	}
+	s.savePublicFeed(rows)
+	if s.proposalRevision.Load() == 0 {
+		t.Fatal("missing update")
+	}
+	check := func(s *Service) {
+		recent := s.dashboard()["proposals"].([]object)
+		all, err := s.proposalRows(100, "")
+		if err != nil || len(recent) != 3 || len(all) != 4 || recent[0]["token"] != rows[0]["token"] || recent[2]["token"] != rows[2]["token"] || recent[0]["active"] != false || recent[0]["readOnly"] != true || recent[0]["yes"] == nil {
+			t.Fatal("incorrect public feed", recent, err)
+		}
+	}
+	check(s)
+	s.Close()
+	s = open()
+	defer s.Close()
+	check(s)
+	s.manager.SetPrivacyMode(true)
+	if _, ok := s.dashboard()["proposals"]; ok {
+		t.Fatal("privacy mode exposed proposals")
+	}
+	s.manager.SetPrivacyMode(false)
+	s.manager.SetHTTPAPIPrivacyMode(utils.GovernanceHTTPAPI, false)
+	if _, ok := s.dashboard()["proposals"]; ok {
+		t.Fatal("disabled governance exposed proposals")
 	}
 }

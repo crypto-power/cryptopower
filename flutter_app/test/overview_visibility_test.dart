@@ -10,6 +10,7 @@ class _OverviewBackend extends FakeWalletBackend {
   bool secondary = false, mixing = false, recovery = false, populated = false;
   int? viewedMixer;
   int revision = 1;
+  int proposalRevision = 0;
 
   @override
   Future<Map<String, dynamic>> call(
@@ -47,6 +48,7 @@ class _OverviewBackend extends FakeWalletBackend {
           'synced': !recovery,
           'syncing': false,
           'ratesRevision': 1,
+          'proposalRevision': proposalRevision,
           'discoveryPasswordRequired': recovery,
         };
       case 'dashboard':
@@ -64,6 +66,12 @@ class _OverviewBackend extends FakeWalletBackend {
                 'author': 'Test',
                 'version': '1',
                 'status': 'Approved',
+                'readOnly': true,
+                'yes': 12,
+                'no': 5,
+                'pass': 60,
+                'quorum': 20,
+                'eligible': 100,
                 'timestamp': 1730000000,
               },
           ],
@@ -139,6 +147,31 @@ Future<void> _open(WidgetTester t, _OverviewBackend backend) async {
 }
 
 void main() {
+  testWidgets(
+    'Overview refreshes read-only votes independently of wallet and rate changes',
+    (t) async {
+      final backend = _OverviewBackend();
+      await _open(t, backend);
+      expect(find.text('Recent Proposals'), findsNothing);
+      await t.tap(find.text('Wallets'));
+      await t.pumpAndSettle();
+      backend.populated = true;
+      backend.proposalRevision++;
+      await t.tap(find.text('Overview'));
+      await t.pumpAndSettle();
+      expect(find.text('Recent Proposals'), findsOneWidget);
+      expect(find.text('Mainnet · Read only'), findsOneWidget);
+      expect(find.byKey(const ValueKey('vote-bar-demo')), findsOneWidget);
+      expect(find.text('17 votes'), findsOneWidget);
+      backend.populated = false;
+      backend.proposalRevision++;
+      await t.pump(const Duration(seconds: 3));
+      await t.pumpAndSettle();
+      expect(find.text('Recent Proposals'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('Empty and locked wallets show no empty cards or unlock prompt', (
     t,
   ) async {

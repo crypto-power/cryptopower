@@ -263,6 +263,7 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 		"network":              s.manager.NetType(),
 		"autoSync":             wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false),
 		"ratesRevision":        s.rateRevision.Load(),
+		"proposalRevision":     s.proposalRevision.Load(),
 		"walletId":             id,
 		"revision":             a.revision.Load(),
 		"transactionEvents":    a.transactions.Load(),
@@ -421,6 +422,9 @@ func (s *Service) feature(req request) (any, error) {
 			s.logs.app.add(slog.LevelWarn, "CRPW: Preference change rejected")
 		} else {
 			s.logs.app.add(slog.LevelInfo, "CRPW: Application preferences updated")
+		}
+		if err == nil && p.Name == "Governance API(s)" {
+			s.proposalRevision.Add(1)
 		}
 		if err == nil && (p.Name == "privacy" || p.Name == "exchange") {
 			s.rateRevision.Add(1)

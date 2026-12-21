@@ -143,9 +143,11 @@ CP_CHECK_PUBLIC=1 go test -count=1 -run '^TestPublic(Services|Proposals)$' -v ./
 
 Market Overview uses the source selected in **Fetch Exchange Rate**.
 **None** disables price requests. **Exchange API** controls instant swaps
-separately. On Testnet, **Browse Mainnet proposals** loads read-only records
-in memory, separate from the voting database. Local consensus choices are
-available even when remote agenda status is unavailable.
+separately. On Testnet, **Browse Mainnet proposals** saves public summaries
+locally, separate from the voting database. Overview shows the three latest
+summaries, marked read-only, while the Governance API is enabled and privacy
+mode is off. Refresh the list in Governance. Opening Overview does not
+contact Politeia. Local consensus choices remain available offline.
 
 To check the public book, use the following opt-in test with `testnet` or
 `mainnet`. It opens a temporary view-only connection with no linked wallets,

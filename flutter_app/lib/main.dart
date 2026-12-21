@@ -1593,7 +1593,7 @@ class WalletHomeScreen extends StatefulWidget {
 
 class _WalletHomeScreenState extends State<WalletHomeScreen>
     with WidgetsBindingObserver {
-  int? rateRevision;
+  int? rateRevision, proposalRevision;
   DateTime? retryAfter;
   int retrySeconds = 3;
   bool foreground = true;
@@ -1815,7 +1815,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
       if (changed ||
           otherChanged ||
           rateRevision == null ||
-          rateRevision != data['ratesRevision']) {
+          rateRevision != data['ratesRevision'] ||
+          proposalRevision != data['proposalRevision']) {
         await _dashboardData();
         // Subscribe as soon as the dashboard returns the other wallet IDs.
         if (firstDashboard && mounted && id == widget.walletId) {
@@ -1823,6 +1824,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
         }
         if (mounted && id == widget.walletId) {
           rateRevision = data['ratesRevision'] as int?;
+          proposalRevision = data['proposalRevision'] as int?;
         }
       }
     } on WalletBackendException {
@@ -2788,11 +2790,16 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
               total: _hidden ? '••••' : portfolio.total,
               visibility: visibility,
               section: _section,
-              select: (item) => setState(() {
-                _showTradeHistory = false;
-                _showStakingHistory = false;
-                _section = item;
-              }),
+              select: (item) {
+                setState(() {
+                  _showTradeHistory = false;
+                  _showStakingHistory = false;
+                  _section = item;
+                });
+                if (item == Section.overview && poll != null) {
+                  unawaited(updateActivity());
+                }
+              },
               actions: actions,
               settings: () async {
                 await openPage(context, AppSettings(backend: widget.backend));
