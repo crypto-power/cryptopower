@@ -3,20 +3,18 @@ package flutterbridge
 import (
 	"errors"
 	"fmt"
-	"github.com/crypto-power/cryptopower/libwallet"
-	"github.com/decred/slog"
 	"math"
 	"net"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
+	"github.com/crypto-power/cryptopower/libwallet"
 	"github.com/crypto-power/cryptopower/libwallet/assets/dcr"
 	w "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
 	"github.com/crypto-power/cryptopower/libwallet/utils"
+	"github.com/decred/slog"
 )
 
 // Match the preference stored by Gio's address discovery dialog.
@@ -36,7 +34,11 @@ func (s *Service) walletSettings(method string, p featureParams) (any, error) {
 		if _, err := s.watch(wallet); err != nil {
 			return nil, err
 		}
-		return object{"log": s.activity[wallet.GetWalletID()].events.text()}, nil
+		page, err := s.activity[wallet.GetWalletID()].events.page(p.Cursor)
+		if err == nil {
+			page["asset"] = wallet.GetAssetType()
+		}
+		return page, err
 	case "setWalletPreference":
 		if err := s.changeWalletPreference(wallet, p); err != nil {
 			return nil, err
@@ -210,32 +212,10 @@ func (s *Service) walletStats(wallet w.Asset) object {
 	return stats
 }
 
-// The standalone Flutter bridge doesn't install Gio's global asset loggers.
-// Keep a bounded per-wallet event log without transaction data or credentials.
-type walletEvents struct {
-	mu    sync.Mutex
-	lines []string
-}
-
-func (l *walletEvents) add(message string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.lines) >= 200 {
-		l.lines = l.lines[1:]
-	}
-	l.lines = append(l.lines, time.Now().Format("2006-01-02 15:04:05")+" "+message)
-}
-
-func (l *walletEvents) text() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return strings.Join(l.lines, "\n")
-}
-
 func (a *activity) rescanListener() *w.BlocksRescanProgressListener {
 	return &w.BlocksRescanProgressListener{
 		OnBlocksRescanStarted: func(int) {
-			a.events.add("Rescan started")
+			a.events.add(slog.LevelInfo, "Rescan started")
 			a.revision.Add(1)
 		},
 		OnBlocksRescanProgress: func(r *w.HeadersRescanProgressReport) {
@@ -245,9 +225,9 @@ func (a *activity) rescanListener() *w.BlocksRescanProgressListener {
 		},
 		OnBlocksRescanEnded: func(_ int, err error) {
 			if err != nil {
-				a.events.add("Rescan failed")
+				a.events.add(slog.LevelError, "Rescan failed")
 			} else {
-				a.events.add("Rescan ended")
+				a.events.add(slog.LevelInfo, "Rescan ended")
 			}
 			a.syncReport.Store(nil)
 			a.revision.Add(1)
@@ -256,38 +236,17 @@ func (a *activity) rescanListener() *w.BlocksRescanProgressListener {
 }
 
 func (a *activity) recordPeerCount(n int32) {
-	a.events.add(fmt.Sprintf("Connected peers: %d", n))
+	a.events.add(slog.LevelInfo, fmt.Sprintf("Connected peers: %d", n))
 	a.revision.Add(1)
 }
 
-// Keep the Flutter session log isolated per service. Only fixed event labels
-// go here, never requests, wallet names, addresses or errors with user data.
-type sessionLog struct {
-	events   walletEvents
-	minLevel atomic.Uint32
-}
-
-func (l *sessionLog) setLevel(level string) {
-	v, ok := slog.LevelFromString(level)
-	if !ok {
-		v = slog.LevelInfo
-	}
-	l.minLevel.Store(uint32(v))
-}
-
-func (l *sessionLog) add(level slog.Level, event string) {
-	if uint32(level) >= l.minLevel.Load() {
-		l.events.add("[" + level.String() + "] " + event)
-	}
-}
-
-func (s *Service) startSessionLog() {
+func (s *Service) startLogging() {
 	level := s.manager.GetLogLevels()
 	libwallet.SetLogLevels(level)
-	s.appLog.setLevel(level)
-	s.appLog.add(slog.LevelInfo, "Wallet service started on "+s.manager.NetType().Display())
+	s.logs.setLevel(level)
+	s.logs.app.add(slog.LevelInfo, "Wallet service started on "+s.manager.NetType().Display())
 }
 
 func (s *Service) rateUpdated() {
-	s.appLog.add(slog.LevelTrace, "Exchange rates updated")
+	s.logs.app.add(slog.LevelTrace, "Exchange rates updated")
 }

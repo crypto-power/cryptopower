@@ -70,6 +70,14 @@ func initLogRotator(logFile string) error {
 	return nil
 }
 
+// UseSubsystemLoggers lets a host with its own redacting backend install
+// all loggers before any asset manager or worker is started.
+func UseSubsystemLoggers(main, vsp, governance slog.Logger) {
+	vspcLog, politeiaLog = vsp, governance
+	subsystemLoggers["DLWL"], subsystemLoggers["VSPC"], subsystemLoggers["POLT"] = main, vsp, governance
+	UseLogger(main)
+}
+
 // UseLogger sets the subsystem logs to use the provided loggers.
 func UseLogger(logger slog.Logger) {
 	log = logger

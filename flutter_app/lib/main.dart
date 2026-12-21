@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 
 import 'backend/wallet_backend.dart';
 import 'wallet_screens.dart';
+import 'transaction_export.dart';
 import 'gio_shell.dart';
 import 'gio_overview.dart';
 import 'gio_details.dart';
@@ -447,6 +448,7 @@ class _SetupTypeScreenState extends State<SetupTypeScreen> {
             if (name == 'exchange') 'value': 'binance' else 'enabled': true,
           });
         }
+        if (mounted) await widget.backend.systemAlerts(request: true);
       } on Object catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(
@@ -1668,6 +1670,38 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
     }
   }
 
+  void _showTransactionAlert(Map? old, Map data, {required bool activeWallet}) {
+    final events = data['transactionEvents'] as int? ?? 0;
+    final previous = old?['transactionEvents'] as int? ?? events;
+    if (events > previous &&
+        foreground &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            events - previous == 1
+                ? 'New wallet transaction'
+                : 'New wallet transactions',
+          ),
+          action: SnackBarAction(
+            label: 'View',
+            onPressed: () {
+              if (!mounted || _broadcasting) return;
+              setState(() {
+                if (_details && activeWallet) {
+                  _tab = 'Transactions';
+                } else {
+                  _details = false;
+                  _section = Section.transactions;
+                }
+              });
+            },
+          ),
+        ),
+      );
+    }
+  }
+
   Future<bool> _readOtherWallets(int primary) async {
     var refresh = false;
     for (final wallet in _wallets) {
@@ -1689,6 +1723,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
         }
         if (!mounted || !foreground || primary != widget.walletId) break;
         final previous = _otherActivity[id];
+        _showTransactionAlert(previous, data, activeWallet: false);
         if (previous != null &&
             (previous['revision'] != data['revision'] ||
                 previous['synced'] != data['synced'] ||
@@ -1733,38 +1768,12 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
         retryAfter = null;
         retrySeconds = 3;
       }
-      final events = data['transactionEvents'] as int? ?? 0;
-      final previous = activity['transactionEvents'] as int? ?? events;
-      if (events > previous &&
-          foreground &&
-          ModalRoute.of(context)?.isCurrent == true) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              events - previous == 1
-                  ? 'New wallet transaction'
-                  : 'New wallet transactions',
-            ),
-            action: SnackBarAction(
-              label: 'View',
-              onPressed: () {
-                if (!mounted || _broadcasting) return;
-                setState(() {
-                  if (_details) {
-                    _tab = 'Transactions';
-                  } else {
-                    _section = Section.transactions;
-                  }
-                });
-              },
-            ),
-          ),
-        );
-      }
+      _showTransactionAlert(activity, data, activeWallet: true);
       final changed =
           activity['syncing'] != data['syncing'] ||
           activity['autoSync'] != data['autoSync'] ||
           activity['revision'] != data['revision'] ||
+          activity['transactionEvents'] != data['transactionEvents'] ||
           activity['synced'] != data['synced'];
       if (changed ||
           activity['syncHeight'] != data['syncHeight'] ||
@@ -1783,6 +1792,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
           if (latest != null) _overview = Future.value(latest);
         });
       }
+      final firstDashboard = _wallets.isEmpty;
       final otherChanged = await _readOtherWallets(id);
       if (!mounted || id != widget.walletId || !foreground) return;
       if (changed ||
@@ -1790,6 +1800,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
           rateRevision == null ||
           rateRevision != data['ratesRevision']) {
         await _dashboardData();
+        // Subscribe as soon as the dashboard returns the other wallet IDs.
+        if (firstDashboard && mounted && id == widget.walletId) {
+          await _readOtherWallets(id);
+        }
         if (mounted && id == widget.walletId) {
           rateRevision = data['ratesRevision'] as int?;
         }

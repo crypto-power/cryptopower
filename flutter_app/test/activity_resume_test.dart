@@ -6,7 +6,7 @@ import 'fake_wallet_backend.dart';
 class ActivityBackend extends FakeWalletBackend {
   bool enabled = true;
   bool connected = false;
-  int revision = 0, secondRevision = 0;
+  int revision = 0, secondRevision = 0, secondEvents = 0;
   @override
   Future<Map<String, dynamic>> call(
     String method, [
@@ -40,6 +40,7 @@ class ActivityBackend extends FakeWalletBackend {
         return {
           'syncing': true,
           'revision': secondRevision,
+          'transactionEvents': secondEvents,
           'syncProgressUnits': 42000,
           'syncTarget': 100,
           'syncHeight': 42,
@@ -59,6 +60,33 @@ class ActivityBackend extends FakeWalletBackend {
 }
 
 void main() {
+  testWidgets('a secondary wallet alerts once and opens history', (
+    tester,
+  ) async {
+    final backend = ActivityBackend();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WalletHomeScreen(
+          backend: backend,
+          walletId: 42,
+          name: 'Wallet',
+          asset: 'DCR',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    backend.secondEvents++;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('New wallet transaction'), findsOneWidget);
+    await tester.tap(find.text('View'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TransactionHistoryScreen), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.text('New wallet transaction'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('react to rate revisions and resume only eligible sync', (
     tester,
   ) async {

@@ -315,7 +315,10 @@ void main() {
       final password = find.byKey(const ValueKey('send-passphrase'));
       final address = find.byKey(const ValueKey('send-address'));
       await tester.enterText(address, 'bitcoin-only');
+      final feeRate = find.byKey(const ValueKey('send-fee-rate'));
+      await tester.enterText(feeRate, '2500');
       await tester.enterText(password, 'test-only');
+      await tester.pumpAndSettle();
       final menu = find.byKey(const ValueKey('send-wallet'));
       await tester.ensureVisible(menu);
       await tester.pumpAndSettle();
@@ -338,6 +341,7 @@ void main() {
       );
       expect(tester.widget<TextField>(password).controller!.text, isEmpty);
       expect(tester.widget<TextField>(address).controller!.text, isEmpty);
+      expect(feeRate, findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

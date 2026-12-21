@@ -28,6 +28,7 @@ func (s *Service) settings() object {
 }
 
 type featureParams struct {
+	Cursor                                                      *uint64
 	WalletID                                                    *int
 	Account, Other                                              *int32
 	Enabled                                                     *bool
@@ -44,7 +45,7 @@ func (s *Service) setPreference(p featureParams) (any, error) {
 		switch p.Value {
 		case utils.LogLevelTrace, utils.LogLevelDebug, utils.LogLevelInfo, utils.LogLevelWarn, utils.LogLevelError, utils.LogLevelCritical:
 			m.SetLogLevels(p.Value)
-			s.appLog.setLevel(p.Value)
+			s.logs.setLevel(p.Value)
 		default:
 			return nil, errors.New("unknown log level")
 		}
@@ -81,6 +82,9 @@ func (s *Service) setPreference(p featureParams) (any, error) {
 		}
 		switch p.Name {
 		case "privacy":
+			if *p.Enabled {
+				s.closeDEXBook()
+			}
 			m.SetPrivacyMode(*p.Enabled)
 		case "notifications":
 			m.SetTransactionsNotifications(*p.Enabled)
@@ -98,7 +102,7 @@ func (s *Service) setPreference(p featureParams) (any, error) {
 }
 
 type activity struct {
-	events       walletEvents
+	events       *diagnosticLog
 	wallet       w.Asset
 	revision     atomic.Uint64
 	transactions atomic.Uint64
@@ -164,16 +168,28 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 	id := wallet.GetWalletID()
 	a := s.activity[id]
 	if a == nil {
-		a = &activity{wallet: wallet}
+		a = &activity{wallet: wallet, events: s.logs.wallets[wallet.GetAssetType()]}
 		changed := func() { a.revision.Add(1) }
 		reset := func() { a.syncReport.Store(nil); changed() }
 		err := wallet.AddSyncProgressListener(&w.SyncProgressListener{
-			OnSyncStarted:        func() { a.events.add("Sync started"); s.appLog.add(slog.LevelInfo, "Wallet sync started"); reset() },
-			OnSyncCompleted:      func() { a.events.add("Sync completed"); s.appLog.add(slog.LevelInfo, "Wallet sync completed"); reset() },
-			OnSyncEndedWithError: func(error) { a.events.add("Sync failed"); s.appLog.add(slog.LevelError, "Wallet sync failed"); reset() },
+			OnSyncStarted: func() {
+				a.events.add(slog.LevelInfo, "Sync started")
+				s.logs.app.add(slog.LevelInfo, "Wallet sync started")
+				reset()
+			},
+			OnSyncCompleted: func() {
+				a.events.add(slog.LevelInfo, "Sync completed")
+				s.logs.app.add(slog.LevelInfo, "Wallet sync completed")
+				reset()
+			},
+			OnSyncEndedWithError: func(error) {
+				a.events.add(slog.LevelError, "Sync failed")
+				s.logs.app.add(slog.LevelError, "Wallet sync failed")
+				reset()
+			},
 			OnSyncCanceled: func(bool) {
-				a.events.add("Sync canceled")
-				s.appLog.add(slog.LevelInfo, "Wallet sync canceled")
+				a.events.add(slog.LevelInfo, "Sync canceled")
+				s.logs.app.add(slog.LevelInfo, "Wallet sync canceled")
 				reset()
 			},
 			OnPeerConnectedOrDisconnected: a.recordPeerCount,
@@ -201,22 +217,31 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		// SPV peers can first reveal an incoming payment in a block, while
+		// outgoing payments can be seen before confirmation. Notify once.
+		notify := func(hash string) {
+			if hash != "" && wallet.IsSynced() && !wallet.IsRescanning() &&
+				s.manager.IsTransactionNotificationsOn() && s.alerts.publish(id, hash) {
+				a.transactions.Add(1)
+			}
+			changed()
+		}
 		err = wallet.AddTxAndBlockNotificationListener(&w.TxAndBlockNotificationListener{
 			OnTransaction: func(_ int, tx *w.Transaction) {
-				if tx != nil && wallet.IsSynced() && !wallet.IsRescanning() && s.manager.IsTransactionNotificationsOn() {
-					a.transactions.Add(1)
+				if tx != nil {
+					notify(tx.Hash)
 				}
-				changed()
 			},
-			OnBlockAttached: func(int, int32) { changed() }, OnTransactionConfirmed: func(int, string, int32) { changed() },
+			OnBlockAttached:        func(int, int32) { changed() },
+			OnTransactionConfirmed: func(_ int, hash string, _ int32) { notify(hash) },
 		}, listenerID)
 		if err != nil {
 			wallet.RemoveSyncProgressListener(listenerID)
 			return nil, err
 		}
-		a.events.add(fmt.Sprintf("Monitoring %s wallet on %s", wallet.GetAssetType(), wallet.NetType()))
+		a.events.add(slog.LevelInfo, fmt.Sprintf("Monitoring %s wallet on %s", wallet.GetAssetType(), wallet.NetType()))
 		a.recordPeerCount(wallet.ConnectedPeers())
-		s.appLog.add(slog.LevelDebug, "Listening for wallet activity")
+		s.logs.app.add(slog.LevelDebug, "Listening for wallet activity")
 		s.activity[id] = a
 	}
 	// Whole percentages can stay at zero for minutes on a long initial
@@ -276,6 +301,12 @@ func (s *Service) start(run func(context.Context) (any, error)) (any, error) {
 	return object{"operation": j.id}, nil
 }
 func (s *Service) shutdown() {
+	defer func() {
+		if s.logs != nil {
+			s.logs.register(false)
+			s.logs.close()
+		}
+	}()
 	if s.job != nil {
 		s.job.cancel()
 		<-s.job.done
@@ -284,6 +315,8 @@ func (s *Service) shutdown() {
 	for id := range s.activity {
 		s.unwatch(id)
 	}
+	s.alerts.set(nil)
+	s.closeDEXBook()
 	s.manager.RemoveAssetChange()
 	s.manager.Shutdown()
 	if s.dexCancel != nil {
@@ -296,7 +329,7 @@ func (s *Service) feature(req request) (any, error) {
 		return nil, errors.New("invalid parameters")
 	}
 	switch req.Method {
-	case "dexReset", "dexEstimate", "dexOpen", "dexLogin", "dexInit", "dexWallet", "dexBook", "dexServer", "dexBondReview", "dexReview", "dexConfirm", "dexCancel", "dexSeed":
+	case "dexWatch", "dexDiscover", "dexBondOptionsReview", "dexOrders", "dexMax", "dexBookUpdates", "dexBookClose", "dexReset", "dexEstimate", "dexOpen", "dexLogin", "dexInit", "dexWallet", "dexBook", "dexServer", "dexBondReview", "dexReview", "dexConfirm", "dexCancel", "dexSeed":
 		return s.dexCall(req)
 	case "exchangeSync", "exchangeRate", "exchangeHistory", "exchangeCreate", "exchangeQuote", "exchangeRefresh":
 		return s.exchange(req)
@@ -318,15 +351,15 @@ func (s *Service) feature(req request) (any, error) {
 	case "walletSettings", "setWalletPreference", "walletStats", "walletLog":
 		return s.walletSettings(req.Method, p)
 	case "applicationLog":
-		return object{"log": s.appLog.events.text()}, nil
+		return s.logs.app.page(p.Cursor)
 	case "settings":
 		return s.settings(), nil
 	case "setPreference":
 		result, err := s.setPreference(p)
 		if err != nil {
-			s.appLog.add(slog.LevelWarn, "Preference change rejected")
+			s.logs.app.add(slog.LevelWarn, "Preference change rejected")
 		} else {
-			s.appLog.add(slog.LevelInfo, "Application preferences updated")
+			s.logs.app.add(slog.LevelInfo, "Application preferences updated")
 		}
 		if err == nil && (p.Name == "privacy" || p.Name == "exchange") {
 			s.rateRevision.Add(1)
@@ -384,13 +417,13 @@ func (s *Service) feature(req request) (any, error) {
 			if err := wallet.RescanBlocks(); err != nil {
 				return nil, err
 			}
-			a.events.add("Requested blockchain rescan")
-			s.appLog.add(slog.LevelInfo, "Wallet rescan requested")
+			a.events.add(slog.LevelInfo, "Requested blockchain rescan")
+			s.logs.app.add(slog.LevelInfo, "Wallet rescan requested")
 			return nil, nil
 		case "cancelRescan":
 			wallet.CancelRescan()
 			if a := s.activity[wallet.GetWalletID()]; a != nil {
-				a.events.add("Cancellation requested")
+				a.events.add(slog.LevelInfo, "Cancellation requested")
 			}
 			return nil, nil
 		default:

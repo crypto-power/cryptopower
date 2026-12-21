@@ -40,7 +40,7 @@ String _fees(Map? fees, bool sell, String base, String quote) {
 class _DexMarket extends StatefulWidget {
   const _DexMarket({required this.parent, required this.settings});
   final _TradeState parent;
-  final VoidCallback settings;
+  final ValueChanged<String> settings;
   @override
   State<_DexMarket> createState() => _DexMarketState();
 }
@@ -50,6 +50,11 @@ class _DexMarketState extends State<_DexMarket> {
   List<Map> get markets => (parent.data['markets'] as List).cast<Map>();
   List<Map> get pairs =>
       markets.where((m) => m['host'] == market['host']).toList();
+  late final WalletBackend backend;
+  int depth = 10;
+  bool cumulative = false, loadingOrders = false;
+  List<Map> historical = [];
+  String? cursor, historyError;
   late Map market;
   late Map snapshot;
   Map book = {};
@@ -84,15 +89,19 @@ class _DexMarketState extends State<_DexMarket> {
   @override
   void initState() {
     super.initState();
+    backend = parent.backend;
     snapshot = parent.data;
+    final preferred = markets.where((m) => m['host'] == parent.selectedHost);
+    final available = preferred.isEmpty ? markets : preferred;
     select(
-      markets.firstWhere(
+      available.firstWhere(
         (m) =>
             m['base'] == 'DCR' && m['quote'] == 'BTC' && m['connected'] == true,
-        orElse: () => markets.first,
+        orElse: () => available.first,
       ),
     );
-    poll = Timer.periodic(const Duration(seconds: 15), (_) {
+    poll = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (book["stream"] == null && timer.tick % 15 != 0) return;
       if (parent.foreground &&
           ModalRoute.of(context)?.isCurrent == true &&
           !parent.busy &&
@@ -116,12 +125,14 @@ class _DexMarketState extends State<_DexMarket> {
     } else {
       market = current;
       refresh();
+      if (history) loadOrders();
     }
   }
 
   @override
   void dispose() {
     poll?.cancel();
+    unawaited(closeBook(book["stream"]));
     debounce?.cancel();
     for (final c in [price, lots, amount, total]) {
       c.dispose();
@@ -131,6 +142,10 @@ class _DexMarketState extends State<_DexMarket> {
 
   void select(Map m) {
     market = m;
+    historical = [];
+    history = false;
+    cursor = null;
+    historyError = null;
     book = {};
     warning = null;
     price.text = step > 0 && spot != null && spot! >= step
@@ -150,15 +165,36 @@ class _DexMarketState extends State<_DexMarket> {
     revision++;
   }
 
+  Future<void> closeBook(int? id) async {
+    if (id == null) return;
+    try {
+      await backend.call('dexBookClose', {'stream': id});
+    } on Object {
+      // The native lease also expires if the bridge is already shutting down.
+    }
+  }
+
   Future<void> refresh() async {
     if (updating) return;
     updating = true;
-    final selection = keyParams;
+    final selection = {...keyParams, 'depth': depth};
+    final stream = book['stream'];
     try {
-      final response = await parent.backend.perform('dexBook', selection);
+      Map? response;
+      if (stream != null) {
+        response = await backend.call('dexBookUpdates', {
+          ...selection,
+          'stream': stream,
+        });
+        if (!mounted) return;
+      }
+      if (response == null || response['closed'] == true) {
+        response = await backend.perform('dexBook', selection);
+      }
       if (!mounted ||
           market['host'] != selection['host'] ||
           market['market'] != selection['market']) {
+        unawaited(closeBook(response['stream']));
         return;
       }
       book = response;
@@ -178,8 +214,50 @@ class _DexMarketState extends State<_DexMarket> {
     }
   }
 
+  Future<void> maximum() async {
+    debounce?.cancel();
+    final token = ++revision;
+    final result = await backend.perform('dexMax', {
+      ...keyParams,
+      'sell': sell,
+      if (!sell) 'rate': rate,
+    });
+    if (!mounted || token != revision) return;
+    change(() {
+      lots.text = result['lots'].toString();
+      fromLots();
+    });
+  }
+
+  Future<void> loadOrders({bool more = false}) async {
+    if (loadingOrders) return;
+    final params = {...keyParams, if (more) 'orderID': cursor};
+    loadingOrders = true;
+    historyError = null;
+    try {
+      final response = await backend.perform('dexOrders', params);
+      if (!mounted ||
+          market['market'] != params['market'] ||
+          market['host'] != params['host']) {
+        return;
+      }
+      historical = [
+        if (more) ...historical,
+        ...(response['orders'] as List).cast<Map>(),
+      ];
+      cursor = response['next'];
+    } on Object catch (e) {
+      historyError = e.toString();
+    } finally {
+      if (mounted) setState(() => loadingOrders = false);
+    }
+  }
+
   String? get blocked {
     if (market['connected'] != true) return 'Server disconnected';
+    if (market['viewOnly'] == true) {
+      return 'View only · Set up trading in DCRDEX settings';
+    }
     if ((market['tier'] ?? 0) < 1) {
       if ((market['pending'] ?? 0) > 0) {
         return 'Bond posting in progress\nEffective tier ${market['tier']}';
@@ -345,8 +423,8 @@ class _DexMarketState extends State<_DexMarket> {
   Widget stats() {
     final data = market['spot'];
     final num? change = data?['change24'];
-    final volume = data?['vol24'];
-    final quoteVolume = _total(volume, spot);
+    final volume = book['volume']?['base'] ?? data?['vol24'];
+    final quoteVolume = book['volume']?['quote'];
     Widget stat(String title, String value, [Color? color]) => Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -391,16 +469,14 @@ class _DexMarketState extends State<_DexMarket> {
         children: [
           stat('24h Low', _coins(data?['low24'])),
           stat('24h Vol ($base)', _coins(volume)),
-          stat(
-            '24h Vol ($quote)',
-            volume == 0
-                ? '0'
-                : quoteVolume == null
-                ? '—'
-                : '≈ ${_coins(quoteVolume)}',
-          ),
+          stat('24h Vol ($quote)', _coins(quoteVolume)),
         ],
       ),
+      if (quoteVolume != null)
+        Text(
+          "Volume through ${_date(book['volume']['end'] ~/ 1000)}",
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
     ]);
   }
 
@@ -518,7 +594,26 @@ class _DexMarketState extends State<_DexMarket> {
           'Estimated lots and amount. The total is your budget before fees.',
         ),
       _gap,
-      Text('Available Balance   ${_coins(balance)} ${sell ? base : quote}'),
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Available Balance   ${_coins(balance)} ${sell ? base : quote}',
+            ),
+          ),
+          if (!budget)
+            TextButton(
+              onPressed:
+                  blocked != null ||
+                      updating ||
+                      estimating ||
+                      (!sell && rate == null)
+                  ? null
+                  : () => parent.run(maximum),
+              child: const Text('Max'),
+            ),
+        ],
+      ),
       Text(
         "Est. Fee   ${estimating ? '…' : _fees(estimate, sell, base, quote)}",
       ),
@@ -557,7 +652,7 @@ class _DexMarketState extends State<_DexMarket> {
               Text(reason, style: _heading, textAlign: TextAlign.center),
               if ((market['pending'] ?? 0) == 0)
                 TextButton(
-                  onPressed: widget.settings,
+                  onPressed: () => widget.settings(market['host']),
                   child: const Text('DCRDEX settings'),
                 ),
             ],
@@ -597,7 +692,7 @@ class _DexMarketState extends State<_DexMarket> {
             }),
       child: row(
         _coins(o['rate']),
-        _coins(o['quantity']),
+        _coins(o[cumulative ? 'cumulative' : 'quantity']),
         o['epoch']?.toString() ?? '—',
         o['sell'] == true ? _red : _green,
       ),
@@ -624,7 +719,44 @@ class _DexMarketState extends State<_DexMarket> {
           style: TextStyle(color: Theme.of(context).colorScheme.error),
         ),
       if (updating) const LinearProgressIndicator(),
-      row('Price ($quote)', 'Amount ($base)', 'Epoch'),
+      Row(
+        children: [
+          const Text('Depth '),
+          DropdownButton<int>(
+            value: depth,
+            items: [
+              for (final n in [10, 25, 50])
+                DropdownMenuItem(value: n, child: Text('$n')),
+            ],
+            onChanged: updating
+                ? null
+                : (v) => setState(() {
+                    depth = v!;
+                    refresh();
+                  }),
+          ),
+          const Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('Cumulative'),
+              ),
+            ),
+          ),
+          Checkbox(
+            value: cumulative,
+            onChanged: (x) => setState(() => cumulative = x == true),
+          ),
+        ],
+      ),
+      if ((book['queued'] ?? 0) > 0)
+        Text("${book['queued']} orders in this epoch"),
+      row(
+        'Price ($quote)',
+        cumulative ? 'Total ($base)' : 'Amount ($base)',
+        'Epoch',
+      ),
       if (asks.isEmpty) row('—', '—', '—'),
       for (final o in asks) entry(o),
       Row(
@@ -650,21 +782,34 @@ class _DexMarketState extends State<_DexMarket> {
   }
 
   Widget orders() {
-    final orders = (parent.data['orders'] as List).where(
-      (o) =>
-          o['host'] == market['host'] &&
-          o['market'] == market['market'] &&
-          o['active'] != history,
-    );
+    final orders = history
+        ? historical
+        : (book['activeOrders'] as List? ??
+              (parent.data['orders'] as List)
+                  .where(
+                    (o) =>
+                        o['host'] == market['host'] &&
+                        o['market'] == market['market'] &&
+                        o['active'] == true,
+                  )
+                  .toList());
     return _panel(context, [
       GioSegments(
         const ['Open Orders', 'Trade History'],
         history ? 1 : 0,
-        (i) => setState(() => history = i == 1),
+        (i) => setState(() {
+          history = i == 1;
+          if (history) loadOrders();
+        }),
       ),
-      if (orders.isEmpty) const Center(child: Text('No orders')),
+      if (history && loadingOrders) const LinearProgressIndicator(),
+      if (history && historyError != null) Text(historyError!),
+      if (orders.isEmpty &&
+          !(history && (loadingOrders || historyError != null)))
+        const Center(child: Text('No orders')),
       for (final o in orders)
         ExpansionTile(
+          key: ValueKey(o['id']),
           tilePadding: EdgeInsets.zero,
           title: Text(
             "${o['sell'] == true ? 'Sell' : 'Buy'} $base/$quote · ${o['type']}",
@@ -673,29 +818,79 @@ class _DexMarketState extends State<_DexMarket> {
             "${o['status']} · ${_date((o['stamp'] ?? 0) ~/ 1000)}",
           ),
           children: [
-            if (o['type'] == 'limit')
+            if (o['type'] == 'limit') ...[
               valueRow('Price', "${_coins(o['rate'])} $quote"),
+              valueRow(
+                'Duration',
+                o['immediate'] == true ? 'Immediate' : 'Standing',
+              ),
+            ],
             valueRow(
               'Amount',
               "${_coins(o['quantity'])} ${o['type'] == 'market' && o['sell'] == false ? quote : base}",
             ),
-            valueRow('Filled', _coins(o['filled'])),
+            valueRow(
+              'Filled',
+              "${_coins(o['filled'])}  ${o['fillPercent'] ?? ''}",
+            ),
+            if (o['settled'] != null) valueRow('Settled', o['settled']),
+            if (o['fees'] != null) ...[
+              valueRow(
+                'Funding fees',
+                "${_coins(o['fees']['funding'])} ${o['sell'] ? base : quote}",
+              ),
+              valueRow(
+                'Swap fees',
+                "${_coins(o['fees']['swap'])} ${o['sell'] ? base : quote}",
+              ),
+              valueRow(
+                'Redemption fees',
+                "${_coins(o['fees']['redemption'])} ${o['sell'] ? quote : base}",
+              ),
+            ],
             SelectableText(o['id']),
+            for (final match in o['matches'] ?? [])
+              ExpansionTile(
+                title: Text(
+                  "${_coins(match['quantity'])} $base at ${_coins(match['rate'])} $quote",
+                ),
+                subtitle: Text(
+                  "${match['status']}${match['revoked'] == true ? ' · Revoked' : ''}",
+                ),
+                children: [
+                  SelectableText("Match ID\n${match['id']}"),
+                  for (final key in ['swap', 'redeem', 'refund'])
+                    if (match[key] != null)
+                      SelectableText("$key\n${match[key]}"),
+                ],
+              ),
             if (o['canCancel'] == true)
               TextButton(
                 onPressed: () => parent.run(() async {
-                  if (!await confirmAction(context, 'Cancel order?', o['id']) ||
-                      !mounted) {
+                  if (!await confirmAction(
+                        context,
+                        'Cancel order?',
+                        "${o['host']} · $base/$quote\n${o['id']}",
+                      ) ||
+                      !mounted ||
+                      !parent.foreground) {
                     return;
                   }
-                  await parent.backend.perform('dexCancel', {
-                    'orderID': o['id'],
-                  });
-                  await parent.load();
+                  await backend.perform('dexCancel', {'orderID': o['id']});
+                  if (mounted) await parent.load();
                 }),
                 child: const Text('Cancel order'),
               ),
           ],
+        ),
+      if (history && cursor != null)
+        OutlinedButton(
+          onPressed: loadingOrders
+              ? null
+              : () => setState(() {
+                  loadOrders(more: true);
+                }),
+          child: const Text('Load more orders'),
         ),
     ]);
   }
@@ -718,7 +913,9 @@ class _DexMarketState extends State<_DexMarket> {
             ),
             IconButton(
               tooltip: 'DCRDEX settings',
-              onPressed: updating || estimating ? null : widget.settings,
+              onPressed: updating || estimating
+                  ? null
+                  : () => widget.settings(market['host']),
               icon: const Icon(Icons.settings_outlined),
             ),
           ],
@@ -738,6 +935,7 @@ class _DexMarketState extends State<_DexMarket> {
         ),
       ]),
       stats(),
+      ..._pendingBonds(market),
       LayoutBuilder(
         builder: (context, box) => box.maxWidth < 650
             ? Column(children: [form(), orderBook()])

@@ -18,10 +18,12 @@ import (
 )
 
 type Service struct {
-	appLog        sessionLog
+	logs          *diagnosticLogs
 	rateRevision  atomic.Uint64
 	dexReview     *dexReview
 	dexCancel     func()
+	dexStream     *dexBookStream
+	alerts        transactionAlerts
 	mu            sync.Mutex
 	manager       *libwallet.AssetsManager
 	closed        bool
@@ -213,13 +215,18 @@ func NewService(rootDir, network string) (*Service, error) {
 		return nil, fmt.Errorf("create wallet log directory: %w", err)
 	}
 
+	logs := newDiagnosticLogs(rootDir, netType)
+	logs.register(true)
 	manager, err := libwallet.NewAssetsManager(rootDir, logDir, netType, "")
 	if err != nil {
+		logs.register(false)
+		logs.close()
 		return nil, fmt.Errorf("initialize wallet backend: %w", err)
 	}
 
 	s := &Service{manager: manager, startupLocked: manager.VerifyStartupPassphrase("") != nil, activity: make(map[int]*activity)}
-	s.startSessionLog()
+	s.logs = logs
+	s.startLogging()
 	manager.ListenForRate(func() { s.rateRevision.Add(1); s.rateUpdated() })
 	return s, nil
 }

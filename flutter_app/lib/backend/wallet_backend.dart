@@ -33,6 +33,24 @@ class WalletBackendException implements Exception {
   String toString() => message;
 }
 
+/// System permission is independent of the wallet preference. A declined
+/// prompt still allows the foreground transaction indicator.
+extension TransactionAlerts on WalletBackend {
+  Future<bool> systemAlerts({bool request = false}) async {
+    if (this is! _MobileWalletBackend) return true;
+    try {
+      return await _MobileWalletBackend._channel.invokeMethod<bool>(
+            request ? 'requestTransactionAlerts' : 'transactionAlertsAllowed',
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+}
+
 class _MobileWalletBackend implements WalletBackend {
   static const _channel = MethodChannel(
     'com.dreacotdigital.cryptopower_flutter/wallet',

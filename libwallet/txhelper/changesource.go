@@ -41,13 +41,13 @@ func MakeTxChangeSource(destAddr string, net dcrutil.AddressParams) (*TxChangeSo
 }
 
 func MakeBTCTxChangeSource(destAddr string, net *btccfg.Params) (*btctxauthor.ChangeSource, error) {
-	var pkScript []byte
+	// txauthor needs the change script size before it selects inputs.
+	pkScript, err := addresshelper.BTCPkScript(destAddr, net)
+	if err != nil {
+		return nil, err
+	}
 	changeSource := &btctxauthor.ChangeSource{
 		NewScript: func() ([]byte, error) {
-			pkScript, err := addresshelper.BTCPkScript(destAddr, net)
-			if err != nil {
-				return nil, err
-			}
 			return pkScript, nil
 		},
 		ScriptSize: len(pkScript),
@@ -56,13 +56,13 @@ func MakeBTCTxChangeSource(destAddr string, net *btccfg.Params) (*btctxauthor.Ch
 }
 
 func MakeLTCTxChangeSource(destAddr string, net *ltccfg.Params) (*ltctxauthor.ChangeSource, error) {
-	var pkScript []byte
+	// txauthor needs the change script size before it selects inputs.
+	pkScript, err := addresshelper.LTCPkScript(destAddr, net)
+	if err != nil {
+		return nil, err
+	}
 	changeSource := &ltctxauthor.ChangeSource{
 		NewScript: func() ([]byte, error) {
-			pkScript, err := addresshelper.LTCPkScript(destAddr, net)
-			if err != nil {
-				return nil, err
-			}
 			return pkScript, nil
 		},
 		ScriptSize: len(pkScript),

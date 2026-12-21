@@ -55,6 +55,19 @@ installations. Never open a desktop wallet directory in two apps at once.
 - Sending with optional extra destinations or selected spendable outputs.
   Send Max requires one destination and automatic input selection. Review
   expires after five minutes. A new draft invalidates the previous one.
+  BTC and LTC accept a per-draft rate in Sat/kvB and Lit/kvB respectively.
+  Leave it blank for the wallet default. Review shows the estimated virtual
+  size and the actual fee of the prepared transaction.
+- CSV export saves the complete history for the selected wallet or all open
+  wallets. The confirmation explains that search, date and type filters
+  do not restrict the export. Times are UTC. Keep saved files private.
+- Foreground transaction alerts include secondary wallets. While the wallet
+  is running in the background, Android and iOS can display a generic local
+  notification with permission. There is no remote push service.
+- Application and per-asset diagnostics persist by network. Each log retains
+  up to four 256 KiB segments, browsable in 16 KiB pages. Unreviewed log
+  messages show their source location to avoid exposing wallet data. Legacy
+  plaintext files are excluded.
 - Decred staking, VSP discovery, ticket purchases, automatic buyer, mixer
   accounts, proposals, agenda choices and treasury voting.
 - Instant exchange quotes require mainnet, provider configuration and API
@@ -65,8 +78,37 @@ installations. Never open a desktop wallet directory in two apps at once.
   addresses, with no decrease in estimated output. An estimate is not a
   guaranteed fill. Leaving the screen or backgrounding the app ends the
   schedule. It never stores a spending password or transfers funds.
-- DCRDEX setup, wallet registration, bonds, market books, limit and market orders and
-  cancellation. Trading is unavailable on iOS.
+- DCRDEX supports public view-only books, explicit account discovery,
+  wallet linking, bonds, optional capped renewals, maximum order sizes,
+  limit and market orders, cancellation and settlement history. The active
+  market reads a persistent Go feed once per second. Quote volume requires
+  24 hours of completed server candles. Trading is unavailable on iOS.
+
+## Isolated payments and public market data
+
+After preparing the development checkout, run these commands at the repository
+root with the Go toolchain. The local nodes use the module versions in go.mod.
+
+```sh
+nodes=$(mktemp -d)
+for coin in github.com/btcsuite/btcd github.com/ltcsuite/ltcd; do
+  src=$(go list -m -f '{{.Dir}}' "$coin")
+  (cd "$src" && GOWORK=off go build -mod=readonly -o "$nodes/${coin##*/}" .) || exit 1
+done
+CP_SIMNET_BTCD="$nodes/btcd" CP_SIMNET_LTCD="$nodes/ltcd" go test -count=1 -tags=simnet -run 'TestFunded|TestLocalDEXMatch' -v ./flutterbridge
+```
+
+The payment tests mine disposable simnet coins, spend two outputs and check
+the reviewed fee, transaction, confirmed change and notification counts.
+The matching test exercises DCRDEX locally without settlement.
+
+To check the public book, use the following opt-in test with `testnet` or
+`mainnet`. It opens a temporary view-only connection with no linked wallets,
+bond, account registration or order submission. It needs a reachable server.
+
+```sh
+CP_PUBLIC_DEX=mainnet go test -count=1 -tags=integration -run '^TestPublicDEX$' -v ./flutterbridge
+```
 
 ## Release checks
 

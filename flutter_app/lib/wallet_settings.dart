@@ -824,7 +824,7 @@ class _WalletSettingsScreenState extends State<WalletSettingsScreen> {
             context,
             preview
                 ? const LogPage(title: 'Wallet log', log: 'Preview wallet')
-                : SessionLogPage(
+                : DiagnosticLogPage(
                     backend: widget.backend,
                     walletId: widget.walletId,
                   ),
