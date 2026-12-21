@@ -169,7 +169,7 @@ class _LiveGovernanceState extends State<_LiveGovernance> {
                                     icon: const Icon(Icons.refresh),
                                     onPressed: () => _load(sync: true),
                                   ),
-                                if (!browseOnly)
+                                if (!browseOnly || rows.isNotEmpty)
                                   PopupMenuButton<String>(
                                     tooltip: 'Filter proposals',
                                     icon: const Icon(Icons.filter_alt),
@@ -213,7 +213,7 @@ class _LiveGovernanceState extends State<_LiveGovernance> {
                               ),
                             if (results.isEmpty &&
                                 error == null &&
-                                (!browseOnly || busy))
+                                (!browseOnly || rows.isNotEmpty || busy))
                               Padding(
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 40,
@@ -309,6 +309,8 @@ class _ProposalPageState extends State<_ProposalPage> {
                           Text('${_ago(p["timestamp"])} ago'),
                       ],
                     ),
+                    if (p['readOnly'] == true)
+                      const Text('Mainnet · Read only'),
                     if (p['readOnly'] != true)
                       if (widget.wallets.length == 1)
                         Text(
@@ -342,23 +344,11 @@ class _ProposalPageState extends State<_ProposalPage> {
                           },
                         ),
                     const SizedBox(height: 16),
-                    if (total > 0) ...[
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [Text('Yes  $yes'), Text('No  $no')],
-                      ),
-                      const SizedBox(height: 6),
-                      LinearProgressIndicator(
-                        value: yes / total,
-                        minHeight: 16,
-                        color: const Color(0xff68bd60),
-                        backgroundColor: const Color(0xffe47350),
-                      ),
-                    ],
-                    if (p['readOnly'] != true)
+                    _ProposalVoteBar(p, details: true),
+                    if (p['yes'] != null && p['no'] != null)
                       valueRow('Total votes', '$total'),
-                    if (p['readOnly'] != true)
-                      valueRow('Quorum requirement', '${p["quorum"] ?? 0}%'),
+                    if ((p['quorum'] ?? 0) > 0)
+                      valueRow('Quorum requirement', '${p["quorum"]}%'),
                     valueRow('Discussions', '${p["comments"] ?? 0}'),
                     valueRow('Published', date(p['published'])),
                     const Align(
@@ -369,7 +359,7 @@ class _ProposalPageState extends State<_ProposalPage> {
                       ),
                     ),
                     SelectableText(p['token']),
-                    if (p['active'] == true)
+                    if (p['readOnly'] != true && p['active'] == true)
                       FilledButton(
                         onPressed: () => openPage(
                           context,
@@ -401,7 +391,8 @@ class _ProposalPageState extends State<_ProposalPage> {
                     ),
                     Text(p['author'] ?? ''),
                     valueRow('Published', date(p['published'])),
-                    valueRow('Version', '${p["version"]}'),
+                    if ((p['version'] ?? '') != '')
+                      valueRow('Version', '${p["version"]}'),
                     valueRow('Updated', date(p['timestamp'])),
                     TextButton.icon(
                       onPressed: _viewRecord,

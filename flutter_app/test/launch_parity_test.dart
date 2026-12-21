@@ -10,6 +10,7 @@ class _LaunchBackend extends FakeWalletBackend {
   bool blocked = false;
   bool browseOnly = false, fetched = false;
   int initializations = 0;
+  Map<String, dynamic> voteOverrides = {};
   final preferences = <String, Object?>{};
 
   @override
@@ -49,9 +50,11 @@ class _LaunchBackend extends FakeWalletBackend {
                 'no': 5,
                 'pass': 60,
                 'quorum': 20,
+                'eligible': 100,
                 'status': 'Approved',
                 'published': 1700000000,
                 'timestamp': 1700000000,
+                ...voteOverrides,
               },
           ],
         };
@@ -200,6 +203,43 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Voting starts with an empty bar and missing results remain distinct',
+    (tester) async {
+      phone(tester, width: 320);
+      final backend = _LaunchBackend()
+        ..voteOverrides = {'status': 'Voting', 'yes': 0, 'no': 0};
+      await tester.pumpWidget(
+        CryptopowerApp(
+          backend: backend,
+          home: WalletHomeScreen(
+            backend: backend,
+            walletId: 42,
+            name: 'Primary',
+            asset: 'DCR',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, 'Governance');
+      final bar = find.byKey(const ValueKey('vote-bar-test-token'));
+      expect(bar, findsOneWidget);
+      expect(find.text('0 votes'), findsOneWidget);
+      expect(find.textContaining('NaN', findRichText: true), findsNothing);
+      backend.voteOverrides = {
+        'status': 'Vote data unavailable',
+        'yes': null,
+        'no': null,
+        'version': null,
+      };
+      await tap(tester, 'Overview');
+      await tap(tester, 'Governance');
+      expect(find.text('Local proposal'), findsOneWidget);
+      expect(bar, findsNothing);
+      expect(find.textContaining('Version null'), findsNothing);
+    },
+  );
+
   testWidgets('Testnet public browsing is explicit and read only', (
     tester,
   ) async {
@@ -220,9 +260,20 @@ void main() {
     await tap(tester, 'Governance');
     expect(backend.calls, isNot(contains('governanceSync')));
     await tap(tester, 'Browse Mainnet proposals');
+    final bar = find.byKey(const ValueKey('vote-bar-test-token'));
+    expect(bar, findsOneWidget);
+    expect(find.text('Quorum 20'), findsOneWidget);
+    expect(find.text('17 votes'), findsOneWidget);
+    expect(find.byTooltip('Pass threshold 60%'), findsOneWidget);
+    expect(
+      find.descendant(of: bar, matching: find.byType(Spacer)),
+      findsOneWidget,
+    );
     await tap(tester, 'Local proposal');
     expect(find.text('Review eligible tickets'), findsNothing);
-    expect(find.text('Total votes'), findsNothing);
+    expect(bar, findsOneWidget);
+    expect(find.text('Mainnet · Read only'), findsOneWidget);
+    expect(find.text('Total votes'), findsOneWidget);
     expect(find.text('View on Politeia'), findsOneWidget);
   });
 

@@ -3,10 +3,13 @@ package flutterbridge
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"math"
+	"net"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/crypto-power/cryptopower/libwallet"
@@ -15,7 +18,23 @@ import (
 )
 
 func publicGet(ctx context.Context, url string, out any) error {
-	_, err := utils.HTTPRequest(&utils.ReqConfig{Method: http.MethodGet, HTTPURL: url, Context: ctx, Timeout: 10 * time.Second, Headers: http.Header{"User-Agent": {"CryptoPower"}}}, out)
+	return publicRequest(ctx, url, nil, out)
+}
+
+func publicRequest(ctx context.Context, url string, body []byte, out any) error {
+	cfg := &utils.ReqConfig{Method: http.MethodGet, HTTPURL: url, Context: ctx, Timeout: 10 * time.Second, Headers: http.Header{"User-Agent": {"CryptoPower"}}}
+	if body != nil {
+		cfg.Method, cfg.Payload = http.MethodPost, body
+		cfg.Headers.Set("Content-Type", "application/json")
+	}
+	_, err := utils.HTTPRequest(cfg, out)
+	// The Politeia feed can time out on a cold connection. Only retry these
+	// read-only requests, including the vote summary lookup, never a vote.
+	var networkError net.Error
+	if strings.HasPrefix(url, libwallet.PoliteiaMainnetHost+"/") && ctx.Err() == nil && errors.As(err, &networkError) && networkError.Timeout() {
+		cfg.Timeout = 20 * time.Second
+		_, err = utils.HTTPRequest(cfg, out)
+	}
 	if err != nil {
 		return errors.New("service unavailable, try again later")
 	}
@@ -77,23 +96,74 @@ func (s *Service) publicAPI(method string, p featureParams) (any, error) {
 	})
 }
 
-// Public records never enter the Testnet voting database. The only queries
-// are for the latest page and details of a listed record, without wallet data.
+func publicProposalRow(p www.ProposalRecord, summary www.VoteSummary) object {
+	row := object{"name": p.Name, "token": p.CensorshipRecord.Token, "version": p.Version, "timestamp": p.Timestamp, "published": p.PublishedAt, "comments": p.NumComments, "author": p.Username, "active": false, "readOnly": true}
+	switch {
+	case p.Status == www.PropStatusAbandoned:
+		row["status"] = "Abandoned"
+	case summary.Status == www.PropVoteStatusStarted:
+		row["status"] = "Voting"
+	case summary.Status == www.PropVoteStatusFinished:
+		row["status"] = "Rejected"
+		if summary.Approved {
+			row["status"] = "Approved"
+		}
+	case summary.Status == www.PropVoteStatusInvalid:
+		row["status"] = "Vote data unavailable"
+		return row
+	default:
+		row["status"] = "In Discussion"
+		return row
+	}
+	var yes, no uint64
+	for _, r := range summary.Results {
+		switch r.Option.Id {
+		case "yes":
+			yes = r.VotesReceived
+		case "no":
+			no = r.VotesReceived
+		}
+	}
+	row["yes"], row["no"] = yes, no
+	row["eligible"], row["quorum"], row["pass"] = summary.EligibleTickets, summary.QuorumPercentage, summary.PassPercentage
+	return row
+}
+
+// Only public record tokens are sent for vote summaries. These records never
+// enter the Testnet voting database, even while Mainnet voting is in progress.
 func (s *Service) browseProposals(ctx context.Context) (any, error) {
 	var feed www.GetAllVettedReply
 	if err := publicGet(ctx, libwallet.PoliteiaMainnetHost+"/v1/proposals/vetted", &feed); err != nil {
 		return nil, err
 	}
-	rows := make([]object, 0, len(feed.Proposals))
+	tokens := make([]string, 0, len(feed.Proposals))
+	records := make([]www.ProposalRecord, 0, len(feed.Proposals))
 	for _, p := range feed.Proposals {
 		token := p.CensorshipRecord.Token
-		if !recordToken.MatchString(token) || p.Name == "" {
-			continue
+		if recordToken.MatchString(token) && p.Name != "" {
+			tokens = append(tokens, token)
+			records = append(records, p)
 		}
-		rows = append(rows, object{"name": p.Name, "token": token, "timestamp": p.Timestamp, "published": p.PublishedAt, "comments": p.NumComments, "author": p.Username, "active": false, "status": "Mainnet · Read only", "readOnly": true})
 	}
-	if len(rows) == 0 {
+	if len(tokens) == 0 {
 		return nil, errors.New("no public records available")
+	}
+	body, err := json.Marshal(www.BatchVoteSummary{Tokens: tokens})
+	if err != nil {
+		return nil, err
+	}
+	var reply www.BatchVoteSummaryReply
+	url := libwallet.PoliteiaMainnetHost + www.PoliteiaWWWAPIRoute + www.RouteBatchVoteSummary
+	if err := publicRequest(ctx, url, body, &reply); err != nil {
+		if s.publicFeed.Load() != nil {
+			return nil, errors.New("Vote refresh failed. Showing previous proposals. Try syncing again.")
+		}
+		// On first load, retain the proposal text and flag missing vote data.
+		reply.Summaries = nil
+	}
+	rows := make([]object, 0, len(records))
+	for _, p := range records {
+		rows = append(rows, publicProposalRow(p, reply.Summaries[p.CensorshipRecord.Token]))
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

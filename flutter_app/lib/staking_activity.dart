@@ -45,7 +45,13 @@ class _WalletStakingState extends State<WalletStaking> {
         }
         if (!snapshot.hasData) return const LinearProgressIndicator();
         final rows = (snapshot.data!['accounts'] as List)
-            .cast<Map<String, dynamic>>();
+            .cast<Map<String, dynamic>>()
+            .where(
+              (a) =>
+                  a['number'] != 2147483647 ||
+                  a['importedKeyCount'] != 0 ||
+                  !RegExp(r'^0(?:\.0+)?(?: DCR)?$').hasMatch(a['total'] ?? ''),
+            );
         if (rows.isEmpty) return const Text('No accounts');
         return Column(
           children: [

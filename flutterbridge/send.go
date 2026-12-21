@@ -110,6 +110,11 @@ func (s *Service) sendPrepare(raw json.RawMessage) (object, error) {
 	}
 	fee, e := a.EstimateFeeAndSize()
 	if e != nil {
+		// The transaction author also reports too few confirmations when
+		// there are no inputs at all. Check the current source account.
+		if balance, err := a.GetAccountBalance(*p.AccountNumber); err == nil {
+			return nil, feeEstimateError(balance, e)
+		}
 		return nil, e
 	}
 	if p.FeeRate != nil && *p.FeeRate != fee.FeeRate {
@@ -208,4 +213,14 @@ func validTxID(hash string) bool {
 	}
 	_, err := hex.DecodeString(hash)
 	return err == nil
+}
+
+func feeEstimateError(balance *w.Balance, cause error) error {
+	if balance != nil && balance.Spendable != nil && balance.Spendable.ToInt() == 0 {
+		if balance.Total != nil && balance.Total.ToInt() == 0 {
+			return errors.New("This account is empty. Receive funds before reviewing the fee.")
+		}
+		return errors.New("No spendable funds in this account. Check locked funds and pending confirmations.")
+	}
+	return cause
 }

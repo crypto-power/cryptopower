@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crypto-power/cryptopower/libwallet/utils"
+	www "github.com/decred/politeia/politeiawww/api/www/v1"
 )
 
 func TestBackgroundAPIIsolation(t *testing.T) {
@@ -74,6 +75,19 @@ func TestPublicServices(t *testing.T) {
 	t.Run("governance", func(t *testing.T) {
 		result := invoke(t, "governanceSync", object{"walletId": wallet["id"], "choice": "public"})
 		item := result["proposals"].([]any)[0].(map[string]any)
+		var haveVotes bool
+		for _, v := range result["proposals"].([]any) {
+			r := v.(map[string]any)
+			y, _ := r["yes"].(float64)
+			n, _ := r["no"].(float64)
+			pass, _ := r["pass"].(float64)
+			if y+n > 0 && pass > 0 && r["version"] != nil && r["version"] != "" {
+				haveVotes = true
+			}
+		}
+		if !haveVotes {
+			t.Fatal("missing public vote results")
+		}
 		if item["active"] != false {
 			t.Fatal("unsafe vote")
 		}
@@ -151,5 +165,27 @@ func TestPublicProposals(t *testing.T) {
 	}
 	if len(s.dashboard()["proposals"].([]object)) == 0 {
 		t.Fatal("empty proposal list")
+	}
+}
+
+func TestPublicProposalRow(t *testing.T) {
+	p := www.ProposalRecord{Version: "2"}
+	v := www.VoteSummary{Status: www.PropVoteStatusStarted, EligibleTickets: 100, QuorumPercentage: 20, PassPercentage: 60}
+	row := publicProposalRow(p, v)
+	if row["active"] != false || row["readOnly"] != true || row["status"] != "Voting" || row["version"] != "2" || row["yes"] != uint64(0) {
+		t.Fatal(row)
+	}
+	v.Results = []www.VoteOptionResult{{Option: www.VoteOption{Id: "no"}, VotesReceived: 8}, {Option: www.VoteOption{Id: "yes"}, VotesReceived: 16}}
+	v.Status = www.PropVoteStatusFinished
+	if row := publicProposalRow(p, v); row["status"] != "Rejected" {
+		t.Fatal(row)
+	}
+	v.Approved = true
+	row = publicProposalRow(p, v)
+	if row["status"] != "Approved" || row["yes"] != uint64(16) || row["no"] != uint64(8) || row["pass"] != uint32(60) || row["eligible"] != uint32(100) || row["quorum"] != uint32(20) {
+		t.Fatal(row)
+	}
+	if row := publicProposalRow(p, www.VoteSummary{}); row["yes"] != nil || row["status"] != "Vote data unavailable" {
+		t.Fatal(row)
 	}
 }

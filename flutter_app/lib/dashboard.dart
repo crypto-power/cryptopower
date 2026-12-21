@@ -550,27 +550,6 @@ class _ProposalFeed extends StatelessWidget {
                   final status = p['status'] as String? ?? '';
                   final stamp = p['timestamp'] as int? ?? 0;
                   const green = Color(0xff68bd60), red = Color(0xffe47350);
-                  Widget vote(String name, int count, Color color) => Text.rich(
-                    TextSpan(
-                      children: [
-                        WidgetSpan(
-                          alignment: PlaceholderAlignment.middle,
-                          child: Padding(
-                            padding: const EdgeInsets.only(right: 5),
-                            child: Icon(Icons.circle, color: color, size: 10),
-                          ),
-                        ),
-                        TextSpan(
-                          text: '$name: ',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        TextSpan(
-                          text:
-                              '$count (${(100 * count / total).toStringAsFixed(1)}%)',
-                        ),
-                      ],
-                    ),
-                  );
                   return InkWell(
                     onTap: onProposal == null ? open : () => onProposal!(p),
                     child: Column(
@@ -594,7 +573,12 @@ class _ProposalFeed extends StatelessWidget {
                                     ),
                                   ),
                                   Text(
-                                    '${p["author"]}  •  Version ${p["version"]}',
+                                    [
+                                      if ((p['author'] ?? '') != '')
+                                        p['author'],
+                                      if ((p['version'] ?? '') != '')
+                                        'Version ${p["version"]}',
+                                    ].join('  •  '),
                                     style: TextStyle(color: c.onSurfaceVariant),
                                   ),
                                 ],
@@ -645,50 +629,7 @@ class _ProposalFeed extends StatelessWidget {
                             ),
                           ],
                         ),
-                        if (total > 0) ...[
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 12,
-                            children: [
-                              vote('Yes', y, green),
-                              vote('No', n, red),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              LinearProgressIndicator(
-                                value: y / total,
-                                minHeight: 17,
-                                borderRadius: BorderRadius.circular(4),
-                                color: green,
-                                backgroundColor: red,
-                              ),
-                              if ((p['pass'] as int? ?? 0) > 0)
-                                Align(
-                                  alignment: Alignment(
-                                    (p['pass'] as int) / 50 - 1,
-                                    0,
-                                  ),
-                                  child: Container(
-                                    width: 1,
-                                    height: 24,
-                                    color: Colors.grey.shade400,
-                                  ),
-                                ),
-                            ],
-                          ),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: Text(
-                              '$total votes',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ],
+                        _ProposalVoteBar(p),
                         if (p != items.last) const Divider(height: 26),
                       ],
                     ),
@@ -795,6 +736,137 @@ class _RunningMixer extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ProposalVoteBar extends StatelessWidget {
+  const _ProposalVoteBar(this.proposal, {this.details = false});
+
+  final Map<String, dynamic> proposal;
+  final bool details;
+
+  @override
+  Widget build(BuildContext context) {
+    final yes = proposal['yes'] as int?, no = proposal['no'] as int?;
+    if (yes == null || no == null || yes < 0 || no < 0) {
+      return const SizedBox.shrink();
+    }
+    final total = yes + no;
+    if (total == 0 &&
+        !const {
+          'Voting',
+          'Approved',
+          'Rejected',
+        }.contains(proposal['status'])) {
+      return const SizedBox.shrink();
+    }
+
+    final pass = proposal['pass'] as int? ?? 0;
+    final eligible = proposal['eligible'] as int? ?? 0;
+    final quorum = proposal['quorum'] as int? ?? 0;
+    final target = (eligible * quorum / 100).ceil();
+    // Before quorum, leave uncast votes grey. After quorum use the vote split.
+    final remaining = target > total ? target - total : 0;
+    const green = Color(0xff68bd60), red = Color(0xffe47350);
+    final colors = Theme.of(context).colorScheme;
+    Widget count(String label, int votes, Color color) {
+      final percent = total == 0 ? 0.0 : 100 * votes / total;
+      return Text.rich(
+        TextSpan(
+          children: [
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Icon(Icons.circle, color: color, size: 10),
+            ),
+            TextSpan(
+              text: ' $label: ',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            TextSpan(text: '$votes (${percent.toStringAsFixed(1)}%)'),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 14,
+            runSpacing: 4,
+            children: [count('Yes', yes, green), count('No', no, red)],
+          ),
+          const SizedBox(height: 4),
+          SizedBox(
+            height: 26,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: SizedBox(
+                    key: ValueKey('vote-bar-${proposal["token"]}'),
+                    height: 17,
+                    width: double.infinity,
+                    child: ColoredBox(
+                      color: colors.surfaceContainerHighest,
+                      child: Row(
+                        textDirection: TextDirection.ltr,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (yes > 0)
+                            Expanded(
+                              flex: yes,
+                              child: const ColoredBox(color: green),
+                            ),
+                          if (no > 0)
+                            Expanded(
+                              flex: no,
+                              child: const ColoredBox(color: red),
+                            ),
+                          if (remaining > 0) Spacer(flex: remaining),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (pass > 0 && pass <= 100)
+                  Tooltip(
+                    message: 'Pass threshold $pass%',
+                    child: Align(
+                      alignment: Alignment(pass / 50 - 1, 0),
+                      child: Container(
+                        width: 2,
+                        height: 24,
+                        color: colors.onSurface,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 12,
+            children: [
+              if (target > 0)
+                Text(
+                  'Quorum $target',
+                  style: TextStyle(color: colors.onSurfaceVariant),
+                ),
+              if (!details)
+                Text(
+                  '$total votes',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              if (details && pass > 0) Text('Pass threshold $pass%'),
+            ],
+          ),
+        ],
       ),
     );
   }
