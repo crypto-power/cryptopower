@@ -31,10 +31,8 @@ func (s *Service) walletSettings(method string, p featureParams) (any, error) {
 	case "walletStats":
 		return s.walletStats(wallet), nil
 	case "walletLog":
-		if _, err := s.watch(wallet); err != nil {
-			return nil, err
-		}
-		page, err := s.activity[wallet.GetWalletID()].events.page(p.Cursor)
+		// Reading the asset log must not depend on registering new listeners.
+		page, err := s.logs.wallets[wallet.GetAssetType()].view(p.Cursor)
 		if err == nil {
 			page["asset"] = wallet.GetAssetType()
 		}
@@ -215,7 +213,7 @@ func (s *Service) walletStats(wallet w.Asset) object {
 func (a *activity) rescanListener() *w.BlocksRescanProgressListener {
 	return &w.BlocksRescanProgressListener{
 		OnBlocksRescanStarted: func(int) {
-			a.events.add(slog.LevelInfo, "Rescan started")
+			a.events.event(slog.LevelInfo, "Rescan started")
 			a.revision.Add(1)
 		},
 		OnBlocksRescanProgress: func(r *w.HeadersRescanProgressReport) {
@@ -225,9 +223,9 @@ func (a *activity) rescanListener() *w.BlocksRescanProgressListener {
 		},
 		OnBlocksRescanEnded: func(_ int, err error) {
 			if err != nil {
-				a.events.add(slog.LevelError, "Rescan failed")
+				a.events.event(slog.LevelError, "Rescan failed")
 			} else {
-				a.events.add(slog.LevelInfo, "Rescan ended")
+				a.events.event(slog.LevelInfo, "Rescan ended")
 			}
 			a.syncReport.Store(nil)
 			a.revision.Add(1)
@@ -236,7 +234,7 @@ func (a *activity) rescanListener() *w.BlocksRescanProgressListener {
 }
 
 func (a *activity) recordPeerCount(n int32) {
-	a.events.add(slog.LevelInfo, fmt.Sprintf("Connected peers: %d", n))
+	a.events.event(slog.LevelInfo, fmt.Sprintf("Connected peers: %d", n))
 	a.revision.Add(1)
 }
 
@@ -244,9 +242,10 @@ func (s *Service) startLogging() {
 	level := s.manager.GetLogLevels()
 	libwallet.SetLogLevels(level)
 	s.logs.setLevel(level)
-	s.logs.app.add(slog.LevelInfo, "Wallet service started on "+s.manager.NetType().Display())
+	s.logs.app.add(slog.LevelInfo, "CRPW: Wallet service started on "+s.manager.NetType().Display())
+	s.logs.app.add(slog.LevelInfo, fmt.Sprintf("DLWL: Loaded %d wallets", s.manager.LoadedWalletsCount()))
 }
 
 func (s *Service) rateUpdated() {
-	s.logs.app.add(slog.LevelTrace, "Exchange rates updated")
+	s.logs.app.add(slog.LevelTrace, "EXT: Exchange rates updated")
 }

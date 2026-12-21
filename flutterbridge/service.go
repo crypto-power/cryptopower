@@ -257,8 +257,13 @@ func (s *Service) Call(payload string) string {
 	if s.startupLocked && req.Method != "status" && req.Method != "openWallets" && req.Method != "close" {
 		return encodeResponse(response{ID: req.ID, Error: "startup password required"})
 	}
-	if s.job != nil && req.Method != "operation" && req.Method != "cancelOperation" && req.Method != "close" && req.Method != "walletActivity" && req.Method != "status" {
-		return encodeResponse(response{ID: req.ID, Error: "a wallet operation is in progress"})
+	if s.job != nil {
+		switch req.Method {
+		case "operation", "cancelOperation", "close", "walletActivity", "status", "applicationLog", "walletLog":
+			// Diagnostics have their own locks and remain available during jobs.
+		default:
+			return encodeResponse(response{ID: req.ID, Error: "a wallet operation is in progress"})
+		}
 	}
 	var result any
 	var err error

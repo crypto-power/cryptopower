@@ -43,6 +43,7 @@ type diagnosticLog struct {
 	size           int64
 	segment        uint64
 	closed, failed bool
+	recent         []byte // last page of reviewed events, even if the device temporarily denies disk access
 }
 
 // Use a separate root for each component. A symlink must never redirect the
@@ -111,6 +112,7 @@ func (l *diagnosticLog) close() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.closed = true
+	l.recent = nil
 	if l.active != nil {
 		l.active.Close()
 		l.active = nil
@@ -131,7 +133,7 @@ func (l *diagnosticLog) open(roll int, write bool) (*os.File, int64, error) {
 	info, err := root.Lstat(name)
 	flags := os.O_RDONLY
 	if write {
-		flags = os.O_WRONLY | os.O_APPEND
+		flags = os.O_RDWR | os.O_APPEND
 	}
 	if errors.Is(err, os.ErrNotExist) && write {
 		flags |= os.O_CREATE | os.O_EXCL
@@ -145,7 +147,7 @@ func (l *diagnosticLog) open(roll int, write bool) (*os.File, int64, error) {
 		return nil, 0, err
 	}
 	actual, err := f.Stat()
-	if err != nil || !actual.Mode().IsRegular() || (info != nil && !os.SameFile(actual, info)) || actual.Size() > logSegmentBytes {
+	if err != nil || !actual.Mode().IsRegular() || (runtime.GOOS != "windows" && actual.Mode().Perm()&0077 != 0) || (info != nil && !os.SameFile(actual, info)) || actual.Size() > logSegmentBytes {
 		f.Close()
 		return nil, 0, errReadLog
 	}
@@ -174,6 +176,20 @@ func (l *diagnosticLog) write(line string) error {
 		if err != nil {
 			return err
 		}
+		// A process killed mid-write can leave a partial last record.
+		// Preserve its complete predecessors without joining it to a new line.
+		if l.size > 0 {
+			var last [1]byte
+			if _, err := l.active.ReadAt(last[:], l.size-1); err != nil {
+				return err
+			}
+			if last[0] != '\n' {
+				if err := l.rotate(); err != nil {
+					return err
+				}
+				return l.write(line)
+			}
+		}
 	}
 	if l.size+int64(len(line)) > logSegmentBytes {
 		if err := l.rotate(); err != nil {
@@ -186,18 +202,50 @@ func (l *diagnosticLog) write(line string) error {
 	return err
 }
 
+func (l *diagnosticLog) event(level slog.Level, message string) {
+	if l != nil {
+		l.add(level, strings.ToUpper(strings.TrimSuffix(l.name, ".log"))+": "+message)
+	}
+}
+
 // Only fixed bridge labels and reviewed subsystem descriptions reach add.
 // Logging failures must not interrupt sync or surface filesystem paths.
 func (l *diagnosticLog) add(level slog.Level, message string) {
-	if l == nil || l.owner.root == nil || uint32(level) < l.owner.minimum.Load() || len(message) > 512 || strings.ContainsAny(message, "\r\n") {
+	if l == nil || uint32(level) < l.owner.minimum.Load() || len(message) > 512 || strings.ContainsAny(message, "\r\n") {
 		return
 	}
 	line := fmt.Sprintf("%s [%s] %s\n", time.Now().Format("2006-01-02 15:04:05.000"), level, message)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.closed && !l.failed {
-		l.failed = l.write(line) != nil
+	if l.closed {
+		return
 	}
+	l.recent = append(l.recent, line...)
+	if len(l.recent) > logPageBytes {
+		start := len(l.recent) - logPageBytes
+		l.recent = l.recent[start+bytes.IndexByte(l.recent[start:], '\n')+1:]
+	}
+	l.failed = l.owner.root == nil || l.write(line) != nil
+	if l.failed && l.active != nil {
+		// A transient write error must not permanently disable this log.
+		l.active.Close()
+		l.active = nil
+	}
+}
+
+// Only fall back to messages emitted by this instance. Never follow a path
+// rejected by open(), or substitute recent events for an older cursor.
+func (l *diagnosticLog) view(cursor *uint64) (object, error) {
+	page, err := l.page(cursor)
+	if l == nil || cursor != nil || err == nil {
+		return page, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || len(l.recent) == 0 {
+		return nil, errReadLog
+	}
+	return object{"log": strings.TrimSuffix(string(l.recent), "\n"), "sessionOnly": true}, nil
 }
 
 // A cursor points to an exclusive end offset, stable even as the active file
@@ -209,14 +257,17 @@ func (l *diagnosticLog) page(cursor *uint64) (object, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.closed || l.failed {
+	if l.closed || (l.failed && cursor == nil) {
 		return nil, errReadLog
 	}
 	roll, end := 0, int64(0)
 	if cursor != nil {
 		segment := *cursor / cursorStride
-		if segment > l.segment || l.segment-segment > logRolls {
+		if segment > l.segment {
 			return nil, errReadLog
+		}
+		if l.segment-segment > logRolls {
+			return nil, errors.New("log_history_rotated")
 		}
 		roll, end = int(l.segment-segment), int64(*cursor%cursorStride)
 		if end == 0 {
@@ -224,8 +275,17 @@ func (l *diagnosticLog) page(cursor *uint64) (object, error) {
 		}
 	}
 	f, size, err := l.open(roll, false)
-	if errors.Is(err, os.ErrNotExist) && cursor == nil {
-		return object{"log": ""}, nil
+	// A crash between renaming a segment and opening its successor must
+	// not make the retained history look empty.
+	for cursor == nil && (errors.Is(err, os.ErrNotExist) || (err == nil && size == 0)) {
+		if f != nil {
+			f.Close()
+		}
+		if roll == logRolls || (roll > 0 && errors.Is(err, os.ErrNotExist)) {
+			return object{"log": ""}, nil
+		}
+		roll++
+		f, size, err = l.open(roll, false)
 	}
 	if err != nil || f == nil {
 		return nil, errReadLog
@@ -243,7 +303,10 @@ func (l *diagnosticLog) page(cursor *uint64) (object, error) {
 		return nil, errReadLog
 	}
 	if len(data) > 0 && data[len(data)-1] != '\n' {
-		return nil, errReadLog
+		if end != size {
+			return nil, errReadLog // a cursor must end on a record boundary
+		}
+		data = data[:bytes.LastIndexByte(data, '\n')+1]
 	}
 	if start > 0 {
 		skip := bytes.IndexByte(data, '\n') + 1
@@ -264,7 +327,8 @@ func (l *diagnosticLog) page(cursor *uint64) (object, error) {
 				result["cursor"] = (l.segment-uint64(roll)-1)*cursorStride + uint64(n)
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, errReadLog
+			// A damaged archive must not hide a readable current page.
+			result["historyUnavailable"] = true
 		}
 	}
 	return result, nil

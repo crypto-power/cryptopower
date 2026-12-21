@@ -64,10 +64,14 @@ installations. Never open a desktop wallet directory in two apps at once.
 - Foreground transaction alerts include secondary wallets. While the wallet
   is running in the background, Android and iOS can display a generic local
   notification with permission. There is no remote push service.
-- Application and per-asset diagnostics persist by network. Each log retains
-  up to four 256 KiB segments, browsable in 16 KiB pages. Unreviewed log
-  messages show their source location to avoid exposing wallet data. Legacy
-  plaintext files are excluded.
+- Application and wallet logs show timestamped events in file order. Scroll
+  up to read older entries and return to the bottom to follow new entries.
+  Copy includes all retained entries up to the displayed end of the log.
+  Wallets of the same asset share a log. Each network stores separate files.
+  The oldest file rolls off after four 256 KiB segments. There is no time
+  limit. Temporary storage failures can show a recent session-only buffer.
+  Only reviewed messages and selected fields are recorded. Raw arguments,
+  unrecognized messages and legacy plaintext files are excluded.
 - Decred staking, VSP discovery, ticket purchases, automatic buyer, mixer
   accounts, proposals, agenda choices and treasury voting.
 - Instant exchange quotes require mainnet, provider configuration and API

@@ -9,38 +9,9 @@ import 'package:flutter/services.dart';
 import 'gio_settings.dart';
 import 'gio_shell.dart';
 
-class LogPage extends StatelessWidget {
-  const LogPage({super.key, this.log, this.title = 'Application log'});
-  final String? log;
-  final String title;
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(title),
-      actions: [
-        IconButton(
-          tooltip: 'Copy',
-          onPressed: log == null
-              ? null
-              : () => Clipboard.setData(ClipboardData(text: log!)),
-          icon: const Icon(Icons.copy),
-        ),
-      ],
-    ),
-    body: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(15),
-              child: SelectableText(log ?? 'Log unavailable.'),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
+class LogPage extends DiagnosticLogPage {
+  const LogPage({super.key, String? log, super.title = 'Application log'})
+    : super.preview(preview: log);
 }
 
 class MigrationPage extends StatelessWidget {

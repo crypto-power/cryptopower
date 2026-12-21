@@ -46,6 +46,7 @@ func TestWalletPreferences(t *testing.T) {
 	if data := callForResult[object](t, s, "stats", "walletStats", args); data["accounts"] != float64(1) || data["transactions"] != float64(0) || data["bytes"] == nil {
 		t.Fatalf("unexpected stats: %v", data)
 	}
+	call(t, s, "watch", "walletActivity", args)
 	log := callForResult[object](t, s, "log", "walletLog", args)["log"].(string)
 	if strings.Contains(log, "test-only") || !strings.Contains(log, "Connected peers") {
 		t.Fatal("missing or unsafe log")

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'diagnostic_log.dart';
 import 'seed_backup.dart';
 import 'backend/wallet_backend.dart';
 import 'backend/operations.dart';
@@ -8,6 +9,8 @@ import 'gio_details.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'gio_shell.dart';
+
+export 'diagnostic_log.dart' show DiagnosticLogPage;
 
 Future<void> openPage(BuildContext context, Widget page) =>
     Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
@@ -171,175 +174,6 @@ Future<void> showDexSeed(BuildContext context, String seed) async {
     await nav.push(route);
   } finally {
     lifecycle.dispose();
-  }
-}
-
-/// One bounded page at a time. Keep only the cursors when browsing older
-/// entries, and pause live refresh there so incoming records cannot move them.
-class DiagnosticLogPage extends StatefulWidget {
-  const DiagnosticLogPage({super.key, required this.backend, this.walletId});
-  final WalletBackend backend;
-  final int? walletId;
-
-  @override
-  State<DiagnosticLogPage> createState() => _DiagnosticLogPageState();
-}
-
-class _DiagnosticLogPageState extends State<DiagnosticLogPage> {
-  Timer? _timer;
-  int _request = 0;
-  List<int> _pages = const [];
-  int? _older;
-  String? _log;
-  String? _asset;
-  bool _failed = false;
-  bool _paused = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _read(const []);
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _read(List<int> pages) async {
-    _timer?.cancel();
-    final request = ++_request;
-    try {
-      final data = await widget.backend.call(
-        widget.walletId == null ? 'applicationLog' : 'walletLog',
-        {'walletId': ?widget.walletId, 'cursor': ?pages.lastOrNull},
-      );
-      if (!mounted || request != _request) return;
-      final text = data['log'] as String;
-      final older = data['cursor'] as int?;
-      final asset = data['asset'] as String?;
-      if (_log != text ||
-          _older != older ||
-          _asset != asset ||
-          _pages.lastOrNull != pages.lastOrNull ||
-          _failed) {
-        setState(() {
-          _pages = pages;
-          _older = older;
-          _asset = asset;
-          _log = text;
-          _failed = false;
-        });
-      }
-      if (pages.isEmpty && !_paused) {
-        _timer = Timer(const Duration(seconds: 2), () => _read(const []));
-      }
-    } on Object {
-      if (mounted && request == _request) setState(() => _failed = true);
-    }
-  }
-
-  void _toggleRefresh() {
-    setState(() => _paused = !_paused);
-    _timer?.cancel();
-    _request++;
-    if (!_paused) _read(const []);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final title = widget.walletId == null ? 'Application log' : 'Wallet log';
-    if (_failed) {
-      return PageList(title, [
-        const Text(
-          'This log page is unavailable. Older entries may have expired.',
-        ),
-        TextButton(
-          onPressed: () => _read(const []),
-          child: const Text('Retry latest'),
-        ),
-      ]);
-    }
-    final log = _log;
-    if (log == null) {
-      return PageList(title, const [
-        Center(child: CircularProgressIndicator()),
-      ]);
-    }
-    final text = log.split('\n').reversed.join('\n');
-    return PageList(
-      title,
-      key: ValueKey(_pages.lastOrNull),
-      actions: [
-        if (_pages.isEmpty)
-          IconButton(
-            tooltip: _paused ? 'Resume live updates' : 'Pause live updates',
-            onPressed: _toggleRefresh,
-            icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
-          )
-        else
-          IconButton(
-            tooltip: 'Latest entries',
-            onPressed: () => _read(const []),
-            icon: const Icon(Icons.first_page),
-          ),
-        IconButton(
-          tooltip: 'Copy page',
-          onPressed: log.isEmpty
-              ? null
-              : () => Clipboard.setData(ClipboardData(text: text)),
-          icon: const Icon(Icons.copy),
-        ),
-      ],
-      [
-        if (log.isEmpty)
-          const Text('No entries at the selected log level.')
-        else ...[
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  [
-                    if (_asset != null) 'All $_asset wallets',
-                    'Newest first',
-                  ].join(' · '),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-              if (_pages.isNotEmpty)
-                TextButton(
-                  onPressed: () => _read(_pages.sublist(0, _pages.length - 1)),
-                  child: const Text('Newer'),
-                ),
-              if (_older case final older?)
-                TextButton(
-                  onPressed: () => _read([..._pages, older]),
-                  child: const Text('Older'),
-                ),
-            ],
-          ),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: SelectableText(
-                text,
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 13,
-                  height: 1.45,
-                ),
-              ),
-            ),
-          ),
-          if (_older case final older?)
-            TextButton(
-              onPressed: () => _read([..._pages, older]),
-              child: const Text('Older entries'),
-            ),
-        ],
-      ],
-    );
   }
 }
 
