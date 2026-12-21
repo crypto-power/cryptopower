@@ -38,6 +38,8 @@ type dcrLoader struct {
 	chainParams *chaincfg.Params
 	wallet      *wallet.Wallet
 	db          wallet.DB
+	stopWorker  context.CancelFunc
+	workerDone  chan struct{}
 
 	stakeOptions            *StakeOptions
 	gapLimit                uint32
@@ -96,9 +98,42 @@ func NewLoader(cfg *LoaderConf) loader.AssetLoader {
 	}
 }
 
+// Use the same mixing limits for newly created and reopened wallets.
+// A zero split limit causes every mix request to be throttled.
+func (l *dcrLoader) walletConfig(db wallet.DB, pubPassphrase []byte) *wallet.Config {
+	so := l.stakeOptions
+	return &wallet.Config{
+		DB:                      db,
+		PubPassphrase:           pubPassphrase,
+		VotingEnabled:           so.VotingEnabled,
+		MixingEnabled:           true,
+		GapLimit:                l.gapLimit,
+		AccountGapLimit:         l.accountGapLimit,
+		DisableCoinTypeUpgrades: l.disableCoinTypeUpgrades,
+		ManualTickets:           l.manualTickets,
+		AllowHighFees:           l.allowHighFees,
+		RelayFee:                l.relayFee,
+		MixSplitLimit:           l.mixSplitLimit,
+		Params:                  l.chainParams,
+	}
+}
+
 // onLoaded executes each added callback and prevents loader from loading any
 // additional wallets.  Requires mutex to be locked.
 func (l *dcrLoader) onLoaded(w *wallet.Wallet, db wallet.DB) {
+	// dcrwallet v5 only initializes its mixing client inside Run.
+	// Its context must survive the individual create/open operation.
+	if !w.WatchingOnly() {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		l.stopWorker, l.workerDone = cancel, done
+		go func() {
+			defer close(done)
+			if err := w.Run(ctx); err != nil && ctx.Err() == nil {
+				log.Errorf("Wallet worker stopped: %v", err)
+			}
+		}()
+	}
 	for _, fn := range l.callbacks {
 		fn(w)
 	}
@@ -152,22 +187,7 @@ func (l *dcrLoader) CreateWatchingOnlyWallet(ctx context.Context, params *loader
 	}
 
 	// Open the watch-only wallet.
-	so := l.stakeOptions
-	cfg := &wallet.Config{
-		DB:                      db,
-		PubPassphrase:           params.PubPassphrase,
-		VotingEnabled:           so.VotingEnabled,
-		MixingEnabled:           true,
-		GapLimit:                l.gapLimit,
-		AccountGapLimit:         l.accountGapLimit,
-		DisableCoinTypeUpgrades: l.disableCoinTypeUpgrades,
-		ManualTickets:           l.manualTickets,
-		AllowHighFees:           l.allowHighFees,
-		RelayFee:                l.relayFee,
-		MixSplitLimit:           l.mixSplitLimit,
-		Params:                  l.chainParams,
-	}
-	w, err := wallet.Open(ctx, cfg)
+	w, err := wallet.Open(ctx, l.walletConfig(db, params.PubPassphrase))
 	if err != nil {
 		return nil, errors.E(op, err)
 	}
@@ -212,21 +232,7 @@ func (l *dcrLoader) CreateNewWallet(ctx context.Context, params *loader.CreateWa
 	}
 
 	// Open the newly-created wallet.
-	so := l.stakeOptions
-	cfg := &wallet.Config{
-		DB:                      db,
-		PubPassphrase:           params.PubPassphrase,
-		VotingEnabled:           so.VotingEnabled,
-		MixingEnabled:           true,
-		GapLimit:                l.gapLimit,
-		AccountGapLimit:         l.accountGapLimit,
-		DisableCoinTypeUpgrades: l.disableCoinTypeUpgrades,
-		ManualTickets:           l.manualTickets,
-		AllowHighFees:           l.allowHighFees,
-		RelayFee:                l.relayFee,
-		Params:                  l.chainParams,
-	}
-	w, err := wallet.Open(ctx, cfg)
+	w, err := wallet.Open(ctx, l.walletConfig(db, params.PubPassphrase))
 	if err != nil {
 		return nil, errors.E(op, err)
 	}
@@ -273,22 +279,7 @@ func (l *dcrLoader) OpenExistingWallet(ctx context.Context, walletID string, pub
 		}
 	}()
 
-	so := l.stakeOptions
-	cfg := &wallet.Config{
-		DB:                      db,
-		PubPassphrase:           pubPassphrase,
-		VotingEnabled:           so.VotingEnabled,
-		MixingEnabled:           true,
-		GapLimit:                l.gapLimit,
-		AccountGapLimit:         l.accountGapLimit,
-		DisableCoinTypeUpgrades: l.disableCoinTypeUpgrades,
-		ManualTickets:           l.manualTickets,
-		AllowHighFees:           l.allowHighFees,
-		RelayFee:                l.relayFee,
-		MixSplitLimit:           l.mixSplitLimit,
-		Params:                  l.chainParams,
-	}
-	w, err := wallet.Open(ctx, cfg)
+	w, err := wallet.Open(ctx, l.walletConfig(db, pubPassphrase))
 	if err != nil {
 		return nil, errors.E(op, err)
 	}
@@ -348,6 +339,11 @@ func (l *dcrLoader) UnloadWallet() error {
 		return errors.E(op, errors.Invalid, "wallet is unopened")
 	}
 
+	if l.stopWorker != nil {
+		l.stopWorker()
+		<-l.workerDone
+		l.stopWorker, l.workerDone = nil, nil
+	}
 	err := l.db.Close()
 	if err != nil {
 		return errors.E(op, err)

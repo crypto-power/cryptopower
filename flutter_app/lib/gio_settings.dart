@@ -30,7 +30,7 @@ class PageList extends StatelessWidget {
       leading: const BackButton(
         style: ButtonStyle(iconSize: WidgetStatePropertyAll(18)),
       ),
-      titleSpacing: 0,
+      titleSpacing: title == "Settings" ? 6 : 0,
       toolbarHeight: 65,
       title: Text(
         translate(context, title),
@@ -96,7 +96,7 @@ Widget link(BuildContext context, String label, Widget page, {Widget? icon}) =>
           fontWeight: FontWeight.normal,
         ),
       ),
-      trailing: const Icon(Icons.chevron_right),
+      trailing: const Icon(Icons.chevron_right, size: 18),
       onTap: () => openPage(context, page),
     );
 Widget valueRow(String title, [String value = '—']) => Builder(
@@ -197,7 +197,7 @@ class _AppSettingsState extends State<AppSettings> {
           ? (updated ?? data?['settings'])
           : null;
       Widget liveToggle(String title, String key, {bool disabled = false}) =>
-          SwitchListTile(
+          GioSwitchTile(
             title: Text(translate(context, title)),
             value: prefs?[key] == true,
             onChanged: saving || disabled ? null : (v) => save(key, v),
@@ -212,9 +212,9 @@ class _AppSettingsState extends State<AppSettings> {
       Widget group(String title, List<Widget> tiles) => Padding(
         padding: const EdgeInsets.only(bottom: 2),
         child: Card(
-          margin: const EdgeInsets.only(top: 2, bottom: 6),
+          margin: const EdgeInsets.only(top: 2, bottom: 6, right: 2),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 17, 16, 6),
+            padding: const EdgeInsets.fromLTRB(16, 21, 16, 6),
             child: ListTileTheme(
               data: Theme.of(context).listTileTheme.copyWith(
                 contentPadding: EdgeInsets.zero,
@@ -232,15 +232,18 @@ class _AppSettingsState extends State<AppSettings> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.only(bottom: 2),
                     child: Row(
                       children: [
-                        Expanded(
+                        Flexible(
+                          fit: title == 'Network Privacy'
+                              ? FlexFit.loose
+                              : FlexFit.tight,
                           child: Text(
                             translate(context, title),
                             style: const TextStyle(
                               fontSize: 18,
-                              fontWeight: FontWeight.bold,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
@@ -298,6 +301,27 @@ class _AppSettingsState extends State<AppSettings> {
                               ),
                             ),
                           ),
+                        if (title == 'Network Privacy') ...[
+                          const Spacer(),
+                          Semantics(
+                            label: translate(context, 'Block external APIs'),
+                            child: GioSwitch(
+                              value:
+                                  prefs?['privacy'] == true ||
+                                  session?.enabled('/privacy') == true,
+                              onChanged: saving
+                                  ? null
+                                  : prefs != null
+                                  ? (v) => save('privacy', v)
+                                  : session == null
+                                  ? null
+                                  : (v) => session.set(
+                                      '/privacy',
+                                      v ? 'on' : 'off',
+                                    ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -329,7 +353,7 @@ class _AppSettingsState extends State<AppSettings> {
                 letterSpacing: 0,
               ),
             ),
-            trailing: const SizedBox(width: 112, child: LanguageMenu()),
+            trailing: const SizedBox(width: 90, child: LanguageMenu()),
           ),
           if (prefs == null)
             toggle('Transaction Notification')
@@ -337,7 +361,6 @@ class _AppSettingsState extends State<AppSettings> {
             liveToggle('Transaction Notification', 'notifications'),
         ]),
         group('Network Privacy', [
-          if (prefs != null) liveToggle('Block external APIs', 'privacy'),
           if (prefs != null)
             ListTile(
               title: const Text('Fetch Exchange Rate'),
@@ -366,7 +389,7 @@ class _AppSettingsState extends State<AppSettings> {
           else if (session == null)
             valueRow('Fetch Exchange Rate', 'None')
           else
-            const SessionChoice('Fetch Exchange Rate', ['Disabled', 'Enabled']),
+            const SessionChoice('Fetch Exchange Rate', ['None', 'Enabled']),
           for (final name in [
             'Governance API(s)',
             'Exchange API',
@@ -388,12 +411,7 @@ class _AppSettingsState extends State<AppSettings> {
                     fontWeight: FontWeight.normal,
                   ),
                 ),
-                trailing: const SizedBox(
-                  width: 34,
-                  child: FittedBox(
-                    child: Switch(value: false, onChanged: null),
-                  ),
-                ),
+                trailing: const GioSwitch(value: false, onChanged: null),
                 onTap: () => showDialog<void>(
                   context: context,
                   builder: (ctx) => AlertDialog(
@@ -443,7 +461,7 @@ class _AppSettingsState extends State<AppSettings> {
           if (session != null)
             toggle('Startup Password')
           else if (prefs != null)
-            SwitchListTile(
+            GioSwitchTile(
               title: const Text('Startup Password'),
               value: prefs['startup'] == true,
               onChanged: saving
@@ -451,7 +469,7 @@ class _AppSettingsState extends State<AppSettings> {
                   : (_) => security(prefs['startup'] == true),
             )
           else if (data?['startupSecuritySet'] case final bool enabled)
-            SwitchListTile(
+            GioSwitchTile(
               title: const Text(
                 'Startup Password',
                 style: TextStyle(fontFamily: 'Source Sans 3'),

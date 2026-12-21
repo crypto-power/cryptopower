@@ -57,7 +57,7 @@ class FeatureIntro extends StatelessWidget {
         ),
         SizedBox(height: centered ? 27 : 31),
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: fillHeight ? 26 : 5),
+          padding: EdgeInsets.symmetric(horizontal: fillHeight ? 27 : 5),
           child: Text(
             title,
             textAlign: align,
@@ -71,7 +71,7 @@ class FeatureIntro extends StatelessWidget {
         ),
         SizedBox(
           height: fillHeight
-              ? 18
+              ? 17
               : centered
               ? 24
               : 28,
@@ -82,8 +82,8 @@ class FeatureIntro extends StatelessWidget {
           style: TextStyle(
             fontSize: fillHeight ? 14 : 16,
             fontWeight: FontWeight.normal,
-            height: fillHeight ? 18 / 14 : 19 / 16,
-            letterSpacing: fillHeight ? .08 : 0,
+            height: fillHeight ? 17.5 / 14 : 19 / 16,
+            letterSpacing: fillHeight ? .08 : -.04,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
@@ -181,17 +181,72 @@ class FeatureTabs extends StatelessWidget {
   );
 }
 
-class Governance extends StatelessWidget {
+class Governance extends StatefulWidget {
   const Governance({super.key, this.backend, this.votes, this.walletId});
   final int? walletId;
   final Widget? votes;
+  final WalletBackend? backend;
+
+  @override
+  State<Governance> createState() => _GovernanceState();
+}
+
+class _GovernanceState extends State<Governance> {
+  bool? apiEnabled;
+  int request = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    readPrivacy();
+  }
+
+  @override
+  void didUpdateWidget(Governance oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.backend != oldWidget.backend ||
+        widget.walletId != oldWidget.walletId) {
+      readPrivacy();
+    }
+  }
+
+  Future<void> readPrivacy() async {
+    final generation = ++request;
+    final backend = widget.backend;
+    if (backend == null ||
+        widget.walletId == null ||
+        PreviewScope.of(context) != null) {
+      return;
+    }
+    bool? enabled;
+    try {
+      final settings = await backend.call('settings');
+      if (settings['Governance API(s)'] case final bool allowed) {
+        enabled = allowed && settings['privacy'] != true;
+      }
+    } on Object {
+      // Keep the existing details route available when settings cannot be read.
+    }
+    if (mounted && generation == request && enabled != apiEnabled) {
+      setState(() => apiEnabled = enabled);
+    }
+  }
+
+  Future<void> showSettings() async {
+    await openPage(context, AppSettings(backend: widget.backend));
+    if (mounted) await readPrivacy();
+  }
+
   void details(BuildContext context) {
+    final backend = widget.backend;
+    final walletId = widget.walletId;
+    final votes = widget.votes;
     if (walletId != null &&
         backend != null &&
         PreviewScope.of(context) == null) {
       openPage(
         context,
-        DecredServicePage(backend!, walletId!, 'governance', history: votes),
+        DecredServicePage(backend, walletId, 'governance', history: votes),
       );
       return;
     }
@@ -230,7 +285,7 @@ class Governance extends StatelessWidget {
                 'Stake votes from this Decred wallet are separate from Politeia ballots.',
               ),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => openPage(context, votes!),
+              onTap: () => openPage(context, votes),
             ),
           ]),
         OutlinedButton(
@@ -241,19 +296,22 @@ class Governance extends StatelessWidget {
     );
   }
 
-  final WalletBackend? backend;
   @override
   Widget build(BuildContext context) => FeatureIntro(
     gioImage('ic_governance_active', 150),
     'How does Governance Work?',
     'The Decred community can participate in proposal discussions for new initiatives and request funding for these initiatives. Decred stakeholders can vote if these proposals should be approved and paid for by the Decred Treasury.\n\nWould you like to fetch and view the proposals?',
     PreviewScope.of(context) == null
-        ? 'Governance and network settings'
+        ? apiEnabled == false
+              ? 'Enable Governance API in settings'
+              : 'Governance and network settings'
         : 'Fetch proposals',
     fillHeight: true,
     onInfo: () => details(context),
     onPressed: PreviewScope.of(context) == null
-        ? () => details(context)
+        ? apiEnabled == false
+              ? showSettings
+              : () => details(context)
         : () => openPage(
             context,
             const Scaffold(
@@ -668,7 +726,7 @@ class MixerIntro extends StatelessWidget {
           'How does StakeShuffle++ mixer enhance your privacy?',
           textAlign: TextAlign.center,
           style: TextStyle(
-            fontWeight: FontWeight.w600,
+            fontWeight: FontWeight.normal,
             fontSize: mobile ? 12 : 20,
             letterSpacing: 0,
           ),
@@ -680,13 +738,19 @@ class MixerIntro extends StatelessWidget {
           style: TextStyle(
             fontSize: mobile ? 12 : 16,
             height: 1.2,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
             letterSpacing: 0,
           ),
         ),
-        gap,
+        SizedBox(height: mobile ? 34 : 24),
         FilledButton(
           style: FilledButton.styleFrom(
             minimumSize: const Size(80, 38),
+            textStyle: const TextStyle(
+              fontFamily: "Source Sans 3",
+              fontSize: 14,
+              fontWeight: FontWeight.normal,
+            ),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           onPressed: () => openPage(
@@ -714,8 +778,9 @@ class _MixerSurface extends StatelessWidget {
     required this.title,
     required this.children,
     this.top = 15,
+    this.bottom = 32,
   });
-  final double top;
+  final double top, bottom;
   final String title;
   final List<Widget> children;
   @override
@@ -729,7 +794,7 @@ class _MixerSurface extends StatelessWidget {
             child: Card(
               margin: EdgeInsets.zero,
               child: Padding(
-                padding: EdgeInsets.fromLTRB(16, top, 16, 32),
+                padding: EdgeInsets.fromLTRB(16, top, 16, bottom),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -740,7 +805,7 @@ class _MixerSurface extends StatelessWidget {
                             title,
                             style: const TextStyle(
                               fontSize: 16,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: FontWeight.normal,
                             ),
                           ),
                         ),
@@ -771,7 +836,8 @@ class MixerSetup extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _MixerSurface(
     title: 'Mixer Setup',
-    top: 23,
+    top: 22,
+    bottom: 12,
     children: [
       for (final note in const [
         'Two dedicated accounts will be set up to use the mixer:',
@@ -782,7 +848,8 @@ class MixerSetup extends StatelessWidget {
           padding: const EdgeInsets.only(top: 16),
           child: Text(
             note,
-            style: const TextStyle(
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
               fontSize: 14,
               height: 18 / 14,
               letterSpacing: 0,
@@ -791,9 +858,15 @@ class MixerSetup extends StatelessWidget {
         ),
       const SizedBox(height: 40),
       const Divider(height: 1),
-      const SizedBox(height: 8),
+      const SizedBox(height: 12),
       ListTile(
-        minTileHeight: 66,
+        minTileHeight: 67,
+        subtitleTextStyle: TextStyle(
+          fontFamily: "Source Sans 3",
+          fontSize: 14,
+          letterSpacing: 0,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
         contentPadding: EdgeInsets.zero,
         trailing: const Icon(Icons.arrow_forward),
         title: const GioLabel('Auto Setup'),
@@ -805,7 +878,13 @@ class MixerSetup extends StatelessWidget {
             : () => setupMixer(context, 'Mixed', 'Unmixed'),
       ),
       ListTile(
-        minTileHeight: 66,
+        minTileHeight: 67,
+        subtitleTextStyle: TextStyle(
+          fontFamily: "Source Sans 3",
+          fontSize: 14,
+          letterSpacing: 0,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
         title: const GioLabel('Manual Setup'),
         subtitle: const GioLabel(
           'For wallets that have enabled privacy before.',

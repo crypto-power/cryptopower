@@ -1,3 +1,4 @@
+import 'package:cryptopower_flutter/ui_session.dart';
 import 'package:cryptopower_flutter/exchange_wallets.dart';
 import 'package:cryptopower_flutter/main.dart' as wallet;
 import 'package:cryptopower_flutter/gio_features.dart';
@@ -77,7 +78,61 @@ class ReadOnlyWallet extends FakeWalletBackend {
   }
 }
 
+class PrivacyWallet extends FakeWalletBackend {
+  bool privacy = true;
+  Map<String, dynamic> get settings => {
+    'privacy': privacy,
+    'Governance API(s)': true,
+    'exchange': 'none',
+  };
+  @override
+  Future<Map<String, dynamic>> call(
+    String method, [
+    Map<String, Object?> params = const {},
+  ]) async {
+    calls.add(method);
+    switch (method) {
+      case 'settings':
+        return settings;
+      case 'status':
+        return {'settings': settings, 'network': 'testnet'};
+      case 'setPreference':
+        expect(params, {'name': 'privacy', 'enabled': false});
+        privacy = false;
+        return settings;
+      default:
+        throw StateError(method);
+    }
+  }
+}
+
 void main() {
+  testWidgets(
+    'governance respects global privacy and refreshes after settings',
+    (tester) async {
+      final backend = PrivacyWallet();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: Governance(backend: backend, walletId: 11)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Enable Governance API in settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Block external APIs'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Governance and network settings'), findsOneWidget);
+      expect(backend.calls, [
+        'settings',
+        'status',
+        'setPreference',
+        'settings',
+      ]);
+    },
+  );
+
   testWidgets('Server drafts validate locally and can be removed', (
     tester,
   ) async {
@@ -300,8 +355,8 @@ void main() {
         160,
         scrollable: find.byType(Scrollable).first,
       );
-      final protection = tester.widget<SwitchListTile>(
-        find.widgetWithText(SwitchListTile, 'Startup Password'),
+      final protection = tester.widget<GioSwitchTile>(
+        find.widgetWithText(GioSwitchTile, 'Startup Password'),
       );
       expect(protection.value, isTrue);
       expect(protection.onChanged, isNull);

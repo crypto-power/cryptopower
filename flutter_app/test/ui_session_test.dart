@@ -92,9 +92,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Mainnet'), findsOneWidget);
     expect(
-      tester
-          .widget<SwitchListTile>(find.byType(SwitchListTile).first)
-          .onChanged,
+      tester.widget<GioSwitchTile>(find.byType(GioSwitchTile).first).onChanged,
       isNull,
     );
   });
