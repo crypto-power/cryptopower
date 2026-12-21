@@ -255,6 +255,8 @@ type CFiltersFetchProgressReport struct {
 
 type HeadersFetchProgressReport struct {
 	*GeneralSyncProgress
+	// SessionFraction excludes headers already stored before sync started.
+	SessionFraction       float64 `json:"-"`
 	HeadersFetchTimeSpent time.Duration
 	StartHeaderHeight     *int32
 	TotalHeadersToFetch   int32 `json:"totalHeadersToFetch"`

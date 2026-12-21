@@ -7,6 +7,38 @@ import 'package:cryptopower_flutter/main.dart';
 import 'package:cryptopower_flutter/wallet_screens.dart';
 
 void main() {
+  testWidgets('wallet sync text and progress bar share the same session', (
+    tester,
+  ) async {
+    for (final (seconds, peers, estimate) in [
+      (360, 2, '6 min remaining.'),
+      (12, 1, 'less than 1 min remaining.'),
+      (0, 2, 'estimating time…'),
+      (360, 0, 'connecting to peers…'),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: WalletSyncProgress({
+              'syncProgressUnits': 9250,
+              'peers': peers,
+              'syncRemainingSeconds': seconds,
+            }),
+          ),
+        ),
+      );
+      expect(find.text('9% completed, $estimate'), findsOneWidget);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        .0925,
+      );
+    }
+  });
+
   testWidgets('onboarding sequence opens without an app error', (tester) async {
     await tester.pumpWidget(CryptopowerApp(backend: FakeWalletBackend()));
     await tester.pumpAndSettle();

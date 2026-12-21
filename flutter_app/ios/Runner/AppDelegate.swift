@@ -3,6 +3,42 @@ import Flutterbridge
 import UIKit
 import BackgroundTasks
 
+// Keep the system progress bar and its lock-screen text on the same scale.
+// Parallel wallets finish when the slowest wallet is done.
+struct SyncDisplay {
+  static let title = "Sync in Progress…"
+  static let total = 100_000
+  private var units = 0
+  private var count = 0
+  private var longest = 0
+  private var estimating = false
+  private var offline = false
+
+  mutating func add(_ status: [String: Any]) {
+    count += 1
+    if status["synced"] as? Bool == true {
+      units += Self.total
+      return
+    }
+    let progress = status["syncProgressUnits"] as? Int ?? 0
+    units += min(Self.total - 1, max(0, progress))
+    if (status["peers"] as? Int ?? 0) == 0 { offline = true }
+    let seconds = status["syncRemainingSeconds"] as? Int ?? 0
+    if seconds <= 0 { estimating = true }
+    longest = max(longest, seconds)
+  }
+
+  var completed: Int { units / max(count, 1) }
+  var subtitle: String {
+    let percent = completed / 1000
+    if percent == 100 { return "100% completed." }
+    if offline { return "\(percent)% completed, connecting to peers…" }
+    if estimating || longest == 0 { return "\(percent)% completed, estimating time…" }
+    let time = longest < 60 ? "less than 1 min" : "\(1 + (longest - 1) / 60) min"
+    return "\(percent)% completed, \(time) remaining."
+  }
+}
+
 @main
 @objc class AppDelegate: FlutterAppDelegate {
   private let walletQueue = DispatchQueue(label: "cryptopower.wallet")
@@ -75,6 +111,7 @@ import BackgroundTasks
   // All task lifecycle state lives on the main queue. Wallet calls stay on
   // walletQueue so progress checks cannot race a lock, deletion or shutdown.
   private var syncing = Set<Int>()
+  private var completedWallets = Set<Int>()
   private var poll: Timer?
   private var checking = false
   private var grace = UIBackgroundTaskIdentifier.invalid
@@ -96,7 +133,7 @@ import BackgroundTasks
         }
         self.submitted = false
         self.continued = task
-        task.progress.totalUnitCount = 100_000
+        task.progress.totalUnitCount = Int64(SyncDisplay.total)
         task.expirationHandler = { [weak self, weak task] in
           DispatchQueue.main.async {
             guard let self, let task, self.continued === task else { return }
@@ -116,6 +153,7 @@ import BackgroundTasks
       if syncing.isEmpty { finishSync(success: false) }
       return
     }
+    completedWallets.remove(id)
     syncing.insert(id)
     if poll == nil {
       poll = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
@@ -139,7 +177,7 @@ import BackgroundTasks
        UIApplication.shared.applicationState == .active {
       pendingStart = false
       let request = BGContinuedProcessingTaskRequest(identifier: syncID,
-        title: "CryptoPower", subtitle: "Syncing blockchain data")
+        title: SyncDisplay.title, subtitle: SyncDisplay().subtitle)
       request.strategy = .fail
       do {
         try BGTaskScheduler.shared.submit(request)
@@ -156,10 +194,12 @@ import BackgroundTasks
     guard !checking, !syncing.isEmpty else { return }
     checking = true
     let ids = syncing
+    let done = completedWallets
     walletQueue.async { [weak self] in
       guard let self else { return }
       var finished = Set<Int>()
-      var progress = 0
+      var display = SyncDisplay()
+      for _ in done { display.add(["synced": true]) }
       var failed = false
       for id in ids {
         let request = #"{"version":1,"id":"ios-sync","method":"walletActivity","params":{"walletId":\#(id)}}"#
@@ -171,32 +211,28 @@ import BackgroundTasks
         }
         if result["synced"] as? Bool == true {
           finished.insert(id)
-          progress += 100_000
         } else if result["autoSync"] as? Bool != true || result["syncing"] as? Bool != true {
           failed = true
           break
-        } else {
-          // Initial header sync can take minutes to advance one whole percent.
-          // Report actual work and reserve the final unit for wallet completion.
-          if let height = result["syncHeight"] as? Int,
-             let target = result["syncTarget"] as? Int, target > 0 {
-            progress += min(99_999, max(0, height) * 100_000 / target)
-          } else if (result["peers"] as? Int ?? 0) > 0 {
-            progress += max(0, min(99, result["progress"] as? Int ?? 0)) * 1000
-          }
         }
+        display.add(result)
       }
-      let snapshot = (finished, progress / ids.count, failed)
+      let snapshot = (finished: finished, display: display, failed: failed)
       DispatchQueue.main.async {
         self.checking = false
         guard ids == self.syncing else { return }
-        self.syncing.subtract(snapshot.0)
+        if snapshot.failed { self.finishSync(success: false); return }
+        self.syncing.subtract(snapshot.finished)
+        self.completedWallets.formUnion(snapshot.finished)
         #if compiler(>=6.2)
         if #available(iOS 26.0, *), let task = self.continued as? BGContinuedProcessingTask {
-          task.progress.completedUnitCount = max(task.progress.completedUnitCount, Int64(snapshot.1))
+          task.progress.completedUnitCount = Int64(snapshot.display.completed)
+          if task.subtitle != snapshot.display.subtitle {
+            task.updateTitle(SyncDisplay.title, subtitle: snapshot.display.subtitle)
+          }
         }
         #endif
-        if self.syncing.isEmpty || snapshot.2 { self.finishSync(success: !snapshot.2) }
+        if self.syncing.isEmpty { self.finishSync(success: true) }
       }
     }
   }
@@ -213,6 +249,7 @@ import BackgroundTasks
     poll = nil
     pendingStart = false
     syncing.removeAll()
+    completedWallets.removeAll()
     if submitted {
       BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: syncID)
       submitted = false
