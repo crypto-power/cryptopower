@@ -45,6 +45,42 @@ void main() {
     }
   });
 
+  testWidgets('sync rows share space and stack at larger text sizes', (
+    tester,
+  ) async {
+    for (final scale in [1.0, 2.0]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: const SizedBox(
+                width: 430,
+                child: SingleChildScrollView(
+                  child: WalletSyncProgress({
+                    'syncRemainingSeconds': 360,
+                    'peers': 3,
+                    'syncHeight': 1142975,
+                    'syncTarget': 1142975,
+                  }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final step = tester.getRect(find.text('Step 1/3'));
+      final phase = tester.getRect(find.text('Fetching block headers'));
+      expect(phase.right, closeTo(430, .01));
+      if (scale == 1) {
+        expect(step.top, phase.top);
+      } else {
+        expect(phase.top, greaterThanOrEqualTo(step.bottom));
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('onboarding sequence opens without an app error', (tester) async {
     await tester.pumpWidget(CryptopowerApp(backend: FakeWalletBackend()));
     await tester.pumpAndSettle();

@@ -438,6 +438,20 @@ void main() {
     );
     await tester.ensureVisible(find.text('Market Overview'));
     await snap('91-market-cards');
+    final syncing = FakeWalletBackend()..synced = false;
+    await syncing.call('setWalletAutoSync', {'walletId': 42, 'enabled': true});
+    await show(
+      WalletHomeScreen(
+        backend: syncing,
+        walletId: 42,
+        name: 'Test DCR',
+        asset: 'DCR',
+      ),
+      '96-sync-overview',
+      sample: false,
+    );
+    await tester.tap(find.byIcon(Icons.arrow_forward).first);
+    await snap('97-sync-info');
     await show(
       TransactionHistoryScreen(backend: backend, walletId: 42, asset: 'DCR'),
       '92-transactions',

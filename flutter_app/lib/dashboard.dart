@@ -77,32 +77,8 @@ class WalletSyncProgress extends StatelessWidget {
     final timestamp = activity['blockTimestamp'] as int? ?? 0;
     final elapsed = (DateTime.now().millisecondsSinceEpoch ~/ 1000 - timestamp)
         .clamp(0, 1 << 40);
-    Widget line(String title, String value, {bool heading = false}) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Flexible(
-            child: Text(
-              title,
-              style: TextStyle(
-                fontSize: 14,
-                letterSpacing: 0,
-                color: heading ? colors.onSurface : colors.onSurfaceVariant,
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.end,
-              style: const TextStyle(fontSize: 14, letterSpacing: 0),
-            ),
-          ),
-        ],
-      ),
-    );
+    Widget line(String title, String value, {bool heading = false}) =>
+        _GoStatusLine(label: title, value: value, heading: heading);
     return Column(
       children: [
         Row(
@@ -293,7 +269,7 @@ class _SyncCard extends StatelessWidget {
                             onTap: backup,
                             child: Container(
                               constraints: BoxConstraints(
-                                maxWidth: (bounds.maxWidth * .46).clamp(0, 156),
+                                maxWidth: (bounds.maxWidth * .53).clamp(0, 156),
                               ),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 5,
@@ -539,7 +515,18 @@ class _ProposalFeed extends StatelessWidget {
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                   ),
                 ),
-                TextButton(onPressed: open, child: const Text('View All')),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    textStyle: const TextStyle(
+                      fontFamily: 'Source Sans 3',
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onPressed: open,
+                  child: const Text('View All'),
+                ),
               ],
             ),
             for (final p in items)
@@ -577,7 +564,7 @@ class _ProposalFeed extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 6),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -690,7 +677,7 @@ class _ProposalFeed extends StatelessWidget {
                             ),
                           ),
                         ],
-                        const Divider(height: 26),
+                        if (p != items.last) const Divider(height: 26),
                       ],
                     ),
                   );

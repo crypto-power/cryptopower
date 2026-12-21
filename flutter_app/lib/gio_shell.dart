@@ -118,10 +118,14 @@ class GioShell extends StatelessWidget {
                       style: TextStyle(fontSize: 14),
                     ),
                     const SizedBox(width: 6),
-                    const Tooltip(
+                    Tooltip(
                       message:
                           'Estimated value of opened wallets at current market prices',
-                      child: Icon(Icons.info, size: 15),
+                      child: Icon(
+                        Icons.info,
+                        size: 15,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                     const Spacer(),
                     IconButton(
