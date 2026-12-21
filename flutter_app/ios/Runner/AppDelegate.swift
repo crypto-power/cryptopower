@@ -43,6 +43,21 @@ struct SyncDisplay {
 @objc class AppDelegate: FlutterAppDelegate {
   private let walletQueue = DispatchQueue(label: "cryptopower.wallet")
   private var service: FlutterbridgeService?
+  private var privacyCover: UIView?
+
+  // Hide wallet and recovery screens before iOS captures its app-switcher image.
+  override func applicationWillResignActive(_ application: UIApplication) {
+    if let window = window, privacyCover == nil {
+      let cover = UIView(frame: window.bounds)
+      cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      cover.backgroundColor = .systemBackground
+      cover.isAccessibilityElement = true
+      cover.accessibilityLabel = "CryptoPower"
+      window.addSubview(cover)
+      privacyCover = cover
+    }
+    super.applicationWillResignActive(application)
+  }
 
   override func application(
     _ application: UIApplication,
@@ -167,6 +182,8 @@ struct SyncDisplay {
   }
 
   override func applicationDidBecomeActive(_ application: UIApplication) {
+    privacyCover?.removeFromSuperview()
+    privacyCover = nil
     super.applicationDidBecomeActive(application)
     submitIfActive()
   }

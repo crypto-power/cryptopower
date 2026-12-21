@@ -22,7 +22,69 @@ class SeedBackupScreen extends StatefulWidget {
   State<SeedBackupScreen> createState() => _SeedBackupState();
 }
 
-class _SeedBackupState extends State<SeedBackupScreen> {
+class _SeedBackupState extends State<SeedBackupScreen>
+    with WidgetsBindingObserver {
+  bool _locked = false;
+  bool _unlockFailed = false;
+  int _generation = 0;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _locked =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.hidden;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.hidden &&
+        state != AppLifecycleState.paused) {
+      return;
+    }
+    _generation++;
+    if (step != _Step.success) {
+      setState(() {
+        _locked = true;
+        _unlockFailed = false;
+        selected.clear();
+      });
+    }
+  }
+
+  Future<void> _unlock() async {
+    final generation = _generation;
+    final password = await showDialog<String>(
+      context: context,
+      builder: (_) => const BackupPassword(title: 'Unlock recovery phrase'),
+    );
+    if (!mounted || password == null || generation != _generation) return;
+    setState(() => busy = true);
+    var valid = false;
+    try {
+      final response = await widget.backend.call('getSeed', {
+        'walletId': widget.walletId,
+        'passphrase': password,
+      });
+      valid = widget.seed.isNotEmpty && response['value'] == widget.seed;
+    } on Object {
+      valid = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      if (generation != _generation) return;
+      _locked = !valid;
+      _unlockFailed = !valid;
+    });
+  }
+
   static const warnings = [
     'The seed phrase is EXTREMELY IMPORTANT.',
     'Your seed phrase is the only way to restore your wallet.',
@@ -48,11 +110,12 @@ class _SeedBackupState extends State<SeedBackupScreen> {
   bool failed = false;
 
   Future<void> verify() async {
+    final generation = _generation;
     final password = await showDialog<String>(
       context: context,
       builder: (_) => const BackupPassword(),
     );
-    if (!mounted || password == null) return;
+    if (!mounted || password == null || _generation != generation) return;
     setState(() {
       busy = true;
       failed = false;
@@ -72,12 +135,25 @@ class _SeedBackupState extends State<SeedBackupScreen> {
     setState(() {
       busy = false;
       failed = !verified;
-      if (verified) step = _Step.success;
+      if (verified) {
+        step = _Step.success;
+        _locked = false;
+      }
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_locked) {
+      return PageList('Recovery phrase locked', [
+        const Text('Enter the wallet passphrase to continue your backup.'),
+        if (_unlockFailed) const Text('Could not unlock the recovery phrase.'),
+        FilledButton(
+          onPressed: busy ? null : _unlock,
+          child: const Text('Unlock'),
+        ),
+      ]);
+    }
     return switch (step) {
       _Step.warnings => PageList('Keep in mind', [
         for (final (i, text) in warnings.indexed)
@@ -228,10 +304,26 @@ class BackupPassword extends StatefulWidget {
   State<BackupPassword> createState() => _BackupPasswordState();
 }
 
-class _BackupPasswordState extends State<BackupPassword> {
+class _BackupPasswordState extends State<BackupPassword>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      controller.clear();
+    }
+  }
+
   final controller = TextEditingController();
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     controller.dispose();
     super.dispose();
   }

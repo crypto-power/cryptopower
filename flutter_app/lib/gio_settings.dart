@@ -26,20 +26,24 @@ class PageList extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       actions: actions,
-      leadingWidth: 40,
-      leading: const BackButton(
-        style: ButtonStyle(iconSize: WidgetStatePropertyAll(18)),
+      leadingWidth: title == 'About' ? 56 : 40,
+      leading: BackButton(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        style: const ButtonStyle(iconSize: WidgetStatePropertyAll(18)),
       ),
       titleSpacing: title == "Settings" ? 6 : 0,
-      toolbarHeight: 65,
-      title: Text(
-        translate(context, title),
-        style: TextStyle(
-          fontSize: 18,
-          letterSpacing: 0,
-          fontWeight: const {"Settings", "About"}.contains(title)
-              ? FontWeight.normal
-              : FontWeight.w600,
+      toolbarHeight: title == 'About' ? 59 : 65,
+      title: Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text(
+          translate(context, title),
+          style: TextStyle(
+            fontSize: 18,
+            letterSpacing: 0,
+            fontWeight: const {"Settings", "About"}.contains(title)
+                ? FontWeight.normal
+                : FontWeight.w600,
+          ),
         ),
       ),
     ),
@@ -268,7 +272,7 @@ class _AppSettingsState extends State<AppSettings> {
                               Theme.of(context).brightness == Brightness.dark
                                   ? Icons.light_mode
                                   : Icons.dark_mode,
-                              size: 22,
+                              size: 25,
                             ),
                           ),
                         if (title == 'Network Privacy' || title == 'Security')
@@ -634,7 +638,10 @@ class AboutPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PageList('About', [
     ListTileTheme(
-      data: Theme.of(context).listTileTheme.copyWith(minTileHeight: 65),
+      data: Theme.of(context).listTileTheme.copyWith(
+        minTileHeight: 65,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      ),
       child: Group('', [
         valueRow(
           'Version',
@@ -657,38 +664,50 @@ class AboutPage extends StatelessWidget {
 class AppLicense extends StatelessWidget {
   const AppLicense({super.key});
   @override
-  Widget build(BuildContext context) => PageList('License', [
-    FutureBuilder<String>(
-      future: rootBundle.loadString('assets/gio/Decred-ISC.txt'),
-      builder: (context, s) => Card(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(25, 26, 22, 46),
-          child: SelectableText(
-            s.data ?? '…',
-            style: TextStyle(
-              fontSize: 16,
-              height: 19 / 16,
-              letterSpacing: 0,
-              fontWeight: FontWeight.normal,
-              color: Theme.of(context).brightness == Brightness.dark
-                  ? Theme.of(context).colorScheme.onSurfaceVariant
-                  : const Color(0xff596d81),
+  Widget build(BuildContext context) => PageList(
+    'License',
+    [
+      FutureBuilder<String>(
+        future: rootBundle.loadString('assets/gio/Decred-ISC.txt'),
+        builder: (context, s) => Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(25, 26, 22, 46),
+            child: SelectableText(
+              s.data ?? '…',
+              style: TextStyle(
+                fontSize: 16,
+                height: 19 / 16,
+                letterSpacing: 0,
+                fontWeight: FontWeight.normal,
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? Theme.of(context).colorScheme.onSurfaceVariant
+                    : const Color(0xff596d81),
+              ),
             ),
           ),
         ),
       ),
-    ),
-    ExpansionTile(
-      title: const Text('CryptoPower license'),
-      children: [
-        FutureBuilder<String>(
-          future: rootBundle.loadString('assets/gio/LICENSE.txt'),
-          builder: (context, s) => Padding(
-            padding: const EdgeInsets.all(16),
-            child: SelectableText(s.data ?? '…'),
-          ),
+    ],
+    actions: [
+      IconButton(
+        tooltip: 'CryptoPower license',
+        icon: const Icon(Icons.description_outlined, size: 18),
+        onPressed: () => openPage(
+          context,
+          PageList('CryptoPower license', [
+            FutureBuilder<String>(
+              future: rootBundle.loadString('assets/gio/LICENSE.txt'),
+              builder: (context, s) => Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: SelectableText(s.data ?? '…'),
+                ),
+              ),
+            ),
+          ]),
         ),
-      ],
-    ),
-  ], padding: const EdgeInsets.fromLTRB(10, 0, 20, 16));
+      ),
+    ],
+    padding: const EdgeInsets.fromLTRB(10, 0, 20, 16),
+  );
 }
