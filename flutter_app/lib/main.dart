@@ -1528,6 +1528,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
           activity['synced'] != data['synced'];
       if (changed ||
           activity['progress'] != data['progress'] ||
+          activity['syncProgressUnits'] != data['syncProgressUnits'] ||
+          activity['syncRemainingSeconds'] != data['syncRemainingSeconds'] ||
+          activity['peers'] != data['peers'] ||
           activity['rescanning'] != data['rescanning']) {
         final latest = changed ? await _loadOverview() : null;
         if (!mounted || widget.walletId != id) return;
@@ -2238,14 +2241,13 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                               label: 'Latest block',
                               value: '$blockHeight',
                             ),
-                            _GoStatusLine(
-                              label: 'Syncing progress',
-                              value: synced
-                                  ? 'Complete'
-                                  : syncing
-                                  ? 'Syncing ${activity["progress"] ?? 0}%'
-                                  : 'Not Synced',
-                            ),
+                            if (syncing && !synced)
+                              WalletSyncProgress(activity)
+                            else
+                              _GoStatusLine(
+                                label: 'Syncing progress',
+                                value: synced ? 'Complete' : 'Not Synced',
+                              ),
                             if (activity.isNotEmpty &&
                                 (synced || activity['rescanning'] == true))
                               TextButton(
@@ -2841,6 +2843,51 @@ class _DashboardAction extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class WalletSyncProgress extends StatelessWidget {
+  const WalletSyncProgress(this.activity, {super.key});
+  final Map<String, dynamic> activity;
+
+  @override
+  Widget build(BuildContext context) {
+    final units =
+        (activity['syncProgressUnits'] as int? ??
+                (activity['progress'] as int? ?? 0) * 1000)
+            .clamp(0, 99999);
+    final percent = units ~/ 1000;
+    final seconds = activity['syncRemainingSeconds'] as int? ?? 0;
+    final estimate = switch (seconds) {
+      _ when activity['peers'] == 0 => 'connecting to peers…',
+      <= 0 => 'estimating time…',
+      < 60 => 'less than 1 min remaining.',
+      _ => '${(seconds + 59) ~/ 60} min remaining.',
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Sync in Progress…',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+          Text(
+            '$percent% completed, $estimate',
+            style: const TextStyle(fontSize: 13),
+          ),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(
+            value: units / 100000,
+            semanticsLabel: 'Wallet sync',
+            semanticsValue: '$percent%',
+            minHeight: 6,
+            borderRadius: BorderRadius.circular(3),
+          ),
+        ],
       ),
     );
   }

@@ -169,6 +169,7 @@ func (asset *Asset) updateSyncProgress(rawBlockHeight int32) {
 	syncProgress := int32((headersFetchedSoFar * 100) / allHeadersToFetch)
 
 	headersFetchProgress := &sharedW.HeadersFetchProgressReport{
+		SessionFraction: float64(rawBlockHeight-startheight) / allHeadersToFetch,
 		GeneralSyncProgress: &sharedW.GeneralSyncProgress{
 			TotalSyncProgress:  syncProgress,
 			TotalTimeRemaining: timeRemaining,

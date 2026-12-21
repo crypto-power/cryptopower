@@ -89,10 +89,56 @@ func (s *Service) setPreference(p featureParams) (any, error) {
 }
 
 type activity struct {
-	wallet   w.Asset
-	revision atomic.Uint64
-	percent  atomic.Int32
-	target   atomic.Int32
+	wallet     w.Asset
+	revision   atomic.Uint64
+	syncReport atomic.Pointer[syncReport]
+}
+
+// Store related fields in a single snapshot so an ETA never belongs to
+// a different progress update. The iOS task uses 100,000 units per sync.
+type syncReport struct {
+	units, target int32
+	remaining     int64
+	updated       time.Time
+}
+
+func (a *activity) report(g *w.GeneralSyncProgress, headers *w.HeadersFetchProgressReport) {
+	if g == nil {
+		return
+	}
+	r := &syncReport{
+		units:     min(99, max(0, g.TotalSyncProgress)) * 1000,
+		remaining: max(0, int64(g.TotalTimeRemaining/time.Second)),
+		updated:   time.Now(),
+	}
+	if headers != nil {
+		r.target = headers.TotalHeadersToFetch
+		// The asset estimators clamp zero fetched headers to one to avoid
+		// division by zero. Ignore that provisional percentage and ETA.
+		if f := headers.SessionFraction; r.target > 0 && f > 0 && f <= 1 {
+			r.units = min(99999, int32(f*100000))
+		} else {
+			r.units, r.remaining = 0, 0
+		}
+	}
+	a.syncReport.Store(r)
+}
+
+func (a *activity) syncStatus(synced bool, peers int32) syncReport {
+	if synced {
+		return syncReport{units: 100000}
+	}
+	r := a.syncReport.Load()
+	if r == nil {
+		return syncReport{}
+	}
+	result := *r
+	// Early throughput varies dramatically while peers connect. Keep the
+	// sub-percent bar moving but wait for a stable sample before showing ETA.
+	if result.units < 1000 || peers <= 0 || time.Since(r.updated) > 90*time.Second {
+		result.remaining = 0
+	}
+	return result
 }
 
 const listenerID = "flutterbridge"
@@ -103,35 +149,31 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 	if a == nil {
 		a = &activity{wallet: wallet}
 		changed := func() { a.revision.Add(1) }
-		progress := func(g *w.GeneralSyncProgress) {
-			if g != nil {
-				a.percent.Store(g.TotalSyncProgress)
-			}
-		}
+		reset := func() { a.syncReport.Store(nil); changed() }
 		err := wallet.AddSyncProgressListener(&w.SyncProgressListener{
-			OnSyncStarted:        func() { a.target.Store(0); a.percent.Store(0); changed() },
-			OnSyncCompleted:      func() { a.percent.Store(100); changed() },
-			OnSyncEndedWithError: func(error) { changed() }, OnSyncCanceled: func(bool) { changed() },
+			OnSyncStarted:                 reset,
+			OnSyncCompleted:               reset,
+			OnSyncEndedWithError:          func(error) { reset() },
+			OnSyncCanceled:                func(bool) { reset() },
 			OnPeerConnectedOrDisconnected: func(int32) { changed() },
 			OnCFiltersFetchProgress: func(r *w.CFiltersFetchProgressReport) {
 				if r != nil {
-					progress(r.GeneralSyncProgress)
+					a.report(r.GeneralSyncProgress, nil)
 				}
 			},
 			OnHeadersFetchProgress: func(r *w.HeadersFetchProgressReport) {
 				if r != nil {
-					a.target.Store(r.TotalHeadersToFetch)
-					progress(r.GeneralSyncProgress)
+					a.report(r.GeneralSyncProgress, r)
 				}
 			},
 			OnHeadersRescanProgress: func(r *w.HeadersRescanProgressReport) {
 				if r != nil {
-					progress(r.GeneralSyncProgress)
+					a.report(r.GeneralSyncProgress, nil)
 				}
 			},
 			OnAddressDiscoveryProgress: func(r *w.AddressDiscoveryProgressReport) {
 				if r != nil {
-					progress(r.GeneralSyncProgress)
+					a.report(r.GeneralSyncProgress, nil)
 				}
 			},
 		}, listenerID)
@@ -150,25 +192,29 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 	// Whole percentages can stay at zero for minutes on a long initial
 	// download. Give iOS the actual header counts for continued processing.
 	var height int32
-	target := a.target.Load()
+	synced, peers := wallet.IsSynced(), wallet.ConnectedPeers()
+	report := a.syncStatus(synced, peers)
+	target := report.target
 	if target > 0 && wallet.IsSyncing() {
 		if block := wallet.GetBestBlock(); block != nil {
 			height = block.Height
 		}
 	}
 	return object{
-		"syncHeight":    height,
-		"syncTarget":    target,
-		"network":       s.manager.NetType(),
-		"autoSync":      wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false),
-		"ratesRevision": s.rateRevision.Load(),
-		"walletId":      id,
-		"revision":      a.revision.Load(),
-		"progress":      a.percent.Load(),
-		"peers":         wallet.ConnectedPeers(),
-		"synced":        wallet.IsSynced(),
-		"syncing":       wallet.IsSyncing(),
-		"rescanning":    wallet.IsRescanning(),
+		"syncHeight":           height,
+		"syncTarget":           target,
+		"network":              s.manager.NetType(),
+		"autoSync":             wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false),
+		"ratesRevision":        s.rateRevision.Load(),
+		"walletId":             id,
+		"revision":             a.revision.Load(),
+		"progress":             report.units / 1000,
+		"syncProgressUnits":    report.units,
+		"syncRemainingSeconds": report.remaining,
+		"peers":                peers,
+		"synced":               synced,
+		"syncing":              wallet.IsSyncing(),
+		"rescanning":           wallet.IsRescanning(),
 	}, nil
 }
 
