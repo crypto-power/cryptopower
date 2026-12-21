@@ -12,6 +12,8 @@ import (
 )
 
 type evmRequest struct {
+	Cursor                                               *evm.Cursor
+	Token                                                evm.Token
 	ChainID                                              int64
 	Asset, Amount, Recipient, ReviewID, Passphrase, Seed string
 	Hash                                                 common.Hash
@@ -45,6 +47,11 @@ func (s *Service) evmCall(req request) (any, error) {
 	from, verified, err := v.Account()
 	if err != nil {
 		return nil, err
+	}
+	if verified {
+		if err := v.LoadTokens(networks); err != nil {
+			return nil, err
+		}
 	}
 	switch req.Method {
 	case "evmCreate", "evmRestore", "evmStatus":
@@ -81,6 +88,29 @@ func (s *Service) evmCall(req request) (any, error) {
 		ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 		defer cancel()
 		switch req.Method {
+		case "evmInspectToken", "evmImportToken":
+			token, err := n.InspectToken(ctx, p.Asset)
+			if err != nil {
+				return nil, err
+			}
+			if req.Method == "evmImportToken" {
+				if token != p.Token {
+					return nil, errors.New("token metadata changed. Review the contract again")
+				}
+				s.evmReview = nil
+				return token, v.SetToken(n.ID, token, true)
+			}
+			return token, nil
+		case "evmRemoveToken":
+			s.evmReview = nil
+			return object{}, v.SetToken(n.ID, p.Token, false)
+		case "evmHistory":
+			page, err := n.Activity(ctx, from, p.Cursor)
+			if err != nil {
+				return nil, err
+			}
+			page.Rows, err = v.MergeHistory(page.Rows)
+			return page, err
 		case "evmBalance":
 			amount, err := n.Balance(ctx, from, p.Asset)
 			return object{"amount": amount}, err
@@ -106,7 +136,8 @@ func (s *Service) evmCall(req request) (any, error) {
 			if err != nil {
 				state = "Broadcast uncertain. Check the hash before retrying"
 			}
-			row := evm.Transfer{ChainID: n.ID, Hash: hash, Label: r.Amount + " " + r.Asset, State: state}
+			row := evm.Transfer{ChainID: n.ID, Hash: hash, Label: r.Amount + " " + r.Asset, State: state,
+				From: from.Hex(), To: r.Recipient.Hex(), Contract: r.Contract, Direction: "Sent", Time: time.Now().Unix()}
 			if err := v.Remember(row); err != nil {
 				row.State += ". History unavailable. Save the transaction hash"
 			}
