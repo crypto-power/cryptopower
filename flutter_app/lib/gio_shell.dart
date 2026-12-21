@@ -19,7 +19,7 @@ Widget gioImage(String name, [double size = 24]) => Image.asset(
   excludeFromSemantics: true,
 );
 
-class GioShell extends StatelessWidget {
+class GioShell extends StatefulWidget {
   const GioShell({
     super.key,
     required this.section,
@@ -37,8 +37,59 @@ class GioShell extends StatelessWidget {
   final Widget? visibility;
   final VoidCallback settings;
 
+  // Keep the live portfolio controls and navigation in place while inspecting
+  // a transaction. Standalone wallet pages still use the normal route stack.
+  static void showDetail(BuildContext context, Widget detail) {
+    final shell = context.findAncestorStateOfType<_GioShellState>();
+    if (shell == null) {
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => detail));
+      return;
+    }
+    shell._showDetail(detail);
+  }
+
+  @override
+  State<GioShell> createState() => _GioShellState();
+}
+
+class _GioShellState extends State<GioShell> {
+  Widget? _detail;
+  LocalHistoryEntry? _entry;
+
+  void _showDetail(Widget detail) {
+    _entry?.remove();
+    final entry = LocalHistoryEntry(
+      onRemove: () {
+        if (_entry == null) return;
+        setState(() {
+          _entry = null;
+          _detail = null;
+        });
+      },
+    );
+    ModalRoute.of(context)!.addLocalHistoryEntry(entry);
+    setState(() {
+      _entry = entry;
+      _detail = detail;
+    });
+  }
+
+  @override
+  void dispose() {
+    final entry = _entry;
+    _entry = null;
+    entry?.remove();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final actions = widget.actions;
+    final settings = widget.settings;
+    final total = widget.total;
+    final visibility = widget.visibility;
     final mobile = MediaQuery.sizeOf(context).width < 600;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final tabs = Section.values.where(
@@ -47,7 +98,7 @@ class GioShell extends StatelessWidget {
           Theme.of(context).platform != TargetPlatform.iOS,
     );
     Widget nav(Section item) {
-      final selected = section == item;
+      final selected = _detail == null && widget.section == item;
       final color = selected
           ? Theme.of(context).colorScheme.primary
           : Theme.of(context).colorScheme.onSurfaceVariant;
@@ -65,7 +116,10 @@ class GioShell extends StatelessWidget {
         selected: selected,
         button: true,
         child: InkWell(
-          onTap: () => select(item),
+          onTap: () {
+            _entry?.remove();
+            widget.select(item);
+          },
           child: mobile
               ? Column(
                   mainAxisSize: MainAxisSize.min,
@@ -182,7 +236,7 @@ class GioShell extends StatelessWidget {
                       Flexible(
                         child: FittedBox(
                           child: Text(
-                            total!,
+                            total,
                             style: const TextStyle(fontSize: 28, height: 1.2),
                           ),
                         ),
@@ -223,7 +277,13 @@ class GioShell extends StatelessWidget {
       children: [
         header,
         const Divider(height: 1),
-        Expanded(child: body),
+        Expanded(
+          child: IndexedStack(
+            index: _detail == null ? 0 : 1,
+            sizing: StackFit.expand,
+            children: [widget.body, ?_detail],
+          ),
+        ),
       ],
     );
     return Scaffold(

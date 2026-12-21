@@ -226,7 +226,14 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 	case "stopBuyer":
 		return nil, a.StopAutoTicketsPurchase()
 	case "mixerStop":
-		return nil, a.StopAccountMixer()
+		// A block notification can finish the last mix between the UI's
+		// status read and its stop request. The requested state is already
+		// reached in that case.
+		err := a.StopAccountMixer()
+		if err != nil && a.AccountMixerConfigIsSet() && !a.IsAccountMixerActive() {
+			return nil, nil
+		}
+		return nil, err
 	}
 	if a.IsWatchingOnlyWallet() {
 		return nil, errors.New("watch-only wallet")

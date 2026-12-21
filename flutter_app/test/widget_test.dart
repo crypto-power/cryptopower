@@ -314,7 +314,7 @@ void main() {
 
     expect(find.text('History deposit'), findsOneWidget);
     expect(find.textContaining('Received'), findsOneWidget);
-    expect(find.textContaining('+0.25000000 DCR'), findsOneWidget);
+    expect(find.textContaining('0.25 DCR'), findsOneWidget);
     expect(backend.calls, ['transactions']);
 
     await tester.tap(
@@ -328,9 +328,9 @@ void main() {
       scrollable: find.byType(Scrollable).last,
     );
     expect(find.text('Transaction ID'), findsOneWidget);
-    expect(find.text('0.00001000 DCR'), findsOneWidget);
-    expect(find.text('Inputs'), findsOneWidget);
-    expect(find.text('Outputs'), findsOneWidget);
+    expect(find.text('0.00001 DCR'), findsOneWidget);
+    expect(find.text('1 Inputs consumed'), findsOneWidget);
+    expect(find.text('1 Outputs created'), findsOneWidget);
   });
 
   testWidgets(

@@ -64,6 +64,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.byTooltip('Filter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Search'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'unmatched');
     await tester.pump();
     expect(find.text('No matching transactions'), findsOneWidget);

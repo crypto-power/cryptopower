@@ -333,6 +333,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
         if (wallet['asset'] case final String asset) ...[
           Image.asset(_assetLogo(asset), width: 23, height: 23),
           const SizedBox(width: 9),
+        ] else ...[
+          gioImage('ic_wallet', 22),
+          const SizedBox(width: 9),
         ],
         Expanded(
           child: Text(
@@ -364,12 +367,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
               child: label(wallet, menu: true),
             ),
         ],
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            border: Border.all(color: colors.outlineVariant, width: 1.5),
-            borderRadius: BorderRadius.circular(8),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
           child: label(
             wallets.firstWhere((w) => w['id'] == selected, orElse: () => all),
           ),
@@ -381,7 +380,11 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   Widget _filter() => PopupMenuButton<String>(
     tooltip: 'Filter',
     enabled: !_loading && !_exporting,
-    icon: const Icon(Icons.filter_list),
+    icon: Icon(
+      Icons.filter_alt,
+      size: 21,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    ),
     onSelected: (action) {
       switch (action) {
         case 'Newest' || 'Oldest':
@@ -420,12 +423,11 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
           child: Text(label),
         ),
       const PopupMenuDivider(),
-      if (widget.wallets.isNotEmpty)
-        CheckedPopupMenuItem(
-          value: 'Search',
-          checked: _showSearch,
-          child: const Text('Search'),
-        ),
+      CheckedPopupMenuItem(
+        value: 'Search',
+        checked: _showSearch,
+        child: const Text('Search'),
+      ),
       for (final action in ['Refresh transactions', 'Export transactions'])
         PopupMenuItem(value: action, child: Text(action)),
     ],
@@ -445,130 +447,106 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       onRefresh: () => _load(refresh: true),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 16),
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (tabs)
-                    Row(
-                      children: [
-                        for (final (staking, title) in const [
-                          (false, 'Regular Transactions'),
-                          (true, 'Staking Transactions'),
-                        ])
-                          Expanded(
-                            child: InkWell(
-                              onTap: () {
-                                if (_staking == staking) return;
-                                _staking = staking;
-                                _direction = null;
-                                if (!_categoryWallets.any(
-                                  (w) => w['id'] == _walletId,
-                                )) {
-                                  _walletId = null;
-                                }
-                                _load(refresh: true);
-                              },
-                              child: Container(
-                                alignment: Alignment.center,
-                                padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
-                                decoration: BoxDecoration(
-                                  border: Border(
-                                    bottom: BorderSide(
-                                      color: _staking == staking
-                                          ? colors.primary
-                                          : colors.outlineVariant,
-                                      width: 2,
-                                    ),
-                                  ),
-                                ),
-                                child: Text(
-                                  title,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
-                                    color: _staking == staking
-                                        ? colors.primary
-                                        : colors.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
+          if (tabs)
+            GioSegments(
+              const ['Regular Transactions', 'Staking Transactions'],
+              _staking ? 1 : 0,
+              (i) {
+                if (_staking == (i == 1)) return;
+                _staking = i == 1;
+                _direction = null;
+                if (!_categoryWallets.any((w) => w['id'] == _walletId)) {
+                  _walletId = null;
+                }
+                _load(refresh: true);
+              },
+            ),
+          Padding(
+            padding: const EdgeInsets.only(left: 8, bottom: 6),
+            child: Row(
+              children: [
+                if (_global && _categoryWallets.length > 1) ...[
+                  Flexible(flex: 3, child: _walletPicker(context)),
+                  const Spacer(flex: 2),
+                ] else
+                  Expanded(
+                    child: Text(
+                      widget.activity?.title ??
+                          _categoryWallets.firstOrNull?['name'] ??
+                          widget.walletName ??
+                          'Transactions',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      if (_global && _categoryWallets.length > 1)
-                        Expanded(child: _walletPicker(context))
-                      else
-                        Expanded(
-                          child: Text(
-                            widget.activity?.title ?? 'Transactions',
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      if (_exporting)
-                        const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: SizedBox.square(
-                            dimension: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      else
-                        _filter(),
-                    ],
                   ),
-                  if (_showSearch || widget.wallets.isEmpty)
-                    TextField(
-                      onChanged: (value) =>
-                          setState(() => _search = value.trim().toLowerCase()),
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.search),
-                        hintText: 'Search',
-                      ),
+                if (_exporting)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
                     ),
-                  const SizedBox(height: 10),
-                  if (_error != null)
-                    Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Text(
-                        'Could not load transactions: $_error',
-                        style: TextStyle(color: colors.error),
-                      ),
-                    ),
-                  if (!_loading && rows.isEmpty && _error == null)
-                    Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Text(
-                        _rows.isEmpty
-                            ? 'No transactions yet.'
-                            : 'No matching transactions',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  ..._transactionTiles(widget.backend, rows),
-                  if (_loading)
-                    const Center(child: CircularProgressIndicator())
-                  else if (hasMore)
-                    OutlinedButton(
-                      onPressed: _load,
-                      child: Text(_error == null ? 'Load more' : 'Try again'),
-                    ),
-                ],
-              ),
+                  )
+                else
+                  _filter(),
+              ],
             ),
           ),
+          if (_showSearch)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: TextField(
+                onChanged: (value) =>
+                    setState(() => _search = value.trim().toLowerCase()),
+                decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.search),
+                  hintText: 'Search',
+                ),
+              ),
+            ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                'Could not load transactions: $_error',
+                style: TextStyle(color: colors.error),
+              ),
+            ),
+          if (!_loading && rows.isEmpty && _error == null)
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Text(
+                _rows.isEmpty
+                    ? 'No transactions yet.'
+                    : 'No matching transactions',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          if (rows.isNotEmpty)
+            Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                child: Column(
+                  children: _transactionTiles(widget.backend, rows),
+                ),
+              ),
+            ),
+          if (_loading)
+            const Center(child: CircularProgressIndicator())
+          else if (hasMore)
+            OutlinedButton(
+              onPressed: _load,
+              child: Text(_error == null ? 'Load more' : 'Try again'),
+            ),
         ],
       ),
     );
@@ -747,22 +725,21 @@ class _TransactionTile extends StatelessWidget {
     final caption = TextStyle(fontSize: 14, color: colors.onSurfaceVariant);
     return InkWell(
       key: ValueKey('transaction-${transaction["hash"]}'),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => TransactionDetailsScreen(
-            transaction: transaction,
-            asset: asset,
-            backend: backend,
-            walletId: walletId,
-          ),
+      onTap: () => GioShell.showDetail(
+        context,
+        TransactionDetailsScreen(
+          transaction: transaction,
+          asset: asset,
+          backend: backend,
+          walletId: walletId,
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 14),
+        padding: const EdgeInsets.symmetric(vertical: 11),
         child: Row(
           children: [
             TransactionGlyph(transaction),
-            const SizedBox(width: 9),
+            const SizedBox(width: 8),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -771,7 +748,7 @@ class _TransactionTile extends StatelessWidget {
                   const SizedBox(height: 4),
                   Row(
                     children: [
-                      Image.asset(_assetLogo(asset), width: 16, height: 16),
+                      Image.asset(_assetLogo(asset), width: 14, height: 14),
                       const SizedBox(width: 5),
                       Flexible(
                         child: Text(
@@ -803,13 +780,12 @@ class _TransactionTile extends StatelessWidget {
                     fit: BoxFit.scaleDown,
                     child: Row(
                       children: [
-                        Text(
-                          status.label,
-                          style: caption.copyWith(fontSize: 16),
-                        ),
+                        Text(status.label, style: caption),
                         const SizedBox(width: 5),
                         Icon(
-                          status.complete ? Icons.check_circle : Icons.schedule,
+                          status.complete
+                              ? Icons.check_circle_outline
+                              : Icons.schedule,
                           size: 15,
                           color: status.complete
                               ? const Color(0xff00a05f)

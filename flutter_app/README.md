@@ -106,6 +106,23 @@ The payment tests mine disposable simnet coins, spend two outputs and check
 the reviewed fee, transaction, confirmed change and notification counts.
 The matching test exercises DCRDEX locally without settlement.
 
+For a funded Decred mix, install the FLINT, MPFR and GMP development
+libraries so that cgo can build csppsolver. Run the following from the
+repository root. The four temporary wallets connect only to the local
+simnet node. Allow two ten-minute epoch boundaries plus signing time.
+
+```sh
+nodes=$(mktemp -d)
+GOBIN="$nodes" go install github.com/decred/dcrd@v1.10.9
+go build -o "$nodes/csppsolver" decred.org/cspp/v2/cmd/csppsolver
+PATH="$nodes:$PATH" CP_SIMNET_DCRD="$nodes/dcrd" go test -timeout 30m -count=1 -tags=simnet -run '^TestFundedDecredSimnet$' -v ./flutterbridge
+```
+
+The test funds four unmixed accounts, checks mixer visibility on Overview,
+mines the joint transaction and verifies automatic shutdown. It spends
+a mixed output to the mining wallet and compares the confirmed payment
+and fee with the review and transaction history.
+
 To check the public book, use the following opt-in test with `testnet` or
 `mainnet`. It opens a temporary view-only connection with no linked wallets,
 bond, account registration or order submission. It needs a reachable server.

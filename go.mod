@@ -38,6 +38,7 @@ require (
 	github.com/decred/dcrd/txscript/v4 v4.1.2
 	github.com/decred/dcrd/wire v1.8.0
 	github.com/decred/dcrdata/v8 v8.0.0-20240606003156-1f13820ad44a
+	github.com/decred/dcrtest/dcrdtest v1.0.1-0.20240404170936-a2529e936df1
 	github.com/decred/politeia v1.4.0
 	github.com/decred/slog v1.2.0
 	github.com/decred/vspd/client/v3 v3.0.0

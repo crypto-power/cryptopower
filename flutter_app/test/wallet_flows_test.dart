@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:cryptopower_flutter/gio_shell.dart';
 import 'package:cryptopower_flutter/main.dart' as wallet;
 import 'package:cryptopower_flutter/wallet_screens.dart';
 import 'package:flutter/material.dart';
@@ -237,6 +238,80 @@ void main() {
   });
 
   testWidgets(
+    'details keep portfolio controls and restore the filtered list on Back',
+    (tester) async {
+      compact(tester);
+      final backend = _Wallets();
+      Section? selected;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GioShell(
+            section: Section.transactions,
+            select: (section) => selected = section,
+            total: r'$0.74',
+            settings: () {},
+            actions: const Text('Receive'),
+            body: wallet.TransactionHistoryScreen(
+              backend: backend,
+              walletId: 1,
+              asset: 'DCR',
+              wallets: const [_syncing, _ready],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final first = find.byKey(const ValueKey('transaction-hash-1'));
+      final second = find.byKey(const ValueKey('transaction-hash-2'));
+      expect(find.text('-0.00000009 BTC'), findsOneWidget);
+      expect(find.text('0.00000009 DCR'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('transaction-wallet')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(PopupMenuItem<int>, 'Primary'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(first);
+      await tester.pumpAndSettle();
+      final position = tester.getTopLeft(first);
+      await tester.tap(first);
+      await tester.pumpAndSettle();
+      expect(find.text('Transaction details'), findsOneWidget);
+      expect(find.text('Receive'), findsOneWidget);
+      expect(find.text(r'$0.74'), findsOneWidget);
+      expect(find.textContaining('Confirmed'), findsOneWidget);
+      expect(find.textContaining('3 Confirmations'), findsOneWidget);
+      await tester.tap(find.byTooltip('Transaction options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Technical details'));
+      await tester.pumpAndSettle();
+      expect(find.text('250 bytes'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(first), position);
+      expect(second, findsNothing);
+      await tester.tap(first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Wallets'));
+      await tester.pumpAndSettle();
+      expect(selected, Section.wallets);
+      expect(find.text('Transaction details'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test('transaction timestamps distinguish summary and precise local time', () {
+    final stamp =
+        DateTime(2026, 12, 21, 14, 43, 15).millisecondsSinceEpoch ~/ 1000;
+    expect(transactionDate(stamp), '2026-12-21 at 02:43 PM');
+    expect(
+      transactionDate(stamp, detailed: true),
+      'Dec 21, 2026 at 02:43:15 PM',
+    );
+    expect(transactionDate(null, detailed: true), isEmpty);
+  });
+
+  testWidgets(
     'cross-wallet history sorts, filters and opens the correct transaction details',
     (tester) async {
       compact(tester);
@@ -265,11 +340,7 @@ void main() {
       await tester.tap(tx2);
       await tester.pumpAndSettle();
       expect(backend.detailsWallet, 2);
-      await tester.scrollUntilVisible(
-        find.text('View on explorer'),
-        120,
-        scrollable: find.byType(Scrollable).last,
-      );
+      await tester.tap(find.byTooltip('Transaction options'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('View on explorer'));
       await tester.pumpAndSettle();
@@ -280,12 +351,12 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('Inputs'),
+        find.text('1 Inputs consumed'),
         150,
         scrollable: find.byType(Scrollable).last,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Inputs'));
+      await tester.tap(find.text('1 Inputs consumed'));
       await tester.pumpAndSettle();
       expect(find.text('previous:0'), findsOneWidget);
       expect(tester.takeException(), isNull);
