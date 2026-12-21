@@ -683,7 +683,7 @@ class _RunningMixer extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  gioImage('ic_mixer', 34),
+                  gioImage('ic_mixer', 24),
                   const SizedBox(width: 10),
                   const Expanded(
                     child: Text(
@@ -694,6 +694,12 @@ class _RunningMixer extends StatelessWidget {
                       ),
                     ),
                   ),
+                  const Tooltip(
+                    message:
+                        'StakeShuffle mixes eligible funds from the unmixed account into the mixed account.',
+                    child: Icon(Icons.info_outline, size: 18),
+                  ),
+                  const SizedBox(width: 12),
                   Icon(
                     Icons.arrow_forward,
                     semanticLabel: 'View mixer',
@@ -703,9 +709,35 @@ class _RunningMixer extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 8),
-              Text(
-                "Keep CryptoPower open while mixing.",
-                style: TextStyle(color: colors.onSurfaceVariant),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      size: 18,
+                      color: colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Keep CryptoPower open while mixing.',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 12),
               Text(
@@ -737,7 +769,7 @@ class _RunningMixer extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 10),
-                    Text('${(progress * 100).round()}% mixed'),
+                    Text('${(progress * 100).floor()}% mixed'),
                   ],
                 ),
               ],

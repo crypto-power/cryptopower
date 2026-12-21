@@ -18,6 +18,59 @@ class _ProtectedWallet extends FakeWalletBackend {
 }
 
 void main() {
+  for (final length in [12, 24, 33]) {
+    testWidgets('Repeated words still have four options at length $length', (
+      t,
+    ) async {
+      t.view.physicalSize = const Size(360, 720);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      await t.pumpWidget(
+        MaterialApp(
+          home: SeedBackupScreen(
+            backend: _ProtectedWallet(),
+            walletId: 42,
+            seed: List.filled(
+              length,
+              length == 33 ? 'aardvark' : 'able',
+            ).join(' '),
+            onDone: () {},
+          ),
+        ),
+      );
+      Future<void> tap(Finder f) async {
+        await t.ensureVisible(f);
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      for (var i = 0; i < 5; i++) {
+        await tap(find.byKey(ValueKey('warning-$i')));
+      }
+      await tap(find.text('View seed phrase'));
+      await tap(find.text('I have written down all $length words'));
+      final buttons = find.descendant(
+        of: find.byKey(const ValueKey('word-0')),
+        matching: find.byType(OutlinedButton),
+      );
+      final labels = t
+          .widgetList<OutlinedButton>(buttons)
+          .map((button) => (button.child as Text).data)
+          .toSet();
+      expect(labels, hasLength(4));
+      expect(labels, contains(length == 33 ? 'aardvark' : 'able'));
+      await tap(find.byType(Switch));
+      await t.enterText(find.byType(TextField), 'discard this entry');
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await t.pump();
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(find.text('Recovery phrase locked'), findsOneWidget);
+      expect(find.text('discard this entry'), findsNothing);
+    });
+  }
+
   testWidgets(
     'background hides recovery words until spending password is verified',
     (t) async {

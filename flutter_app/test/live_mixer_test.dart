@@ -91,10 +91,10 @@ void main() {
       expect(find.text('No mixable outputs'), findsOneWidget);
       expect(
         tester
-            .widget<FilledButton>(
-              find.widgetWithText(FilledButton, 'Start mixer'),
+            .widget<SwitchListTile>(
+              find.widgetWithText(SwitchListTile, 'Start mixer'),
             )
-            .onPressed,
+            .onChanged,
         isNull,
       );
       expect(backend.calls.every((m) => m == 'mixer'), isTrue);
@@ -114,6 +114,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     }
 
+    await tap('Settings');
     await tap('Change mixer accounts');
     expect(
       tester

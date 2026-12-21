@@ -8,7 +8,8 @@ import 'fake_wallet_backend.dart';
 
 class _OverviewBackend extends FakeWalletBackend {
   bool secondary = false, mixing = false, recovery = false, populated = false;
-  int? viewedMixer;
+  int? viewedMixer, seedWallet, verifyWallet;
+  bool busy = false;
   int revision = 1;
   int proposalRevision = 0;
 
@@ -18,7 +19,10 @@ class _OverviewBackend extends FakeWalletBackend {
     Map<String, Object?> params = const {},
   ]) async {
     final id = params['walletId'];
+    if (method == 'getSeed') seedWallet = id as int;
+    if (method == 'verifySeed') verifyWallet = id as int;
     final dcr = <String, dynamic>{
+      'backupNeeded': !verified,
       'id': 43,
       'asset': 'DCR',
       'name': 'Savings',
@@ -31,7 +35,9 @@ class _OverviewBackend extends FakeWalletBackend {
     };
     switch (method) {
       case 'walletOverview':
+        if (busy) throw const WalletBackendException('Wallet busy');
         return {
+          if (!secondary && mixing) 'mixer': dcr['mixer'],
           ...await super.call(method, params),
           'activitySupported': true,
           'name': 'Main',
@@ -42,7 +48,7 @@ class _OverviewBackend extends FakeWalletBackend {
       case 'walletActivity':
         return {
           'walletId': id,
-          'mixerActive': id == 43 && mixing,
+          'mixerActive': id == (secondary ? 43 : 42) && mixing,
           'revision': revision,
           'autoSync': recovery,
           'synced': !recovery,
@@ -52,6 +58,7 @@ class _OverviewBackend extends FakeWalletBackend {
           'discoveryPasswordRequired': recovery,
         };
       case 'dashboard':
+        if (busy) throw const WalletBackendException('Wallet busy');
         return {
           'wallets': [if (secondary) dcr],
           'quotes': {
@@ -76,10 +83,19 @@ class _OverviewBackend extends FakeWalletBackend {
               },
           ],
         };
+      case 'mixerStart':
+        expect(params['walletId'], 42);
+        expect(params['passphrase'], 'fake');
+        mixing = true;
+        return {};
+      case 'mixerStop':
+        expect(params['walletId'], 42);
+        mixing = false;
+        return {};
       case 'mixer':
         viewedMixer = id as int;
         return {
-          'active': true,
+          'active': mixing,
           'configured': true,
           'progress': .6,
           'accounts': [],
@@ -147,6 +163,97 @@ Future<void> _open(WidgetTester t, _OverviewBackend backend) async {
 }
 
 void main() {
+  testWidgets('Exit and system back leave a pending backup unverified', (
+    t,
+  ) async {
+    final backend = _OverviewBackend();
+    await _open(t, backend);
+    await t.tap(find.text('Wallet backup needed'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Close'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Continue backup'));
+    await t.pumpAndSettle();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    await t.tap(find.text('Exit'));
+    await t.pumpAndSettle();
+    expect(find.text('Wallet backup needed'), findsOneWidget);
+    expect(backend.seedWallet, isNull);
+    expect(backend.verifyWallet, isNull);
+  });
+
+  for (final secondary in [false, true]) {
+    testWidgets(
+      'Backup badge verifies the selected wallet (secondary=$secondary)',
+      (t) async {
+        final backend = _OverviewBackend()..secondary = secondary;
+        await _open(t, backend);
+        Future<void> tap(Finder target) async {
+          await t.ensureVisible(target);
+          await t.tap(target);
+          await t.pumpAndSettle();
+        }
+
+        if (secondary) await tap(find.byIcon(Icons.chevron_right).last);
+        await tap(find.text('Wallet backup needed'));
+        expect(find.text('Keep in mind'), findsOneWidget);
+        expect(find.byType(TextField), findsNothing);
+        for (var i = 0; i < 5; i++) {
+          expect(
+            t
+                .widget<FilledButton>(
+                  find.widgetWithText(FilledButton, 'View seed phrase'),
+                )
+                .onPressed,
+            isNull,
+          );
+          await tap(find.byKey(ValueKey('warning-$i')));
+        }
+        await tap(find.text('View seed phrase'));
+        expect(find.text('Confirm to show seed'), findsOneWidget);
+        expect(backend.seedWallet, isNull);
+        expect(t.widget<TextField>(find.byType(TextField)).obscureText, isTrue);
+        await tap(find.text('Cancel'));
+        expect(find.text('Keep in mind'), findsOneWidget);
+        await tap(find.text('View seed phrase'));
+        await t.enterText(find.byType(TextField), 'test passphrase');
+        await tap(find.text('Confirm'));
+        expect(backend.seedWallet, secondary ? 43 : 42);
+        expect(find.text('Your 6-word seed phrase'), findsOneWidget);
+        await tap(find.text('I have written down all 6 words'));
+        expect(find.text('Step 2/2'), findsOneWidget);
+        await tap(find.byType(Switch));
+        final entry = find.byType(TextField);
+        await t.enterText(entry, 'alpha beta');
+        await t.pump();
+        expect(
+          t
+              .widget<FilledButton>(find.widgetWithText(FilledButton, 'Verify'))
+              .onPressed,
+          isNull,
+        );
+        for (final valid in [false, true]) {
+          await t.enterText(
+            entry,
+            valid
+                ? ' alpha  beta\ngamma delta epsilon zeta  '
+                : 'alpha beta gamma delta epsilon wrong',
+          );
+          await t.pump();
+          await tap(find.text('Verify'));
+          await t.enterText(find.byType(TextField).last, 'test passphrase');
+          await tap(find.text('Confirm'));
+          expect(backend.verified, valid);
+          expect(backend.verifyWallet, backend.seedWallet);
+        }
+        await tap(find.text('Back to Wallets'));
+        expect(find.text('Wallet backup needed'), findsNothing);
+        expect(find.text('Overview'), findsOneWidget);
+      },
+    );
+  }
+
   testWidgets(
     'Overview refreshes read-only votes independently of wallet and rate changes',
     (t) async {
@@ -195,6 +302,89 @@ void main() {
     expect(backend.calls, isNot(contains('unlockWallet')));
     await t.pumpWidget(const SizedBox());
   });
+  testWidgets('Mixer activity survives busy balance reads and retries', (
+    t,
+  ) async {
+    for (final secondary in [false, true]) {
+      final backend = _OverviewBackend()..secondary = secondary;
+      await _open(t, backend);
+      backend.busy = true;
+      backend.mixing = true;
+      await t.pump(const Duration(seconds: 3));
+      await t.pumpAndSettle();
+      expect(find.text('Mixer running'), findsOneWidget);
+      expect(find.text('0.4 DCR'), findsNothing);
+      backend.busy = false;
+      await t.pump(const Duration(seconds: 3));
+      await t.pumpAndSettle();
+      expect(find.text('0.4 DCR'), findsOneWidget);
+      backend.busy = true;
+      backend.mixing = false;
+      await t.pump(const Duration(seconds: 3));
+      await t.pumpAndSettle();
+      expect(find.text('Mixer running'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets(
+    'Start StakeShuffle and return to Overview before the next poll',
+    (t) async {
+      final backend = _OverviewBackend();
+      await _open(t, backend);
+      Future<void> tap(String label) async {
+        final target = find.text(label).last;
+        await t.ensureVisible(target);
+        await t.tap(target);
+        // The busy indicator animates while the confirmation is open.
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 400));
+        await t.pump(const Duration(milliseconds: 400));
+      }
+
+      await tap('Wallets');
+      await tap('Main');
+      await tap('StakeShuffle');
+      expect(find.text('Mixed transactions'), findsOneWidget);
+      await tap('Start mixer');
+      await tap('Confirm');
+      await t.enterText(find.byType(TextField), 'fake');
+      await tap('Confirm');
+      expect(backend.mixing, isTrue);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await tap('Overview');
+      expect(find.text('Mixer running'), findsOneWidget);
+      await tap('Mixer running');
+      expect(backend.viewedMixer, 42);
+      await tap('Stop mixer');
+      await tap('Confirm');
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(backend.mixing, isFalse);
+      expect(find.text('Mixer running'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('Fresh mixer summary wins over an earlier inactive poll', (
+    t,
+  ) async {
+    final backend = _OverviewBackend();
+    await _open(t, backend);
+    backend.mixing = true;
+    final refresh = t.widget<RefreshIndicator>(
+      find.byType(RefreshIndicator).first,
+    );
+    await refresh.onRefresh();
+    await t.pumpAndSettle();
+    expect(find.text('Mixer running'), findsOneWidget);
+    expect(find.text('0.4 DCR'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'Secondary Decred mixer starts, respects privacy, opens its own wallet and disappears on stop',
     (t) async {

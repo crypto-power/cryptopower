@@ -14,6 +14,11 @@ import (
 // Exercise the actual DCRDEX order book and matching engine with order forms
 // from the bridge. The in-process market has no network or settlement layer.
 func TestLocalDEXMatch(t *testing.T) {
+	localDEXMatch(t)
+}
+
+func localDEXMatch(t *testing.T) *order.MatchSet {
+	t.Helper()
 	market := &core.Market{BaseID: 42, QuoteID: 0, LotSize: 1e8, RateStep: 10, MinimumRate: 10}
 	ex := &core.Exchange{ConnectionStatus: comms.Connected, Auth: core.ExchangeAuth{EffectiveTier: 1}}
 	b := book.New(market.LotSize, 0)
@@ -58,4 +63,5 @@ func TestLocalDEXMatch(t *testing.T) {
 	if len(matched) != 1 || matched[0].Total != 1e8 || matched[0].Rates[0] != 21000 || b.SellCount() != 0 || b.BuyCount() != 0 {
 		t.Fatal("incorrect price or immediate remainder")
 	}
+	return matched[0]
 }

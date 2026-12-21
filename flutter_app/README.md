@@ -52,6 +52,12 @@ installations. Never open a desktop wallet directory in two apps at once.
 - Startup protection, wallet creation, recovery, watch-only imports, accounts,
   receive addresses, balances, transactions, message signing and seed backup.
 - Sync progress, peers, rescan, auto-sync and per-API privacy preferences.
+  On Android, allow notifications to see **Wallet sync** during an active
+  sync or rescan. This channel is independent of transaction alerts. Press
+  Home to leave a sync running and tap the notification to return. Progress
+  covers all syncing wallets and clears when the last one finishes or stops.
+  Removing the app from Recents or reaching an Android service timeout can
+  end background updates. Reopen the app to resume.
 - Sending with optional extra destinations or selected spendable outputs.
   Send Max requires one destination and automatic input selection. Review
   expires after five minutes. A new draft invalidates the previous one.
@@ -131,6 +137,22 @@ mixed split, then check the staking summary before and after maturity.
 ```sh
 PATH="$nodes:$PATH" CP_SIMNET_DCRD="$nodes/dcrd" go test -timeout 30m -count=1 -tags=simnet -run '^TestFundedStakingSimnet$' -v ./flutterbridge
 ```
+
+For funded trading tests, put both `btcd` and `dcrd` from the commands
+above in the same directory. These tests use fresh private chains and
+temporary wallets. They can run without a mixing solver.
+
+```sh
+CP_SIMNET_DCRD="$nodes/dcrd" CP_SIMNET_BTCD="$nodes/btcd" go test -count=1 -tags=simnet -run '^TestFunded(DEX|Exchange)Simnet$' -v ./flutterbridge
+```
+
+- The DCRDEX test takes a local order book match, funds both swap contracts
+  and confirms both redemptions. The harness acts for the two traders and
+  uses the mined BTC redemption to complete the DCR leg.
+- The centralized exchange test uses a simulated provider for the quote
+  and order status. It confirms the wallet's DCR payment before paying BTC
+  to the destination wallet, then reopens the database and checks Flutter
+  order history. Public exchange orders remain disabled on Simnet.
 
 To check external services, run the opt-in tests below. They use temporary
 app data and contact public services for Mainnet proposals, BTC Testnet fees,
