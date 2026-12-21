@@ -273,6 +273,8 @@ class _WalletListState extends State<_WalletList> {
             group('DCR', 'Decred'),
             group('BTC', 'Bitcoin'),
             group('LTC', 'Litecoin'),
+            if (snapshot.data!['evmAvailable'] == true)
+              EvmEntry(home.backend, hidden: widget.hidden),
           ],
         ),
       );

@@ -1,4 +1,5 @@
 import 'live_trade.dart';
+import 'evm_wallet.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'wallet_services.dart';
@@ -701,6 +702,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   );
   bool startupLocked = false, connected = false, busy = true;
   bool onboarding = false;
+  bool evmAvailable = false;
   String? _backendError;
   List<Map<String, dynamic>> _wallets = [];
 
@@ -764,6 +766,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       }
       if (!mounted) return;
       setState(() {
+        evmAvailable = status['evmAvailable'] == true;
         final network = status['network'] as String?;
         _network = network == null || network.isEmpty
             ? 'Mainnet'
@@ -957,6 +960,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                     ),
                                   ),
                               ],
+                              if (evmAvailable &&
+                                  !busy &&
+                                  !startupLocked &&
+                                  _backendError == null)
+                                EvmEntry(widget.backend),
                               SizedBox(
                                 height: compact
                                     ? 16

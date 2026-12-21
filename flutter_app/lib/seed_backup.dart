@@ -13,11 +13,13 @@ class SeedBackupScreen extends StatefulWidget {
     super.key,
     required this.backend,
     required this.walletId,
+    this.evm = false,
     this.seed,
     required this.onDone,
   });
   final WalletBackend backend;
   final int walletId;
+  final bool evm;
   // Only the create-wallet flow has already authenticated.
   final String? seed;
   final VoidCallback onDone;
@@ -114,10 +116,10 @@ class _SeedBackupState extends State<SeedBackupScreen>
           if (!wasLocked) setState(() => step = _Step.warnings);
           return;
         }
-        final result = await widget.backend.call('getSeed', {
-          'walletId': widget.walletId,
-          'passphrase': passphrase,
-        });
+        final result = await widget.backend.call(
+          widget.evm ? 'evmGetSeed' : 'getSeed',
+          {'walletId': widget.walletId, 'passphrase': passphrase},
+        );
         if (!mounted || current != generation) return;
         seed = result['value'] as String?;
       }
@@ -191,15 +193,18 @@ class _SeedBackupState extends State<SeedBackupScreen>
     });
     var verified = false;
     try {
-      final result = await widget.backend.call('verifySeed', {
-        'walletId': widget.walletId,
-        'passphrase': passphrase,
-        'seed':
-            (paste
-                    ? entered
-                    : [for (var i = 0; i < words.length; i++) selected[i]!])
-                .join(' '),
-      });
+      final result = await widget.backend.call(
+        widget.evm ? 'evmVerifySeed' : 'verifySeed',
+        {
+          'walletId': widget.walletId,
+          'passphrase': passphrase,
+          'seed':
+              (paste
+                      ? entered
+                      : [for (var i = 0; i < words.length; i++) selected[i]!])
+                  .join(' '),
+        },
+      );
       verified = result['verified'] == true;
     } on Object {
       verified = false;
