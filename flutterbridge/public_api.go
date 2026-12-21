@@ -85,7 +85,7 @@ func (s *Service) publicAPI(method string, p featureParams) (any, error) {
 		} else {
 			var fees struct{ HourFee float64 }
 			if err := publicGet(ctx, "https://litecoinspace.org"+path+"/api/v1/fees/recommended", &fees); err != nil {
-				return nil, errors.New("Litecoin fee estimates unavailable on this network. Use the wallet default or enter a manual rate.")
+				return nil, errors.New("fee estimates unavailable for Litecoin on this network. Use the wallet default or enter a manual rate")
 			}
 			rate = fees.HourFee
 		}
@@ -156,7 +156,7 @@ func (s *Service) browseProposals(ctx context.Context) (any, error) {
 	url := libwallet.PoliteiaMainnetHost + www.PoliteiaWWWAPIRoute + www.RouteBatchVoteSummary
 	if err := publicRequest(ctx, url, body, &reply); err != nil {
 		if s.publicFeed.Load() != nil {
-			return nil, errors.New("Vote refresh failed. Showing previous proposals. Try syncing again.")
+			return nil, errors.New("vote refresh failed. Showing previous proposals. Try syncing again")
 		}
 		// On first load, retain the proposal text and flag missing vote data.
 		reply.Summaries = nil

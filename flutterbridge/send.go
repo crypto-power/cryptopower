@@ -9,10 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	w "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
 	"reflect"
 	"strings"
 	"time"
+
+	w "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
 )
 
 type recipient struct{ Address, Amount string }
@@ -218,9 +219,9 @@ func validTxID(hash string) bool {
 func feeEstimateError(balance *w.Balance, cause error) error {
 	if balance != nil && balance.Spendable != nil && balance.Spendable.ToInt() == 0 {
 		if balance.Total != nil && balance.Total.ToInt() == 0 {
-			return errors.New("This account is empty. Receive funds before reviewing the fee.")
+			return errors.New("account is empty. Receive funds before reviewing the fee")
 		}
-		return errors.New("No spendable funds in this account. Check locked funds and pending confirmations.")
+		return errors.New("no spendable funds in this account. Check locked funds and pending confirmations")
 	}
 	return cause
 }

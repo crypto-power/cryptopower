@@ -49,7 +49,8 @@ func (d *diagnosticLogs) register(open bool) {
 	}
 	var selected *diagnosticLogs
 	if len(diagnosticServices.open) == 1 {
-		for selected = range diagnosticServices.open {
+		for service := range diagnosticServices.open {
+			selected = service
 		}
 	}
 	activeDiagnostics.Store(selected)
