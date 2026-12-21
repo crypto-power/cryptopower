@@ -44,10 +44,10 @@ func (s *Service) sendPrepare(raw json.RawMessage) (object, error) {
 	if e != nil {
 		return nil, e
 	}
-	if a.IsWatchingOnlyWallet() || !accountCanSendReceive(a, *p.AccountNumber) {
+	if !accountCanSpend(a, *p.AccountNumber) {
 		return nil, errors.New("unavailable spending account")
 	}
-	if !a.IsSynced() || a.ConnectedPeers() < 1 {
+	if !a.IsSynced() || a.IsRescanning() || a.ConnectedPeers() < 1 {
 		return nil, errors.New("wait for wallet sync and a peer connection before sending")
 	}
 	if len(p.Recipients) > 63 || p.SendMax && (len(p.Recipients) > 0 || len(p.Inputs) > 0) {
@@ -134,10 +134,10 @@ func (s *Service) sendBroadcast(raw json.RawMessage) (map[string]string, error) 
 	if e != nil {
 		return nil, e
 	}
-	if a.IsWatchingOnlyWallet() || d.author == nil || author(a) != d.author {
+	if p.AccountNumber == nil || !accountCanSpend(a, *p.AccountNumber) || d.author == nil || author(a) != d.author {
 		return nil, errors.New("wallet transaction changed")
 	}
-	if !a.IsSynced() || a.ConnectedPeers() < 1 {
+	if !a.IsSynced() || a.IsRescanning() || a.ConnectedPeers() < 1 {
 		return nil, errors.New("connection or sync lost, review the transaction again")
 	}
 	fee, e := a.EstimateFeeAndSize()

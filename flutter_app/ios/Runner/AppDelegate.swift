@@ -16,7 +16,7 @@ struct SyncDisplay {
 
   mutating func add(_ status: [String: Any]) {
     count += 1
-    if status["synced"] as? Bool == true {
+    if status["synced"] as? Bool == true && status["rescanning"] as? Bool != true {
       units += Self.total
       return
     }
@@ -36,6 +36,33 @@ struct SyncDisplay {
     if estimating || longest == 0 { return "\(percent)% completed, estimating time…" }
     let time = longest < 60 ? "less than 1 min" : "\(1 + (longest - 1) / 60) min"
     return "\(percent)% completed, \(time) remaining."
+  }
+}
+
+// A wallet can briefly report neither syncing nor synced while SPV reconnects.
+// Count consecutive misses per wallet, so another wallet's progress cannot
+// conceal a stalled one. Never infer successful completion from an idle state.
+struct SyncRetry {
+  private var misses = [Int: Int]()
+  enum Decision { case complete, active, reconnect, wait, stopped, failed }
+
+  mutating func observe(_ id: Int, _ status: [String: Any]?) -> Decision {
+    if status?["synced"] as? Bool == true && status?["rescanning"] as? Bool != true {
+      misses[id] = nil
+      return .complete
+    }
+    if status?["autoSync"] as? Bool == false {
+      misses[id] = nil
+      return .stopped
+    }
+    if status?["syncing"] as? Bool == true || status?["rescanning"] as? Bool == true {
+      misses[id] = nil
+      return .active
+    }
+    let n = (misses[id] ?? 0) + 1
+    misses[id] = n
+    if n >= 8 { return .failed }
+    return (n == 2 || n == 5) && status?["autoSync"] as? Bool == true ? .reconnect : .wait
   }
 }
 
@@ -106,7 +133,8 @@ struct SyncDisplay {
          let params = request["params"] as? [String: Any], let id = params["walletId"] as? Int,
          let response = try? JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any],
          let result = response["result"] as? [String: Any] {
-        let active = result["autoSync"] as? Bool == true && result["syncing"] as? Bool == true
+        let active = result["autoSync"] as? Bool == true && result["synced"] as? Bool != true &&
+          (method == "setWalletAutoSync" || result["syncing"] as? Bool == true)
         DispatchQueue.main.async {
           if method == "setWalletAutoSync" || (active && !self.syncing.contains(id)) {
             self.observeSync(id, enabled: active, userStarted: method == "setWalletAutoSync")
@@ -129,6 +157,8 @@ struct SyncDisplay {
   private var completedWallets = Set<Int>()
   private var poll: Timer?
   private var checking = false
+  private var retry = SyncRetry()
+  private var generation = 0
   private var grace = UIBackgroundTaskIdentifier.invalid
   private var continued: BGTask?
   private var submitted = false
@@ -163,6 +193,7 @@ struct SyncDisplay {
   }
 
   private func observeSync(_ id: Int, enabled: Bool, userStarted: Bool) {
+    generation &+= 1
     if !enabled {
       syncing.remove(id)
       if syncing.isEmpty { finishSync(success: false) }
@@ -176,7 +207,7 @@ struct SyncDisplay {
       }
     }
     if userStarted {
-      pendingStart = true
+      pendingStart = continued == nil && !submitted
       submitIfActive()
     }
   }
@@ -212,35 +243,47 @@ struct SyncDisplay {
     checking = true
     let ids = syncing
     let done = completedWallets
+    let session = generation
+    let previous = retry
     walletQueue.async { [weak self] in
       guard let self else { return }
       var finished = Set<Int>()
       var display = SyncDisplay()
+      var retry = previous
+      var interrupted = false
+      var waiting = false
       for _ in done { display.add(["synced": true]) }
-      var failed = false
       for id in ids {
-        let request = #"{"version":1,"id":"ios-sync","method":"walletActivity","params":{"walletId":\#(id)}}"#
-        guard let raw = self.service?.call(request),
-              let response = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
-              let result = response["result"] as? [String: Any] else {
-          failed = true
-          break
+        func read(_ method: String) -> [String: Any]? {
+          let request = #"{"version":1,"id":"ios-sync","method":"\#(method)","params":{"walletId":\#(id)}}"#
+          guard let raw = self.service?.call(request),
+                let response = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+          else { return nil }
+          return response["result"] as? [String: Any]
         }
-        if result["synced"] as? Bool == true {
-          finished.insert(id)
-        } else if result["autoSync"] as? Bool != true || result["syncing"] as? Bool != true {
-          failed = true
-          break
+        let status = read("walletActivity")
+        switch retry.observe(id, status) {
+        case .complete: finished.insert(id)
+        case .active: break
+        case .reconnect:
+          // The bridge rechecks the persisted auto-sync flag before starting.
+          _ = read("resumeSync")
+          waiting = true
+        case .wait: waiting = true
+        case .failed, .stopped: interrupted = true
         }
-        display.add(result)
+        if let status { display.add(status) }
       }
-      let snapshot = (finished: finished, display: display, failed: failed)
+      let snapshot = (finished: finished, display: display, failed: interrupted, retry: retry, waiting: waiting)
       DispatchQueue.main.async {
         self.checking = false
-        guard ids == self.syncing else { return }
+        guard self.generation == session, ids == self.syncing else { return }
+        self.retry = snapshot.retry
         if snapshot.failed { self.finishSync(success: false); return }
         self.syncing.subtract(snapshot.finished)
         self.completedWallets.formUnion(snapshot.finished)
+        // Retain the last valid percentage during a temporary disconnect.
+        if snapshot.waiting { return }
         #if compiler(>=6.2)
         if #available(iOS 26.0, *), let task = self.continued as? BGContinuedProcessingTask {
           task.progress.completedUnitCount = Int64(snapshot.display.completed)
@@ -262,6 +305,8 @@ struct SyncDisplay {
   }
 
   private func finishSync(success: Bool) {
+    generation &+= 1
+    retry = SyncRetry()
     poll?.invalidate()
     poll = nil
     pendingStart = false

@@ -105,7 +105,7 @@ class GioShell extends StatelessWidget {
       );
     }
 
-    final header = mobile && section == Section.overview && total != null
+    final header = mobile && total != null
         ? Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 16, 10),
             child: Column(
@@ -118,13 +118,45 @@ class GioShell extends StatelessWidget {
                       style: TextStyle(fontSize: 14),
                     ),
                     const SizedBox(width: 6),
-                    Tooltip(
-                      message:
-                          'Estimated value of opened wallets at current market prices',
-                      child: Icon(
+                    IconButton(
+                      tooltip: 'About Total USD Value',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 26,
+                        height: 26,
+                      ),
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: Icon(
                         Icons.info,
-                        size: 15,
+                        size: 16,
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          scrollable: true,
+                          title: const Text(
+                            'Total USD Value',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 20,
+                            ),
+                          ),
+                          content: const Text(
+                            'Total value is the valuation of all the wallets you have at the USD market price.\n\n'
+                            'Your total balance may not be up to date due to some wallets not being fully synced. To obtain a more accurate balance, please proceed to the specific wallet page.\n\n'
+                            'You can enable/disable rate fetching from the app settings.',
+                          ),
+                          actionsAlignment: MainAxisAlignment.center,
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('OK'),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                     const Spacer(),

@@ -1,18 +1,35 @@
 part of 'main.dart';
 
 class _WalletList extends StatefulWidget {
-  const _WalletList(this.home, this.overview, this.details);
+  const _WalletList(
+    this.home,
+    this.wallets,
+    this.portfolio,
+    this.quotes,
+    this.hidden,
+    this.details,
+    this.refresh,
+  );
   final WalletHomeScreen home;
-  final Map<String, dynamic> overview;
+  final List<Map<String, dynamic>> wallets;
+  final _Portfolio portfolio;
+  final Map<String, ({String price, String change})> quotes;
+  final bool hidden;
   final VoidCallback details;
+  final Future<void> Function() refresh;
+
   @override
   State<_WalletList> createState() => _WalletListState();
 }
 
 class _WalletListState extends State<_WalletList> {
+  String? expanded;
   late Future<Map<String, dynamic>> status = widget.home.backend.call('status');
-  void reload() {
-    if (mounted) setState(() => status = widget.home.backend.call('status'));
+
+  Future<void> reload() async {
+    if (!mounted) return;
+    setState(() => status = widget.home.backend.call('status'));
+    await widget.refresh();
   }
 
   @override
@@ -30,120 +47,220 @@ class _WalletListState extends State<_WalletList> {
       if (!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
-      final wallets = (snapshot.data!['wallets'] as List).cast<Map>();
       final home = widget.home;
-      final current = {
-        ...widget.overview,
-        'id': home.walletId,
-        'asset': home.asset,
-        'name': widget.overview['name'] ?? home.name,
+      final colors = Theme.of(context).colorScheme;
+      final all = <int, Map<String, dynamic>>{
+        for (final w in snapshot.data!['wallets'] as List? ?? [])
+          w['id'] as int: Map<String, dynamic>.from(w as Map),
+        for (final w in widget.wallets) w['id'] as int: w,
       };
-      final all = [current, ...wallets.where((w) => w['id'] != home.walletId)];
-      return ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          for (final (ticker, name, image) in const [
-            ('DCR', 'Decred', 'logo_dcr_blue'),
-            ('BTC', 'Bitcoin', 'go_logo_btc'),
-            ('LTC', 'Litecoin', 'go_logo_ltc'),
-          ])
-            Group(name, [
-              for (final item in all.where((w) => w['asset'] == ticker))
-                ListTile(
-                  leading: Image.asset(
-                    'assets/$image.png',
-                    width: 32,
-                    height: 32,
-                  ),
-                  title: Text(item['name'] as String),
-                  subtitle: Text(
-                    [
-                      if (item['watchOnly'] == true) 'Watch-only',
-                      if (item['locked'] == true)
-                        'Locked'
-                      else if (item['opened'] == false)
-                        'Closed'
-                      else if (item['synced'] == true)
-                        'Synced'
-                      else if (item['syncing'] == true)
-                        'Syncing'
-                      else
-                        ticker,
-                    ].join(' · '),
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    if (item['id'] == home.walletId) {
-                      widget.details();
-                      return;
-                    } else {
-                      await _openWallet(
-                        context,
-                        home.backend,
-                        Map<String, dynamic>.from(item),
-                      );
-                    }
-                    reload();
-                  },
+
+      Widget amounts(String? amount, String? usd) => Expanded(
+        child: FittedBox(
+          alignment: Alignment.centerRight,
+          fit: BoxFit.scaleDown,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                widget.hidden ? '••••' : amount ?? 'Locked',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 16,
                 ),
-              ListTile(
-                leading: const Icon(Icons.add, color: _primary),
-                title: const Text(
-                  'Add wallet',
-                  style: TextStyle(color: _primary),
-                ),
-                onTap: () async {
-                  await openPage(
-                    context,
-                    WalletSelectionScreen(
-                      backend: home.backend,
-                      initialAsset: ticker,
-                    ),
-                  );
-                  reload();
-                },
               ),
-            ]),
-        ],
+              if (usd != null)
+                Text(
+                  widget.hidden ? '••••' : usd,
+                  style: TextStyle(color: colors.onSurfaceVariant),
+                ),
+            ],
+          ),
+        ),
       );
-    },
-  );
-}
 
-class _RecentTransactions extends StatefulWidget {
-  const _RecentTransactions(this.home, {super.key});
-  final WalletHomeScreen home;
-  @override
-  State<_RecentTransactions> createState() => _RecentTransactionsState();
-}
-
-class _RecentTransactionsState extends State<_RecentTransactions> {
-  late final data = widget.home.backend.call('transactions', {
-    'walletId': widget.home.walletId,
-    'limit': 3,
-    'offset': 0,
-    'newestFirst': true,
-  });
-  @override
-  Widget build(BuildContext context) => FutureBuilder(
-    future: data,
-    builder: (context, snapshot) {
-      if (snapshot.hasError) return const Text('Could not load transactions.');
-      if (!snapshot.hasData) return const LinearProgressIndicator();
-      final transactions = snapshot.data!['transactions'] as List;
-      if (transactions.isEmpty) {
-        return const Center(child: Text('No transactions'));
+      Widget group(String ticker, String label) {
+        final wallets = all.values.where((w) => w['asset'] == ticker).toList();
+        final open = expanded == ticker;
+        final total = widget.portfolio.amounts.containsKey(ticker);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Column(
+            children: [
+              Card(
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => setState(() => expanded = open ? null : ticker),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 16,
+                    ),
+                    child: Row(
+                      children: [
+                        Image.asset(_assetLogo(ticker), width: 32),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                label,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 18,
+                                ),
+                              ),
+                              Text(
+                                ticker,
+                                style: TextStyle(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        amounts(
+                          total
+                              ? widget.portfolio.amount(ticker)
+                              : wallets.isEmpty
+                              ? '0 $ticker'
+                              : null,
+                          total
+                              ? _usd(widget.portfolio.values[ticker])
+                              : wallets.isEmpty
+                              ? _usd(0)
+                              : null,
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(
+                          open
+                              ? Icons.keyboard_arrow_up
+                              : Icons.keyboard_arrow_down,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (open) ...[
+                for (final w in wallets)
+                  Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () async {
+                        if (w['id'] == home.walletId) {
+                          widget.details();
+                        } else {
+                          await _openWallet(context, home.backend, w);
+                          if (mounted) await reload();
+                        }
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    w['name'] ?? 'Wallet',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 5,
+                                    children: [
+                                      if (w['synced'] == true)
+                                        const Icon(
+                                          Icons.check_circle,
+                                          color: Color(0xff63bd59),
+                                          size: 16,
+                                        )
+                                      else if (w['syncing'] == true)
+                                        const Icon(
+                                          Icons.sync,
+                                          color: Color(0xff63bd59),
+                                          size: 16,
+                                        ),
+                                      Text(
+                                        w['synced'] == true
+                                            ? 'Synced'
+                                            : w['syncing'] == true
+                                            ? 'Syncing'
+                                            : w['opened'] == false
+                                            ? 'Closed'
+                                            : 'Offline',
+                                      ),
+                                      if (w['watchOnly'] == true)
+                                        const Text('Watch-only'),
+                                      if (w['locked'] == true)
+                                        const Icon(
+                                          Icons.lock_outline,
+                                          size: 15,
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            amounts(
+                              w['total'] == null
+                                  ? null
+                                  : formatWalletAmount(w['total'], ticker),
+                              w['total'] == null
+                                  ? null
+                                  : _usd(
+                                      _walletUsd(
+                                        w['total'],
+                                        widget.quotes[ticker]?.price,
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                TextButton.icon(
+                  onPressed: () async {
+                    await openPage(
+                      context,
+                      WalletSelectionScreen(
+                        backend: home.backend,
+                        initialAsset: ticker,
+                      ),
+                    );
+                    if (mounted) await reload();
+                  },
+                  icon: const Icon(Icons.add),
+                  label: const GioLabel('Add wallet'),
+                ),
+              ],
+            ],
+          ),
+        );
       }
-      return Column(
-        children: [
-          for (final item in transactions.take(3))
-            _TransactionTile(
-              transaction: Map<String, dynamic>.from(item),
-              asset: widget.home.asset,
-              backend: widget.home.backend,
-              walletId: widget.home.walletId,
-            ),
-        ],
+
+      return RefreshIndicator(
+        onRefresh: reload,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          children: [
+            group('DCR', 'Decred'),
+            group('BTC', 'Bitcoin'),
+            group('LTC', 'Litecoin'),
+          ],
+        ),
       );
     },
   );

@@ -2,6 +2,32 @@ import XCTest
 @testable import Runner
 
 final class RunnerTests: XCTestCase {
+  func testTemporaryInterruptionsAndRetryLimit() {
+    var retry = SyncRetry()
+    let idle = ["autoSync": true, "syncing": false]
+    XCTAssertEqual(retry.observe(1, nil), .wait)
+    XCTAssertEqual(retry.observe(1, idle), .reconnect)
+    XCTAssertEqual(retry.observe(1, ["syncing": true]), .active)
+    XCTAssertEqual(retry.observe(1, idle), .wait)
+    XCTAssertEqual(retry.observe(2, idle), .wait)
+    XCTAssertEqual(retry.observe(2, ["synced": true]), .complete)
+    XCTAssertEqual(retry.observe(1, ["autoSync": false]), .stopped)
+    for _ in 1...7 { XCTAssertEqual(retry.observe(3, nil), .wait) }
+    XCTAssertEqual(retry.observe(3, nil), .failed)
+  }
+
+  func testRescanKeepsSyncedWalletActive() {
+    let status: [String: Any] = [
+      "synced": true, "rescanning": true, "syncProgressUnits": 35000, "peers": 2,
+    ]
+    var retry = SyncRetry()
+    XCTAssertEqual(retry.observe(1, status), .active)
+    var display = SyncDisplay()
+    display.add(status)
+    XCTAssertEqual(display.completed, 35000)
+    XCTAssertEqual(retry.observe(1, ["synced": true, "rescanning": false]), .complete)
+  }
+
   func testLockScreenProgress() {
     var display = SyncDisplay()
     display.add(["peers": 2, "syncProgressUnits": 9250, "syncRemainingSeconds": 360])

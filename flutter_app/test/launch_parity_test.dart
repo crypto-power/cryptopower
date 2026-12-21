@@ -1,0 +1,224 @@
+import 'package:cryptopower_flutter/main.dart';
+import 'package:cryptopower_flutter/gio_settings.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_wallet_backend.dart';
+
+class _LaunchBackend extends FakeWalletBackend {
+  bool startupLocked = false;
+  bool blocked = false;
+  int initializations = 0;
+  final preferences = <String, Object?>{};
+
+  @override
+  Future<Map<String, dynamic>> initialize(String network) async {
+    initializations++;
+    if (startupLocked) return {'startupLocked': true, 'wallets': []};
+    return super.initialize(network);
+  }
+
+  @override
+  Future<Map<String, dynamic>> call(
+    String method, [
+    Map<String, Object?> params = const {},
+  ]) async {
+    switch (method) {
+      case 'settings':
+        calls.add(method);
+        return {'privacy': blocked, 'Governance API(s)': true};
+      case 'governance':
+        calls.add(method);
+        return {
+          'proposals': <Map<String, dynamic>>[
+            {
+              'token': 'test-token',
+              'name': 'Local proposal',
+              'author': 'Author',
+              'version': '1',
+              'yes': 12,
+              'no': 5,
+              'pass': 60,
+              'quorum': 20,
+              'status': 'Approved',
+              'published': 1700000000,
+              'timestamp': 1700000000,
+            },
+          ],
+        };
+      case 'proposalDescription':
+        calls.add(method);
+        return {'body': '## Summary\nExample text'};
+      case 'setPreference':
+        preferences[params['name'] as String] =
+            params['enabled'] ?? params['value'];
+      case 'status':
+        return {'wallets': existingWallets};
+    }
+    return super.call(method, params);
+  }
+}
+
+void main() {
+  void phone(WidgetTester tester, {double width = 360}) {
+    tester.view.physicalSize = Size(width, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  }
+
+  Future<void> tap(WidgetTester tester, String title) async {
+    await tester.tap(find.text(title).first);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('launch is recorded even when the user exits during onboarding', (
+    tester,
+  ) async {
+    final backend = _LaunchBackend();
+    await tester.pumpWidget(CryptopowerApp(backend: backend));
+    await tester.pumpAndSettle();
+    expect(find.text('Multi-wallet support'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(CryptopowerApp(backend: backend));
+    await tester.pumpAndSettle();
+    expect(find.text('Multi-wallet support'), findsNothing);
+    expect(find.text('Add wallet'), findsOneWidget);
+    expect(backend.initializations, 2);
+    expect(backend.preferences, isEmpty);
+  });
+
+  testWidgets(
+    'Recommended applies Gio defaults exactly once on a single backend',
+    (tester) async {
+      final backend = _LaunchBackend();
+      await tester.pumpWidget(CryptopowerApp(backend: backend));
+      await tester.pumpAndSettle();
+      await tap(tester, 'Skip');
+      await tap(tester, 'Next');
+      expect(backend.preferences['exchange'], 'binance');
+      expect(backend.preferences['Governance API(s)'], true);
+      expect(backend.preferences['notifications'], true);
+      expect(backend.preferences.length, 7);
+      expect(backend.initializations, 1);
+      expect(find.text('Add wallet'), findsOneWidget);
+      expect(
+        Navigator.canPop(tester.element(find.text('Add wallet'))),
+        isFalse,
+      );
+    },
+  );
+
+  testWidgets(
+    'startup authentication comes before launch recording or wallet data',
+    (tester) async {
+      final backend = _LaunchBackend()..startupLocked = true;
+      await tester.pumpWidget(CryptopowerApp(backend: backend));
+      await tester.pumpAndSettle();
+      expect(find.text('Unlock CryptoPower'), findsOneWidget);
+      expect(find.text('Multi-wallet support'), findsNothing);
+      expect(backend.calls, isEmpty);
+      await tap(tester, 'Cancel');
+      expect(find.text('Unlock'), findsOneWidget);
+      expect(backend.calls, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'existing wallet skips onboarding and retains locked spending keys',
+    (tester) async {
+      phone(tester);
+      final backend = _LaunchBackend()
+        ..locked = true
+        ..existingWallets = [
+          {
+            'id': 42,
+            'asset': 'DCR',
+            'name': 'Primary',
+            'opened': true,
+            'locked': true,
+          },
+        ];
+      await tester.pumpWidget(CryptopowerApp(backend: backend));
+      await tester.pumpAndSettle();
+      expect(find.text('Multi-wallet support'), findsNothing);
+      expect(find.text('Overview'), findsOneWidget);
+      expect(backend.calls, isNot(contains('unlockWallet')));
+      await tester.tap(find.byTooltip('About Total USD Value'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('valuation of all the wallets'),
+        findsOneWidget,
+      );
+      await tap(tester, 'OK');
+      await tap(tester, 'Wallets');
+      await tap(tester, 'Decred');
+      expect(find.text('Primary'), findsOneWidget);
+      await tap(tester, 'Bitcoin');
+      expect(find.text('Primary'), findsNothing);
+      expect(find.text('Add wallet'), findsOneWidget);
+      expect(find.text('Total USD Value'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'five Version taps show Stakey, long gaps and the reveal reset the count',
+    (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: AboutPage()));
+      for (var i = 0; i < 4; i++) {
+        await tap(tester, 'Version');
+      }
+      expect(find.byType(Dialog), findsNothing);
+      await tester.pump(const Duration(seconds: 6));
+      await tap(tester, 'Version');
+      expect(find.byType(Dialog), findsNothing);
+      for (var i = 0; i < 4; i++) {
+        await tap(tester, 'Version');
+      }
+      expect(find.bySemanticsLabel('Stakey'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      await tap(tester, 'Version');
+      expect(find.byType(Dialog), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  for (final blocked in [true, false]) {
+    testWidgets(
+      'governance uses live data and honors network privacy ($blocked)',
+      (tester) async {
+        phone(tester, width: 320);
+        final backend = _LaunchBackend()..blocked = blocked;
+        await tester.pumpWidget(
+          CryptopowerApp(
+            backend: backend,
+            home: WalletHomeScreen(
+              backend: backend,
+              walletId: 42,
+              name: 'Primary',
+              asset: 'DCR',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tap(tester, 'Governance');
+        if (blocked) {
+          expect(backend.calls, isNot(contains('governance')));
+          expect(
+            find.text('Enable Governance API in settings'),
+            findsOneWidget,
+          );
+          return;
+        }
+        expect(find.text('Consensus Changes'), findsOneWidget);
+        expect(find.text('Treasury Spending'), findsOneWidget);
+        await tap(tester, 'Local proposal');
+        expect(find.text('Total votes'), findsOneWidget);
+        expect(find.text('17'), findsOneWidget);
+        expect(find.text('View on Politeia'), findsOneWidget);
+        expect(backend.calls, contains('proposalDescription'));
+      },
+    );
+  }
+}

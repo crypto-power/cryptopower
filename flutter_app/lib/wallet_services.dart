@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'backend/operations.dart';
 import 'backend/wallet_backend.dart';
@@ -47,11 +48,15 @@ class DecredServicePage extends StatefulWidget {
     this.feature, {
     super.key,
     this.history,
+    this.governanceTab,
+    this.initialProposal,
   });
   final WalletBackend backend;
   final int id;
   final String feature;
   final Widget? history;
+  final int? governanceTab;
+  final Params? initialProposal;
   @override
   State<DecredServicePage> createState() => _DecredServiceState();
 }
@@ -65,19 +70,32 @@ class _DecredServiceState extends State<DecredServicePage> {
   String count = '1', reserve = '', filter = '';
   final search = TextEditingController();
   Params get base => {'walletId': widget.id};
-  String get title => const {
-    'mixer': 'Mixer Setup',
-    'staking': 'Tickets',
-    'governance': 'Governance',
-  }[widget.feature]!;
+  String get title => widget.feature == 'mixer' && data['configured'] == true
+      ? 'Mixer'
+      : const {
+          'mixer': 'Mixer Setup',
+          'staking': 'Tickets',
+          'governance': 'Governance',
+        }[widget.feature]!;
   @override
   void initState() {
     super.initState();
-    load();
+    if (widget.feature == 'mixer') {
+      mixerTimer = Timer.periodic(
+        const Duration(seconds: 8),
+        (_) => readMixer(silent: true),
+      );
+    }
+    load().then((_) {
+      if (mounted && error == null && widget.initialProposal != null) {
+        ballot(widget.initialProposal!);
+      }
+    });
   }
 
   @override
   void dispose() {
+    mixerTimer?.cancel();
     search.dispose();
     super.dispose();
   }
@@ -88,6 +106,10 @@ class _DecredServiceState extends State<DecredServicePage> {
       error = null;
     });
     try {
+      if (widget.feature == 'mixer') {
+        await readMixer();
+        return;
+      }
       final rows =
           (await widget.backend.call('accounts', base))['accounts'] as List;
       final result = await widget.backend.call(widget.feature, base);
@@ -158,36 +180,219 @@ class _DecredServiceState extends State<DecredServicePage> {
           decoration: InputDecoration(labelText: label),
           items: [
             for (final a in accounts)
-              DropdownMenuItem(
-                value: a['number'] as int,
-                child: Text(a['name'], overflow: TextOverflow.ellipsis),
-              ),
+              if (widget.feature != 'mixer' || a['number'] > 0)
+                DropdownMenuItem(
+                  value: a['number'] as int,
+                  child: Text(a['name'], overflow: TextOverflow.ellipsis),
+                ),
           ],
           onChanged: (v) => setState(() => change(v)),
         ),
       );
   Widget get accountField => selector('Account', account, (v) => account = v);
+  Timer? mixerTimer;
+  bool checkingMixer = false;
+  int mixerRead = 0;
+
+  Future<void> readMixer({bool silent = false}) async {
+    if (silent &&
+        (busy ||
+            checkingMixer ||
+            data['configured'] != true ||
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed ||
+            ModalRoute.of(context)?.isCurrent != true)) {
+      return;
+    }
+    final request = ++mixerRead;
+    checkingMixer = true;
+    try {
+      final result = await widget.backend.call('mixer', base);
+      if (!mounted || request != mixerRead || silent && busy) return;
+      final rows =
+          result['accounts'] as List? ??
+          (await widget.backend.call('accounts', base))['accounts'] as List;
+      if (!mounted || request != mixerRead || silent && busy) return;
+      setState(() {
+        data = result;
+        accounts = rows
+            .where((a) => a['number'] >= 0 && a['number'] != 2147483647)
+            .toList();
+        final candidates = accounts.where((a) => a['number'] > 0);
+        account = candidates.firstOrNull?['number'];
+        other = candidates.lastOrNull?['number'];
+      });
+    } on Object {
+      if (!silent) rethrow;
+      // Another wallet operation may own the bridge. The next tick retries.
+    } finally {
+      if (request == mixerRead) checkingMixer = false;
+    }
+  }
+
+  Future<void> changeMixerAccounts() async {
+    final originalMixed = data['mixed'] as int;
+    final originalUnmixed = data['unmixed'] as int;
+    final choices = accounts.where((a) => a['number'] > 0);
+    int? existing(int n) => choices.any((a) => a['number'] == n) ? n : null;
+    int? mixed = existing(originalMixed), unmixed = existing(originalUnmixed);
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) {
+          Widget picker(
+            String label,
+            int? selected,
+            int excluded,
+            ValueChanged<int?> onSelect,
+          ) => DropdownButtonFormField<int>(
+            initialValue: selected,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: label),
+            items: [
+              for (final row in choices)
+                if (row['number'] != excluded)
+                  DropdownMenuItem(
+                    value: row['number'] as int,
+                    child: Text(row['name'], overflow: TextOverflow.ellipsis),
+                  ),
+            ],
+            onChanged: (n) => update(() => onSelect(n)),
+          );
+          final valid =
+              mixed != null &&
+              unmixed != null &&
+              mixed != unmixed &&
+              (mixed != originalMixed || unmixed != originalUnmixed);
+          return AlertDialog(
+            scrollable: true,
+            title: const Text('Change mixer accounts'),
+            content: SizedBox(
+              width: 340,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Use dedicated accounts. Only select an empty account or one that already holds mixed funds as the mixed account.',
+                  ),
+                  const SizedBox(height: 14),
+                  picker(
+                    'Mixed account',
+                    mixed,
+                    originalUnmixed,
+                    (n) => mixed = n,
+                  ),
+                  const SizedBox(height: 14),
+                  picker(
+                    'Unmixed account',
+                    unmixed,
+                    originalMixed,
+                    (n) => unmixed = n,
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: valid ? () => Navigator.pop(ctx, true) : null,
+                child: const Text('Review'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted || approved != true) return;
+    await execute(
+      'mixerSetup',
+      {
+        'choice': 'reassign',
+        'value': '$originalMixed/$originalUnmixed',
+        'account': mixed,
+        'other': unmixed,
+      },
+      review:
+          'Mixed account   ${name(originalMixed)} → ${name(mixed)}\nUnmixed account   ${name(originalUnmixed)} → ${name(unmixed)}\n\nThis changes which accounts the mixer uses. No funds move now. Spending unmixed funds will be turned off.',
+    );
+  }
+
   List<Widget> mixer() {
     final configured = data['configured'] == true;
     final active = data['active'] == true;
+    final watch = data['watchOnly'] == true;
+    final ready = data['ready'] != false && data['synced'] != false && !watch;
+    final fraction = (data['progress'] as num? ?? 0).clamp(0, 1).toDouble();
+    final status = active
+        ? 'Mixing'
+        : watch
+        ? 'Watch-only wallet'
+        : data['synced'] == false
+        ? 'Waiting for wallet sync'
+        : !ready
+        ? 'No mixable outputs'
+        : 'Ready to mix';
     return [
       if (configured) ...[
-        Group('Accounts', [
-          valueRow('Mixed', name(data['mixed'])),
-          valueRow('Unmixed', name(data['unmixed'])),
+        Group('Mixer', [
+          valueRow('Status', status),
+          valueRow('Balance', data['walletBalance'] ?? '—'),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '${(fraction * 100).floor()}% mixed',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                LinearProgressIndicator(
+                  value: fraction,
+                  minHeight: 14,
+                  borderRadius: BorderRadius.circular(4),
+                  semanticsLabel: 'Mixed share of mixer account balances',
+                ),
+              ],
+            ),
+          ),
+          for (final (key, label) in const [
+            ('mixed', 'Mixed'),
+            ('unmixed', 'Unmixed'),
+          ])
+            ListTile(
+              title: Text(label),
+              subtitle: Text(name(data[key])),
+              trailing: Text(
+                data['${key}Balance'] ?? '—',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
         ]),
         FilledButton(
-          onPressed: () => execute(
-            active ? 'mixerStop' : 'mixerStart',
-            {},
-            review: active
-                ? 'Stop mixing this wallet?'
-                : 'Start mixing funds from ${name(data["unmixed"])} into ${name(data["mixed"])}?',
-            password: !active,
-          ),
+          onPressed: !active && !ready
+              ? null
+              : () => execute(
+                  active ? 'mixerStop' : 'mixerStart',
+                  {},
+                  review: active
+                      ? 'Stop mixing this wallet?'
+                      : 'Start mixing funds from ${name(data["unmixed"])} into ${name(data["mixed"])}?',
+                  password: !active,
+                ),
           child: Text(active ? 'Stop mixer' : 'Start mixer'),
         ),
-      ] else ...[
+        if (!watch && data['canReassign'] == true && !active)
+          OutlinedButton(
+            onPressed: changeMixerAccounts,
+            child: const Text('Change mixer accounts'),
+          ),
+      ] else if (watch)
+        const Text('A watch-only wallet cannot mix funds.')
+      else ...[
         const Text(
           'Use dedicated accounts for mixed and unmixed funds. Automatic setup creates two new accounts.',
         ),
@@ -202,6 +407,10 @@ class _DecredServiceState extends State<DecredServicePage> {
           'Manual Setup',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
+        if (accounts.where((a) => a['number'] > 0).length < 2)
+          const Text(
+            'Manual setup requires two accounts in addition to the default account.',
+          ),
         selector('Mixed account', account, (v) => account = v),
         selector('Unmixed account', other, (v) => other = v),
         const Text(
@@ -368,85 +577,89 @@ class _DecredServiceState extends State<DecredServicePage> {
         onPressed: () => execute('governanceSync', {}),
         child: const Text('Sync proposals and agendas'),
       ),
-      TextField(
-        controller: search,
-        decoration: const InputDecoration(labelText: 'Search proposals'),
-        onChanged: (v) => setState(() => filter = v),
-      ),
-      Group('Proposals', [
-        if (proposals.isEmpty)
-          const ListTile(title: Text('No matching proposals')),
-        for (final p in proposals)
-          ExpansionTile(
-            title: Text(p['name']),
-            subtitle: Text(p['author']),
-            children: [
-              SelectableText(
-                'https://proposals.decred.org/record/${p["token"]}',
-              ),
-              if (p['active'] == true)
-                TextButton(
-                  onPressed: () => ballot(p),
-                  child: const Text('Review eligible tickets'),
+      if (widget.governanceTab == null)
+        TextField(
+          controller: search,
+          decoration: const InputDecoration(labelText: 'Search proposals'),
+          onChanged: (v) => setState(() => filter = v),
+        ),
+      if (widget.governanceTab == null)
+        Group('Proposals', [
+          if (proposals.isEmpty)
+            const ListTile(title: Text('No matching proposals')),
+          for (final p in proposals)
+            ExpansionTile(
+              title: Text(p['name']),
+              subtitle: Text(p['author']),
+              children: [
+                SelectableText(
+                  'https://proposals.decred.org/record/${p["token"]}',
                 ),
-            ],
-          ),
-      ]),
-      accountField,
-      Group('Consensus changes', [
-        for (final a in data['agendas'] ?? [])
-          ExpansionTile(
-            title: Text(a['agenda_id']),
-            subtitle: Text(
-              '${a["status"]} · ${data["choices"]?[a["agenda_id"]] ?? "abstain"}',
-            ),
-            children: [
-              Text(a['description']),
-              for (final c in a['choices'] ?? [])
-                ListTile(
-                  title: Text(c['Id'] ?? c['id']),
-                  subtitle: Text(c['Description'] ?? c['description'] ?? ''),
-                  onTap: account == null
-                      ? null
-                      : () => execute(
-                          'agendaVote',
-                          {
-                            'account': account,
-                            'token': a['agenda_id'],
-                            'choice': c['Id'] ?? c['id'],
-                          },
-                          review:
-                              'Set ${a["agenda_id"]} to ${c["Id"] ?? c["id"]} for ${name(account)}?',
-                        ),
-                ),
-            ],
-          ),
-      ]),
-      Group('Treasury spending', [
-        for (final key in data['keys'] ?? [])
-          ExpansionTile(
-            title: Text(key['key']),
-            subtitle: Text(key['policy']),
-            children: [
-              for (final v in ['yes', 'no', 'abstain'])
-                ListTile(
-                  title: Text(v),
-                  onTap: () => execute(
-                    'treasuryVote',
-                    {'token': key['key'], 'choice': v},
-                    review: 'Set treasury policy to $v for key ${key["key"]}?',
+                if (p['active'] == true)
+                  TextButton(
+                    onPressed: () => ballot(p),
+                    child: const Text('Review eligible tickets'),
                   ),
-                ),
-            ],
-          ),
-      ]),
+              ],
+            ),
+        ]),
+      if (widget.governanceTab != 2) accountField,
+      if (widget.governanceTab != 2)
+        Group('Consensus changes', [
+          for (final a in data['agendas'] ?? [])
+            ExpansionTile(
+              title: Text(a['agenda_id']),
+              subtitle: Text(
+                '${a["status"]} · ${data["choices"]?[a["agenda_id"]] ?? "abstain"}',
+              ),
+              children: [
+                Text(a['description']),
+                for (final c in a['choices'] ?? [])
+                  ListTile(
+                    title: Text(c['Id'] ?? c['id']),
+                    subtitle: Text(c['Description'] ?? c['description'] ?? ''),
+                    onTap: account == null
+                        ? null
+                        : () => execute(
+                            'agendaVote',
+                            {
+                              'account': account,
+                              'token': a['agenda_id'],
+                              'choice': c['Id'] ?? c['id'],
+                            },
+                            review:
+                                'Set ${a["agenda_id"]} to ${c["Id"] ?? c["id"]} for ${name(account)}?',
+                          ),
+                  ),
+              ],
+            ),
+        ]),
+      if (widget.governanceTab != 1)
+        Group('Treasury spending', [
+          for (final key in data['keys'] ?? [])
+            ExpansionTile(
+              title: Text(key['key']),
+              subtitle: Text(key['policy']),
+              children: [
+                for (final v in ['yes', 'no', 'abstain'])
+                  ListTile(
+                    title: Text(v),
+                    onTap: () => execute(
+                      'treasuryVote',
+                      {'token': key['key'], 'choice': v},
+                      review:
+                          'Set treasury policy to $v for key ${key["key"]}?',
+                    ),
+                  ),
+              ],
+            ),
+        ]),
     ];
   }
 
   @override
-  Widget build(BuildContext context) => PageList(
-    title,
-    [
+  Widget build(BuildContext context) {
+    final children = <Widget>[
       if (busy) const LinearProgressIndicator(),
       if (error != null)
         SelectableText(
@@ -477,13 +690,20 @@ class _DecredServiceState extends State<DecredServicePage> {
             : () => openPage(context, AppSettings(backend: widget.backend)),
         child: const Text('Network Privacy'),
       ),
-    ],
-    actions: [
-      IconButton(
-        onPressed: busy ? null : load,
-        icon: const Icon(Icons.refresh),
-        tooltip: 'Refresh',
-      ),
-    ],
-  );
+    ];
+    if (widget.governanceTab != null) {
+      return ListView(padding: const EdgeInsets.all(12), children: children);
+    }
+    return PageList(
+      title,
+      children,
+      actions: [
+        IconButton(
+          onPressed: busy ? null : load,
+          icon: const Icon(Icons.refresh),
+          tooltip: 'Refresh',
+        ),
+      ],
+    );
+  }
 }

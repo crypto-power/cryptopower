@@ -127,6 +127,7 @@ void main() {
     await press(find.text('Back to Wallets'));
     await snap('08-dashboard');
     await tap('Wallets');
+    await tap('Decred');
     await snap('14-wallets');
     await tap('Test DCR');
     await snap('29-info');
@@ -227,6 +228,12 @@ void main() {
     await show(const AppSettings(), 'gio-19-settings', sample: false);
     await show(const HelpPage(), '20-help');
     await show(const AboutPage(), '21-about');
+    for (var i = 0; i < 5; i++) {
+      await tap('Version');
+    }
+    await snap('98-stakey');
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
     await show(const StakingPreview(), '22-stake');
     await show(const MixerIntro(), '23-mixer');
     await show(const MixerSetup(), '24-setup');
@@ -330,13 +337,13 @@ void main() {
       ),
       '55-wallet-settings',
     );
-    await tap('Spending password');
+    await tap('Spending passphrase');
     await snap('65-change-password');
     await tap('Cancel');
     await tap('Rename wallet');
     await snap('66-rename');
     await tap('Cancel');
-    await press(find.text('Delete wallet'));
+    await press(find.text('Remove wallet from device'));
     await snap('67-delete');
     await tap('Cancel');
     for (final ticker in ['DCR', 'BTC', 'LTC']) {
@@ -452,11 +459,31 @@ void main() {
     );
     await tester.tap(find.byIcon(Icons.arrow_forward).first);
     await snap('97-sync-info');
+    await tap('Receive');
+    await snap('99-sync-receive');
+    await tap('Send');
+    await snap('100-sync-send');
+    await show(
+      WalletHomeScreen(
+        backend: backend,
+        walletId: 42,
+        name: 'Test DCR',
+        asset: 'DCR',
+        showInfo: true,
+        key: UniqueKey(),
+      ),
+      '101-wallet-detail',
+      sample: false,
+    );
+    await tap('Receive');
+    await snap('102-receive-address');
     await show(
       TransactionHistoryScreen(backend: backend, walletId: 42, asset: 'DCR'),
       '92-transactions',
     );
-    await tester.tap(find.byTooltip('Export transactions'));
+    await tester.tap(find.byTooltip('Filter'));
+    await tester.pumpAndSettle();
+    await press(find.text('Export transactions'));
     await snap('93-export');
     await show(const StakingPreview(), '94-staking');
     await tester.drag(find.byType(ListView), const Offset(0, -950));

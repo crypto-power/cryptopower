@@ -18,6 +18,7 @@ import (
 )
 
 type Service struct {
+	appLog        sessionLog
 	rateRevision  atomic.Uint64
 	dexReview     *dexReview
 	dexCancel     func()
@@ -107,6 +108,7 @@ type transactionInputInfo struct {
 	PreviousOutpoint string `json:"previousOutpoint"`
 	Amount           string `json:"amount"`
 	AccountNumber    int32  `json:"accountNumber"`
+	AccountName      string `json:"accountName,omitempty"`
 }
 
 type transactionOutputInfo struct {
@@ -116,16 +118,20 @@ type transactionOutputInfo struct {
 	Address       string `json:"address"`
 	Internal      bool   `json:"internal"`
 	AccountNumber int32  `json:"accountNumber"`
+	AccountName   string `json:"accountName,omitempty"`
 }
 
 type transactionDetailsInfo struct {
 	transactionInfo
-	Version  int32                   `json:"version"`
-	LockTime int32                   `json:"lockTime"`
-	Size     int                     `json:"size"`
-	FeeRate  int64                   `json:"feeRate"`
-	Inputs   []transactionInputInfo  `json:"inputs"`
-	Outputs  []transactionOutputInfo `json:"outputs"`
+	ExplorerURL           string                  `json:"explorerUrl,omitempty"`
+	BestHeight            int32                   `json:"bestHeight"`
+	RequiredConfirmations int32                   `json:"requiredConfirmations"`
+	Version               int32                   `json:"version"`
+	LockTime              int32                   `json:"lockTime"`
+	Size                  int                     `json:"size"`
+	FeeRate               int64                   `json:"feeRate"`
+	Inputs                []transactionInputInfo  `json:"inputs"`
+	Outputs               []transactionOutputInfo `json:"outputs"`
 }
 
 type accountInfo struct {
@@ -141,6 +147,7 @@ type accountInfo struct {
 	ExternalKeyCount        int32  `json:"externalKeyCount"`
 	InternalKeyCount        int32  `json:"internalKeyCount"`
 	ImportedKeyCount        int32  `json:"importedKeyCount"`
+	CanSend                 bool   `json:"canSend"`
 	CanSendReceive          bool   `json:"canSendReceive"`
 }
 
@@ -165,6 +172,7 @@ func summarizeAccount(wallet sharedwallet.Asset, account *sharedwallet.Account) 
 		ExternalKeyCount:        account.ExternalKeyCount,
 		InternalKeyCount:        account.InternalKeyCount,
 		ImportedKeyCount:        account.ImportedKeyCount,
+		CanSend:                 accountCanSpend(wallet, account.Number),
 		CanSendReceive:          accountCanSendReceive(wallet, account.Number),
 	}
 }
@@ -211,7 +219,8 @@ func NewService(rootDir, network string) (*Service, error) {
 	}
 
 	s := &Service{manager: manager, startupLocked: manager.VerifyStartupPassphrase("") != nil, activity: make(map[int]*activity)}
-	manager.ListenForRate(func() { s.rateRevision.Add(1) })
+	s.startSessionLog()
+	manager.ListenForRate(func() { s.rateRevision.Add(1); s.rateUpdated() })
 	return s, nil
 }
 
@@ -248,6 +257,16 @@ func (s *Service) Call(payload string) string {
 	switch req.Method {
 	case "status":
 		result, err = s.status()
+	case "recordLaunch":
+		// Store this independently of wallet creation. A user may dismiss the
+		// tutorial and return later to restore a wallet.
+		const key = "flutterOnboardingShown"
+		var seen bool
+		s.manager.ReadAppConfigValue(key, &seen)
+		if !seen {
+			s.manager.SaveAppConfigValue(key, true)
+		}
+		result = object{"firstLaunch": !seen && !s.manager.IsStartupSecuritySet() && len(s.manager.AllWallets()) == 0}
 	case "walletOverview":
 		result, err = s.walletOverview(req.Params)
 	case "setWalletAutoSync":
@@ -367,7 +386,10 @@ func (s *Service) accounts(params json.RawMessage) (map[string]any, error) {
 	for _, account := range accounts.Accounts {
 		result = append(result, summarizeAccount(wallet, account))
 	}
-	return map[string]any{"accounts": result, "reviewedSend": true, "network": s.manager.NetType()}, nil
+	return map[string]any{
+		"accounts": result, "reviewedSend": true, "network": s.manager.NetType(),
+		"synced": wallet.IsSynced(), "syncing": wallet.IsSyncing(), "rescanning": wallet.IsRescanning(),
+	}, nil
 }
 
 func (s *Service) createAccount(params json.RawMessage) (accountInfo, error) {
@@ -519,6 +541,9 @@ func (s *Service) receiveAddress(params json.RawMessage) (map[string]string, err
 	}
 	if input.AccountNumber == nil || *input.AccountNumber < 0 {
 		return nil, errors.New("account number is required")
+	}
+	if !accountCanSendReceive(wallet, *input.AccountNumber) {
+		return nil, errors.New("unavailable receiving account")
 	}
 	var address string
 	if input.Next {
@@ -690,8 +715,10 @@ func (s *Service) transactions(params json.RawMessage) (map[string]any, error) {
 		})
 	}
 	return map[string]any{
-		"transactions": items,
-		"hasMore":      int32(len(items)) == input.Limit,
+		"transactions":          items,
+		"bestHeight":            wallet.GetBestBlockHeight(),
+		"requiredConfirmations": wallet.RequiredConfirmations(),
+		"hasMore":               int32(len(items)) == input.Limit,
 	}, nil
 }
 
@@ -715,6 +742,20 @@ func (s *Service) transactionDetails(params json.RawMessage) (transactionDetails
 	if err != nil {
 		return transactionDetailsInfo{}, fmt.Errorf("get wallet transaction: %w", err)
 	}
+	// A transaction can use many outputs from the same account. Look up
+	// each name once and keep the account number when a name is unavailable.
+	names := make(map[int32]string)
+	accountName := func(number int32) string {
+		if number < 0 {
+			return ""
+		}
+		if name, ok := names[number]; ok {
+			return name
+		}
+		name, _ := wallet.AccountName(number)
+		names[number] = name
+		return name
+	}
 	inputs := make([]transactionInputInfo, 0, len(tx.Inputs))
 	for _, txInput := range tx.Inputs {
 		if txInput == nil {
@@ -724,6 +765,7 @@ func (s *Service) transactionDetails(params json.RawMessage) (transactionDetails
 			PreviousOutpoint: txInput.PreviousOutpoint,
 			Amount:           wallet.ToAmount(txInput.Amount).String(),
 			AccountNumber:    txInput.AccountNumber,
+			AccountName:      accountName(txInput.AccountNumber),
 		})
 	}
 	outputs := make([]transactionOutputInfo, 0, len(tx.Outputs))
@@ -738,6 +780,7 @@ func (s *Service) transactionDetails(params json.RawMessage) (transactionDetails
 			Address:       txOutput.Address,
 			Internal:      txOutput.Internal,
 			AccountNumber: txOutput.AccountNumber,
+			AccountName:   accountName(txOutput.AccountNumber),
 		})
 	}
 	return transactionDetailsInfo{
@@ -751,12 +794,15 @@ func (s *Service) transactionDetails(params json.RawMessage) (transactionDetails
 			Fee:         wallet.ToAmount(tx.Fee).String(),
 			Label:       tx.Label,
 		},
-		Version:  tx.Version,
-		LockTime: tx.LockTime,
-		Size:     tx.Size,
-		FeeRate:  tx.FeeRate,
-		Inputs:   inputs,
-		Outputs:  outputs,
+		ExplorerURL:           s.manager.BlockExplorerURLForTx(wallet.GetAssetType(), tx.Hash),
+		BestHeight:            wallet.GetBestBlockHeight(),
+		RequiredConfirmations: wallet.RequiredConfirmations(),
+		Version:               tx.Version,
+		LockTime:              tx.LockTime,
+		Size:                  tx.Size,
+		FeeRate:               tx.FeeRate,
+		Inputs:                inputs,
+		Outputs:               outputs,
 	}, nil
 }
 

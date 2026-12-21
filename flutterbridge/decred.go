@@ -4,11 +4,58 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"github.com/crypto-power/cryptopower/libwallet"
 	"github.com/crypto-power/cryptopower/libwallet/assets/dcr"
+	w "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
 	"github.com/crypto-power/cryptopower/libwallet/utils"
 	"strings"
 )
+
+// Progress describes balances in the two designated accounts. Unrelated
+// accounts count toward walletBalance only, as in Gio.
+func mixerBalances(accounts []*w.Account, mixed, unmixed int32) object {
+	var total, mixedAmount, unmixedAmount int64
+	rows := make([]object, 0, len(accounts))
+	for _, account := range accounts {
+		if account == nil || account.Balance == nil || account.Balance.Total == nil {
+			continue
+		}
+		amount := account.Balance.Total.ToInt()
+		total += amount
+		if account.Number < 0 || account.Number == 2147483647 {
+			continue
+		}
+		rows = append(rows, object{"name": account.Name, "number": account.Number})
+		switch account.Number {
+		case mixed:
+			mixedAmount = amount
+		case unmixed:
+			unmixedAmount = amount
+		}
+	}
+	var progress float64
+	if sum := mixedAmount + unmixedAmount; sum > 0 {
+		progress = float64(mixedAmount) / float64(sum)
+	}
+	return object{
+		"walletBalance": dcr.Amount(total).String(), "mixedBalance": dcr.Amount(mixedAmount).String(),
+		"unmixedBalance": dcr.Amount(unmixedAmount).String(), "progress": progress, "accounts": rows,
+	}
+}
+
+// Changing the mixed account also changes which funds can be spent. Require
+// a fresh, explicit choice and never swap the existing privacy roles.
+func validateMixerChange(p featureParams, mixed, unmixed int32) error {
+	if p.Choice != "reassign" || p.Name != "" || p.Value != fmt.Sprintf("%d/%d", mixed, unmixed) {
+		return errors.New("refresh the mixer accounts and review the change")
+	}
+	if p.Account == nil || p.Other == nil || *p.Account <= 0 || *p.Other <= 0 || *p.Account == 2147483647 || *p.Other == 2147483647 ||
+		*p.Account == *p.Other || *p.Account == unmixed || *p.Other == mixed || (*p.Account == mixed && *p.Other == unmixed) {
+		return errors.New("select distinct dedicated accounts without reversing the existing roles")
+	}
+	return nil
+}
 
 func (s *Service) decred(method string, p featureParams) (any, error) {
 	asset, err := s.getLoadedWallet(p.WalletID)
@@ -21,7 +68,26 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 	}
 	m := s.manager
 	if method == "mixer" {
-		return object{"configured": a.AccountMixerConfigIsSet(), "active": a.IsAccountMixerActive(), "mixed": a.MixedAccountNumber(), "unmixed": a.UnmixedAccountNumber()}, nil
+		accounts, err := a.GetAccountsRaw()
+		if err != nil {
+			return nil, err
+		}
+		mixed, unmixed := a.MixedAccountNumber(), a.UnmixedAccountNumber()
+		result := mixerBalances(accounts.Accounts, mixed, unmixed)
+		configured, active := a.AccountMixerConfigIsSet(), a.IsAccountMixerActive()
+		synced := a.IsSynced() && !a.IsRescanning()
+		result["mixed"], result["unmixed"] = mixed, unmixed
+		result["configured"], result["active"], result["synced"] = configured, active, synced
+		result["watchOnly"] = a.IsWatchingOnlyWallet()
+		result["canReassign"] = configured && !active && !a.IsAutoTicketsPurchaseActive() && !a.IsRescanning() && !a.IsWatchingOnlyWallet()
+		if configured && !active && synced && unmixed >= 0 {
+			ready, e := a.ReadyToMix(a.GetWalletID())
+			if e != nil {
+				return nil, e
+			}
+			result["ready"] = ready
+		}
+		return result, nil
 	}
 	if method == "staking" {
 		overview, err := a.StakingOverview()
@@ -43,14 +109,36 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 		}
 		return result, nil
 	}
+	if method == "proposalDescription" {
+		if m.IsPrivacyModeOn() || !m.IsHTTPAPIPrivacyModeOff(utils.GovernanceHTTPAPI) || m.Politeia == nil {
+			return nil, errors.New("enable Governance API in settings")
+		}
+		item, err := m.Politeia.GetProposalRaw(p.Token)
+		if err != nil || item == nil || p.Token == "" {
+			return nil, errors.New("proposal unavailable")
+		}
+		if item.IndexFile != "" && item.IndexFileVersion == item.Version {
+			return object{"body": item.IndexFile}, nil
+		}
+		return s.start(func(ctx context.Context) (any, error) {
+			body, err := m.Politeia.FetchProposalDescription(item.Token)
+			if err != nil {
+				return nil, err
+			}
+			return object{"body": body}, ctx.Err()
+		})
+	}
 	if method == "governance" {
+		if m.Politeia == nil {
+			return nil, errors.New("proposal service unavailable")
+		}
 		proposals, err := m.Politeia.GetProposalsRaw(libwallet.ProposalCategoryAll, 0, 100, true, p.Name)
 		if err != nil {
 			return nil, err
 		}
 		rows := []object{}
 		for _, q := range proposals {
-			rows = append(rows, object{"token": q.Token, "name": q.Name, "author": q.Username, "category": q.Category, "active": q.Category == libwallet.ProposalCategoryActive})
+			rows = append(rows, proposalRow(libwallet.Proposal{Proposal: q}))
 		}
 		agendas, err := m.AllVoteAgendas(true)
 		if err != nil {
@@ -78,7 +166,7 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 		return object{"proposals": rows, "agendas": agendas, "choices": choices, "keys": keys}, nil
 	}
 	gate := func(k utils.HTTPAPIType) error {
-		if !m.IsHTTPAPIPrivacyModeOff(k) {
+		if m.IsPrivacyModeOn() || !m.IsHTTPAPIPrivacyModeOff(k) {
 			return errors.New("enable this service in Network Privacy settings")
 		}
 		return nil
@@ -125,16 +213,35 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 		return err == nil
 	}
 	if method == "mixerSetup" {
-		if a.AccountMixerConfigIsSet() || a.IsAccountMixerActive() {
-			return nil, errors.New("mixer already configured")
+		if a.IsAccountMixerActive() || a.IsAutoTicketsPurchaseActive() || a.IsRescanning() {
+			return nil, errors.New("finish mixing, ticket buying and rescanning before changing accounts")
+		}
+		configured := a.AccountMixerConfigIsSet()
+		if configured {
+			if err := validateMixerChange(p, a.MixedAccountNumber(), a.UnmixedAccountNumber()); err != nil {
+				return nil, err
+			}
+		} else if p.Choice != "" {
+			return nil, errors.New("set up the mixer first")
 		}
 		if p.Name == "automatic" {
-			return nil, a.CreateMixerAccounts("Mixed", "Unmixed", p.Passphrase)
+			err = a.CreateMixerAccounts("Mixed", "Unmixed", p.Passphrase)
+		} else {
+			if !validAccount(p.Account) || !validAccount(p.Other) || *p.Account == *p.Other || *p.Account == 0 || *p.Other == 0 {
+				return nil, errors.New("select two different dedicated accounts")
+			}
+			err = a.SetAccountMixerConfig(*p.Account, *p.Other, p.Passphrase)
 		}
-		if !validAccount(p.Account) || !validAccount(p.Other) || *p.Account == *p.Other {
-			return nil, errors.New("select two different accounts")
+		if err != nil {
+			return nil, err
 		}
-		return nil, a.SetAccountMixerConfig(*p.Account, *p.Other, p.Passphrase)
+		if s.draft != nil && s.draft.plan.WalletID != nil && *s.draft.plan.WalletID == a.GetWalletID() {
+			s.draft = nil
+		}
+		if s.quote != nil && (s.quote.order.SourceWalletID == a.GetWalletID() || s.quote.order.DestinationWalletID == a.GetWalletID()) {
+			s.quote = nil
+		}
+		return object{}, nil
 	}
 	if !a.IsSynced() {
 		return nil, errors.New("sync the wallet first")

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crypto-power/cryptopower/libwallet"
 	swap "github.com/crypto-power/cryptopower/libwallet/instantswap"
 	"github.com/crypto-power/cryptopower/libwallet/utils"
 	api "github.com/crypto-power/instantswap/instantswap"
@@ -25,11 +26,18 @@ type exchangeRequest struct {
 	Account, DestinationAccount *int32
 	Server, Amount, UUID        string
 	Quote                       uint64
+	Offset                      int32
 }
 
 // The stored order contains provider credentials. Never marshal it to Flutter.
+func orderServer(o *swap.Order) swap.Server {
+	if o.ExchangeServer.Server != "" {
+		return o.ExchangeServer.Server
+	}
+	return o.Server
+}
 func orderView(o *swap.Order) object {
-	return object{"id": o.UUID, "completed": o.Status == api.OrderStatusCompleted, "status": o.Status.String(), "server": o.ExchangeServer.Server, "from": o.FromCurrency, "to": o.ToCurrency, "amount": o.InvoicedAmount, "receive": o.ReceiveAmount, "address": o.DepositAddress, "destination": o.DestinationAddress, "refund": o.RefundAddress, "txid": o.TxID, "extraID": o.ExtraID, "expiry": o.ExpiryTime}
+	return object{"id": o.UUID, "completed": o.Status == api.OrderStatusCompleted, "status": o.Status.String(), "server": orderServer(o), "created": o.CreatedAt, "rate": o.ExchangeRate, "fee": o.ChargedFee, "confirmations": o.Confirmations, "ordered": o.OrderedAmount, "from": o.FromCurrency, "to": o.ToCurrency, "amount": o.InvoicedAmount, "receive": o.ReceiveAmount, "address": o.DepositAddress, "destination": o.DestinationAddress, "refund": o.RefundAddress, "txid": o.TxID, "extraID": o.ExtraID, "expiry": o.ExpiryTime}
 }
 func networkFor(symbol string, currencies []api.Currency) (string, error) {
 	for _, c := range currencies {
@@ -57,7 +65,10 @@ func (s *Service) exchange(req request) (any, error) {
 	}
 	servers := m.InstantSwap.ExchangeServers()
 	if req.Method == "exchangeHistory" {
-		orders, err := m.InstantSwap.GetOrdersRaw(0, 100, true, "", "")
+		if p.Offset < 0 {
+			return nil, errors.New("invalid order offset")
+		}
+		orders, err := m.InstantSwap.GetOrdersRaw(p.Offset, 101, true, "", "")
 		if err != nil {
 			return nil, err
 		}
@@ -67,13 +78,21 @@ func (s *Service) exchange(req request) (any, error) {
 		}
 		sort.Strings(names)
 		rows := []object{}
-		for _, order := range orders {
+		for _, order := range orders[:min(100, len(orders))] {
 			rows = append(rows, orderView(order))
 		}
-		return object{"servers": names, "orders": rows, "enabled": m.IsHTTPAPIPrivacyModeOff(utils.ExchangeHTTPAPI) && m.NetType() == utils.Mainnet}, nil
+		return object{"servers": names, "orders": rows, "hasMore": len(orders) > 100, "lastSynced": m.InstantSwap.GetLastSyncedTimeStamp(), "enabled": m.IsHTTPAPIPrivacyModeOff(utils.ExchangeHTTPAPI) && m.NetType() == utils.Mainnet}, nil
 	}
 	if m.NetType() != utils.Mainnet || !m.IsHTTPAPIPrivacyModeOff(utils.ExchangeHTTPAPI) {
 		return nil, errors.New("exchange requires mainnet and Exchange API permission")
+	}
+	if req.Method == "exchangeSync" {
+		return s.start(func(ctx context.Context) (any, error) {
+			if err := m.InstantSwap.SyncContext(ctx); err != nil {
+				return nil, err
+			}
+			return object{"lastSynced": m.InstantSwap.GetLastSyncedTimeStamp()}, nil
+		})
 	}
 	if req.Method == "exchangeCreate" {
 		q := s.quote
@@ -106,7 +125,7 @@ func (s *Service) exchange(req request) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		p.Server = string(o.ExchangeServer.Server)
+		p.Server = string(orderServer(o))
 	}
 	var provider swap.ExchangeServer
 	for _, server := range servers {
@@ -131,7 +150,9 @@ func (s *Service) exchange(req request) (any, error) {
 			return orderView(o), nil
 		})
 	}
-	s.quote = nil
+	if req.Method == "exchangeQuote" {
+		s.quote = nil
+	}
 	src, e := s.getLoadedWallet(p.WalletID)
 	if e != nil {
 		return nil, e
@@ -140,29 +161,21 @@ func (s *Service) exchange(req request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if src.GetAssetType() == dst.GetAssetType() || src.IsWatchingOnlyWallet() || p.Account == nil || p.DestinationAccount == nil || !accountCanSendReceive(src, *p.Account) || !accountCanSendReceive(dst, *p.DestinationAccount) {
+	if src.GetAssetType() == dst.GetAssetType() || src.IsWatchingOnlyWallet() || p.Account == nil || p.DestinationAccount == nil || !accountCanSendReceive(src, *p.Account) || !accountCanSpend(src, *p.Account) || !accountCanSendReceive(dst, *p.DestinationAccount) {
 		return nil, errors.New("select eligible accounts on two different chains")
 	}
-	amount, e := parseCoinAmount(p.Amount)
-	if e != nil {
-		return nil, e
-	}
-	coins := float64(amount) / 1e8
-	if math.Round(coins*1e8) != float64(amount) || amount > 1<<53 {
-		return nil, errors.New("amount cannot be represented accurately")
-	}
-	refund, e := src.CurrentAddress(*p.Account)
-	if e != nil {
-		return nil, e
-	}
-	destination, e := dst.CurrentAddress(*p.DestinationAccount)
-	if e != nil {
-		return nil, e
-	}
-	if !src.IsAddressValid(refund) || !dst.IsAddressValid(destination) {
-		return nil, errors.New("invalid wallet address")
-	}
 	from, to := src.GetAssetType().String(), dst.GetAssetType().String()
+	coins := libwallet.DefaultRateRequestAmt(from)
+	if req.Method == "exchangeQuote" {
+		amount, e := parseCoinAmount(p.Amount)
+		if e != nil {
+			return nil, e
+		}
+		coins = float64(amount) / 1e8
+		if math.Round(coins*1e8) != float64(amount) || amount > 1<<53 {
+			return nil, errors.New("amount cannot be represented accurately")
+		}
+	}
 	return s.start(func(ctx context.Context) (any, error) {
 		currencies, e := service.GetCurrencies()
 		if e != nil {
@@ -183,10 +196,31 @@ func (s *Service) exchange(req request) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		if r == nil || r.ExchangeRate <= 0 || coins < r.Min || (r.Max > 0 && coins > r.Max) {
+		if r == nil || r.ExchangeRate <= 0 || math.IsInf(r.ExchangeRate, 0) || math.IsNaN(r.ExchangeRate) {
+			return nil, errors.New("no exchange rate available")
+		}
+		if req.Method == "exchangeRate" {
+			return object{"from": from, "to": to, "rate": r.ExchangeRate, "min": r.Min, "max": r.Max}, nil
+		}
+		if coins < r.Min || (r.Max > 0 && coins > r.Max) || r.EstimatedAmount <= 0 || math.IsNaN(r.EstimatedAmount) || math.IsInf(r.EstimatedAmount, 0) {
 			return nil, errors.New("amount outside provider limits or no rate available")
 		}
-		s.quote = &quote{s.sequence, time.Now().Add(time.Minute), swap.Order{ExchangeServer: provider, SourceWalletID: *p.WalletID, SourceAccountNumber: *p.Account, DestinationWalletID: *p.DestinationID, DestinationAccountNumber: *p.DestinationAccount, InvoicedAmount: coins, FromCurrency: from, ToCurrency: to, FromNetwork: a, ToNetwork: b, Provider: r.Provider, Signature: r.Signature, RefundAddress: refund, DestinationAddress: destination}}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// Do not derive or share addresses during price discovery.
+		refund, e := src.CurrentAddress(*p.Account)
+		if e != nil {
+			return nil, e
+		}
+		destination, e := dst.CurrentAddress(*p.DestinationAccount)
+		if e != nil {
+			return nil, e
+		}
+		if !src.IsAddressValid(refund) || !dst.IsAddressValid(destination) {
+			return nil, errors.New("invalid wallet address")
+		}
+		s.quote = &quote{s.sequence, time.Now().Add(time.Minute), swap.Order{Server: provider.Server, ExchangeServer: provider, SourceWalletID: *p.WalletID, SourceAccountNumber: *p.Account, DestinationWalletID: *p.DestinationID, DestinationAccountNumber: *p.DestinationAccount, InvoicedAmount: coins, FromCurrency: from, ToCurrency: to, FromNetwork: a, ToNetwork: b, Provider: r.Provider, Signature: r.Signature, RefundAddress: refund, DestinationAddress: destination}}
 		return object{"quote": s.sequence, "rate": r.ExchangeRate, "receive": r.EstimatedAmount, "refund": refund, "destination": destination, "amount": p.Amount, "from": from, "to": to, "server": p.Server}, nil
 	})
 }
