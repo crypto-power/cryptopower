@@ -82,7 +82,7 @@ class FeatureIntro extends StatelessWidget {
           style: TextStyle(
             fontSize: fillHeight ? 14 : 16,
             fontWeight: FontWeight.normal,
-            height: fillHeight ? 17.5 / 14 : 19 / 16,
+            height: fillHeight ? 18 / 14 : 19 / 16,
             letterSpacing: fillHeight ? .08 : -.04,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),

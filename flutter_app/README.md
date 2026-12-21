@@ -117,3 +117,24 @@ The debug identifier is for local tests only. Before submission verify both
 the entitlements and the identifier on the signed archive. Test a clean
 install and an upgrade, plus interruption during sync, app resume, offline
 startup, recovery after network loss and an interrupted provider request.
+
+### Verify candidate upgrades before installation
+
+Run these read-only checks on two signed builds of the same app. The first
+argument is the existing build and the second is the proposed update. For
+Android, put the Android SDK build-tools directory on PATH. Use the installed
+base APK and a candidate signed with the delivery certificate. When Google
+Play manages signing, an upload-key APK may have a different certificate.
+Use an internal Play track for final verification. For iOS, run on macOS with
+the signed .app bundles from both archives.
+
+```sh
+python3 tool/check_upgrade.py previous.apk candidate.apk
+python3 tool/check_upgrade.py previous.app candidate.app
+```
+
+The checks compare package or bundle IDs and version ordering. They also
+compare exact APK signer certificates or the signed iOS application identifier.
+They cannot verify store eligibility, signer rotation, the selected network,
+data retention or wallet recovery. Confirm those separately on a disposable
+installation. Never use the debug Testnet build to replace a shipping wallet.
