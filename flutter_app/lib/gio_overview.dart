@@ -70,6 +70,9 @@ class MarketOverview extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(right: 12),
                       child: Card(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
                         child: SizedBox(
                           width: 150,
                           child: Padding(
@@ -118,7 +121,7 @@ class MarketOverview extends StatelessWidget {
                                   ),
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
-                                      vertical: 4,
+                                      vertical: 3,
                                       horizontal: 12,
                                     ),
                                     child: Text(

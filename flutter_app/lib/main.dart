@@ -240,13 +240,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             final gap = short
                 ? 20.0
                 : mobile
-                ? 66.0
+                ? 65.0
                 : 24.0;
             final imageHeight = short ? 125.0 : 172.0;
             final pageHeight =
                 imageHeight +
                 gap +
-                14 +
+                15 +
                 (mobile ? 60 : 80) * scale +
                 (box.maxWidth < 370 || scale > 1 ? 48 * scale : 0);
             final next = FilledButton(
@@ -257,6 +257,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 textStyle: const TextStyle(
                   fontFamily: 'Source Sans 3',
                   fontSize: 16,
+                  fontWeight: FontWeight.normal,
                 ),
               ),
               onPressed: _next,
@@ -284,7 +285,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                 children: [
                                   Image.asset(
                                     page.asset,
-                                    width: 278,
+                                    width: 282,
                                     height: imageHeight,
                                     fit: BoxFit.fill,
                                   ),
@@ -303,14 +304,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                               letterSpacing: 0,
                                             ),
                                           ),
-                                          const SizedBox(height: 14),
+                                          const SizedBox(height: 15),
                                           Text(
                                             page.subtitle,
                                             textAlign: TextAlign.center,
                                             style: TextStyle(
                                               fontSize: mobile ? 14 : 16,
                                               height: 1.28,
-                                              color: colors.onSurfaceVariant,
+                                              color: colors.onSurface,
                                               letterSpacing: 0,
                                             ),
                                           ),
@@ -323,7 +324,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                             },
                           ),
                         ),
-                        const SizedBox(height: 24),
+                        const SizedBox(height: 22),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -347,7 +348,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           height: short
                               ? 24
                               : mobile
-                              ? 97
+                              ? 99
                               : 35,
                         ),
                         ConstrainedBox(
@@ -361,6 +362,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                       MainAxisAlignment.spaceBetween,
                                   children: [
                                     TextButton(
+                                      style: TextButton.styleFrom(
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                        textStyle: const TextStyle(
+                                          fontFamily: 'Source Sans 3',
+                                          fontWeight: FontWeight.normal,
+                                          fontSize: 16,
+                                        ),
+                                      ),
                                       onPressed: _skip,
                                       child: const GioLabel('Skip'),
                                     ),
@@ -468,6 +478,13 @@ class _SetupTypeScreenState extends State<SetupTypeScreen> {
                               width: double.infinity,
                               height: 45,
                               child: FilledButton(
+                                style: FilledButton.styleFrom(
+                                  textStyle: const TextStyle(
+                                    fontFamily: 'Source Sans 3',
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.normal,
+                                  ),
+                                ),
                                 onPressed: _continue,
                                 child: const GioLabel('Next'),
                               ),
@@ -596,7 +613,7 @@ class _SetupChoice extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: 7),
             Text(
               translate(context, description),
               textAlign: TextAlign.center,
@@ -2303,10 +2320,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                               ? null
                               : _refreshMarket,
                         ),
-                      _ProposalFeed(
-                        _proposals,
-                        () => setState(() => _section = Section.governance),
-                      ),
+                      if (_proposals.isNotEmpty)
+                        _ProposalFeed(
+                          _proposals,
+                          () => setState(() => _section = Section.governance),
+                        ),
                       const SizedBox(height: 16),
                       Card(
                         child: ListTile(
@@ -2924,36 +2942,34 @@ class _DashboardAction extends StatelessWidget {
 }
 
 class _GoStatusLine extends StatelessWidget {
-  const _GoStatusLine({required this.label, required this.value});
+  const _GoStatusLine({
+    required this.label,
+    required this.value,
+    this.heading = false,
+  });
 
   final String label;
   final String value;
+  final bool heading;
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    const style = TextStyle(fontSize: 14, height: 20 / 14, letterSpacing: 0);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: OverflowBar(
+        alignment: MainAxisAlignment.spaceBetween,
+        spacing: 6,
+        overflowAlignment: OverflowBarAlignment.end,
         children: [
-          Expanded(
-            child: Text(
-              label,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontSize: 13,
-              ),
+          Text(
+            label,
+            style: style.copyWith(
+              color: heading ? colors.onSurface : colors.onSurfaceVariant,
             ),
           ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.end,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13),
-            ),
-          ),
+          Text(value, textAlign: TextAlign.end, style: style),
         ],
       ),
     );
