@@ -8,6 +8,7 @@ import 'fake_wallet_backend.dart';
 class _LaunchBackend extends FakeWalletBackend {
   bool startupLocked = false;
   bool blocked = false;
+  bool browseOnly = false, fetched = false;
   int initializations = 0;
   final preferences = <String, Object?>{};
 
@@ -27,23 +28,31 @@ class _LaunchBackend extends FakeWalletBackend {
       case 'settings':
         calls.add(method);
         return {'privacy': blocked, 'Governance API(s)': true};
+      case 'governanceSync':
+        calls.add(method);
+        expect(params["choice"], "public");
+        fetched = true;
+        return {};
       case 'governance':
         calls.add(method);
         return {
+          'browseOnly': browseOnly,
           'proposals': <Map<String, dynamic>>[
-            {
-              'token': 'test-token',
-              'name': 'Local proposal',
-              'author': 'Author',
-              'version': '1',
-              'yes': 12,
-              'no': 5,
-              'pass': 60,
-              'quorum': 20,
-              'status': 'Approved',
-              'published': 1700000000,
-              'timestamp': 1700000000,
-            },
+            if (!browseOnly || fetched)
+              {
+                'token': 'test-token',
+                'readOnly': browseOnly,
+                'name': 'Local proposal',
+                'author': 'Author',
+                'version': '1',
+                'yes': 12,
+                'no': 5,
+                'pass': 60,
+                'quorum': 20,
+                'status': 'Approved',
+                'published': 1700000000,
+                'timestamp': 1700000000,
+              },
           ],
         };
       case 'proposalDescription':
@@ -190,6 +199,32 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('Testnet public browsing is explicit and read only', (
+    tester,
+  ) async {
+    phone(tester, width: 320);
+    final backend = _LaunchBackend()..browseOnly = true;
+    await tester.pumpWidget(
+      CryptopowerApp(
+        backend: backend,
+        home: WalletHomeScreen(
+          backend: backend,
+          walletId: 42,
+          name: 'Primary',
+          asset: 'DCR',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, 'Governance');
+    expect(backend.calls, isNot(contains('governanceSync')));
+    await tap(tester, 'Browse Mainnet proposals');
+    await tap(tester, 'Local proposal');
+    expect(find.text('Review eligible tickets'), findsNothing);
+    expect(find.text('Total votes'), findsNothing);
+    expect(find.text('View on Politeia'), findsOneWidget);
+  });
 
   for (final blocked in [true, false]) {
     testWidgets(

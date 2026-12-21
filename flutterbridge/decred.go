@@ -9,6 +9,7 @@ import (
 	"github.com/crypto-power/cryptopower/libwallet/assets/dcr"
 	w "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
 	"github.com/crypto-power/cryptopower/libwallet/utils"
+	"sort"
 	"strings"
 )
 
@@ -125,11 +126,12 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 		}
 		vsps := []object{}
 		for _, v := range a.KnownVSPs() {
-			if v != nil && v.VspInfoResponse != nil {
+			if m.IsHTTPAPIPrivacyModeOff(utils.VspAPI) && v != nil && v.VspInfoResponse != nil && !v.VspClosed {
 				vsps = append(vsps, object{"host": v.Host, "fee": v.FeePercentage})
 			}
 		}
-		result := object{"summary": overview, "vsps": vsps, "auto": a.IsAutoTicketsPurchaseActive(), "synced": a.IsSynced()}
+		sort.Slice(vsps, func(i, j int) bool { return vsps[i]["host"].(string) < vsps[j]["host"].(string) })
+		result := object{"summary": overview, "vspEnabled": m.IsHTTPAPIPrivacyModeOff(utils.VspAPI), "mixerConfigured": a.AccountMixerConfigIsSet(), "watchOnly": a.IsWatchingOnlyWallet(), "vsps": vsps, "auto": a.IsAutoTicketsPurchaseActive(), "synced": a.IsSynced()}
 		if a.IsSynced() {
 			if price, e := a.TicketPrice(); e == nil {
 				result["price"] = price.TicketPrice
@@ -142,6 +144,9 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 		if m.IsPrivacyModeOn() || !m.IsHTTPAPIPrivacyModeOff(utils.GovernanceHTTPAPI) || m.Politeia == nil {
 			return nil, errors.New("enable Governance API in settings")
 		}
+		if m.NetType() == utils.Testnet {
+			return s.browseDescription(p.Token)
+		}
 		item, err := m.Politeia.GetProposalRaw(p.Token)
 		if err != nil || item == nil || p.Token == "" {
 			return nil, errors.New("proposal unavailable")
@@ -149,7 +154,7 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 		if item.IndexFile != "" && item.IndexFileVersion == item.Version {
 			return object{"body": item.IndexFile}, nil
 		}
-		return s.start(func(ctx context.Context) (any, error) {
+		return s.launch("description", func(ctx context.Context) (any, error) {
 			body, err := m.Politeia.FetchProposalDescription(item.Token)
 			if err != nil {
 				return nil, err
@@ -192,7 +197,13 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 			}
 			keys = append(keys, object{"key": id, "policy": policy})
 		}
-		return object{"proposals": rows, "agendas": agendas, "choices": choices, "keys": keys}, nil
+		if m.NetType() == utils.Testnet {
+			rows = []object{}
+			if feed := s.publicFeed.Load(); feed != nil && m.IsHTTPAPIPrivacyModeOff(utils.GovernanceHTTPAPI) {
+				rows = *feed
+			}
+		}
+		return object{"browseOnly": m.NetType() == utils.Testnet, "proposals": rows, "agendas": agendas, "choices": choices, "keys": keys}, nil
 	}
 	gate := func(k utils.HTTPAPIType) error {
 		if m.IsPrivacyModeOn() || !m.IsHTTPAPIPrivacyModeOff(k) {
@@ -205,7 +216,19 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 		if err := gate(utils.GovernanceHTTPAPI); err != nil {
 			return nil, err
 		}
-		return s.start(func(ctx context.Context) (any, error) {
+		if m.NetType() == utils.Testnet && p.Choice == "public" {
+			return s.launch("governance", s.browseProposals)
+		}
+		if m.NetType() != utils.Testnet && m.NetType() != utils.Mainnet {
+			return nil, errors.New("governance unavailable on this network")
+		}
+		return s.launch("governance", func(ctx context.Context) (any, error) {
+			if m.NetType() == utils.Testnet {
+				if err := m.ConsensusAgenda.Sync(ctx); err != nil {
+					return nil, errors.New("Testnet agenda status unavailable. Showing local consensus changes.")
+				}
+				return object{}, nil
+			}
 			var failures []error
 			if err := m.Politeia.SyncOnce(ctx); err != nil {
 				failures = append(failures, errors.New("proposal service unavailable"))
@@ -222,7 +245,7 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 		if err := gate(utils.VspAPI); err != nil {
 			return nil, err
 		}
-		return s.start(func(ctx context.Context) (any, error) { a.ReloadVSPList(ctx); return nil, ctx.Err() })
+		return s.launch("vsp", func(ctx context.Context) (any, error) { return nil, a.RefreshProviders(ctx) })
 	case "stopBuyer":
 		return nil, a.StopAutoTicketsPurchase()
 	case "mixerStop":
@@ -291,6 +314,9 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 	case "autoBuyer", "purchase":
 		if err := gate(utils.VspAPI); err != nil {
 			return nil, err
+		}
+		if !a.AccountMixerConfigIsSet() {
+			return nil, errors.New("set up mixed and unmixed accounts before buying tickets")
 		}
 		if !validAccount(p.Account) || a.IsAutoTicketsPurchaseActive() {
 			return nil, errors.New("check the account and ticket buyer status")
@@ -374,6 +400,9 @@ func (s *Service) decred(method string, p featureParams) (any, error) {
 			}
 		}
 	case "proposalDetails", "proposalVote":
+		if m.NetType() != utils.Mainnet {
+			return nil, errors.New("public proposals are read only on this network")
+		}
 		if strings.TrimSpace(p.Token) == "" {
 			return nil, errors.New("missing proposal")
 		}

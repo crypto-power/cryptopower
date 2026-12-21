@@ -1617,6 +1617,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
   Map<String, ({String price, String change})> rates = {};
   String _tab = 'Info';
   bool _hidden = false, _refreshingMarket = false;
+  bool? _marketEnabled;
+  bool _marketLoading = false;
+  int _settingsRevision = 0;
   late bool _details = widget.showInfo;
   String? _asset;
   int? _cardId;
@@ -1638,6 +1641,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
     final quotes = data['quotes'] as Map? ?? {};
     setState(() {
       _updated = data['updated'] as int? ?? 0;
+      _marketEnabled = data['privacy'] == true
+          ? null
+          : data['marketEnabled'] as bool?;
+      _marketLoading = data['marketRefreshing'] == true;
       _wallets = (data['wallets'] as List? ?? []).cast<Map<String, dynamic>>();
       _proposals = (data['proposals'] as List? ?? [])
           .whereType<Map<String, dynamic>>()
@@ -2507,6 +2514,41 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                           ),
                           label: const Text('Open wallet'),
                         ),
+                      if (quotes.isEmpty && _marketEnabled != null)
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.show_chart),
+                            title: const Text('Market Overview'),
+                            subtitle: Text(
+                              !_marketEnabled!
+                                  ? 'Choose a price source in Settings.'
+                                  : _marketLoading || _refreshingMarket
+                                  ? 'Fetching prices…'
+                                  : 'Prices are temporarily unavailable.',
+                            ),
+                            trailing: IconButton(
+                              tooltip: _marketEnabled!
+                                  ? 'Retry prices'
+                                  : 'Price settings',
+                              icon: Icon(
+                                _marketEnabled!
+                                    ? Icons.refresh
+                                    : Icons.chevron_right,
+                              ),
+                              onPressed: !_marketEnabled!
+                                  ? () async {
+                                      await openPage(
+                                        context,
+                                        AppSettings(backend: widget.backend),
+                                      );
+                                      if (mounted) await _refresh();
+                                    }
+                                  : _marketLoading || _refreshingMarket
+                                  ? null
+                                  : _refreshMarket,
+                            ),
+                          ),
+                        ),
                       if (quotes.isNotEmpty)
                         MarketOverview(
                           quotes: quotes,
@@ -2754,7 +2796,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
               actions: actions,
               settings: () async {
                 await openPage(context, AppSettings(backend: widget.backend));
-                if (mounted) await _refresh();
+                if (mounted) {
+                  setState(() => _settingsRevision++);
+                  await _refresh();
+                }
               },
               body: switch (_section) {
                 Section.overview => dashboard,
@@ -2778,7 +2823,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                       : Trade(backend: widget.backend, estimates: estimates),
                 Section.governance =>
                   preview == null && dcrWallets.isNotEmpty
-                      ? _LiveGovernance(widget.backend, dcrWallets)
+                      ? KeyedSubtree(
+                          key: ValueKey(_settingsRevision),
+                          child: _LiveGovernance(widget.backend, dcrWallets),
+                        )
                       : Governance(
                           walletId: dcr && opened ? widget.walletId : null,
                           backend: widget.backend,

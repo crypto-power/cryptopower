@@ -669,6 +669,54 @@ class _SendScreenState extends _TransferState<SendScreen>
     return null;
   }
 
+  bool _checkingRate = false;
+  Future<void> _suggestRate() async {
+    final id = _walletId, asset = _asset;
+    setState(() => _checkingRate = true);
+    try {
+      final result = await widget.backend.perform('feeRates', {'name': asset});
+      if (!mounted ||
+          id != _walletId ||
+          asset != _asset ||
+          _busy ||
+          result['asset'] != asset) {
+        return;
+      }
+      final rate = result['rate'] as int;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Suggested fee rate'),
+          content: Text(
+            '$rate $_rateUnit · ${result["network"]}\n${asset == "BTC" ? "Blockstream · Target of 6 blocks" : "Litecoin Space · One-hour estimate"}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Use rate'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true && mounted && id == _walletId && !_busy) {
+        _feeRateController.text = rate.toString();
+        _rateChanged();
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _checkingRate = false);
+    }
+  }
+
   void _rateChanged() {
     setState(() {
       draft = null;
@@ -1471,7 +1519,15 @@ class _SendScreenState extends _TransferState<SendScreen>
                           ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: _busy || _checkingRate ? null : _suggestRate,
+                    child: Text(
+                      _checkingRate ? 'Checking…' : 'Check suggested rate',
+                    ),
+                  ),
+                ),
               ],
               TextField(
                 controller: _labelController,

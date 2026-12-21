@@ -21,6 +21,9 @@ func (s *Service) dashboard() object {
 	}
 	quotes := object{}
 	out := object{"wallets": wallets, "quotes": quotes}
+	out["marketEnabled"] = m.ExchangeRateFetchingEnabled()
+	out["marketRefreshing"] = m.RateSource.Refreshing()
+	out["privacy"] = m.IsPrivacyModeOn()
 	if m.ExchangeRateFetchingEnabled() {
 		for asset, market := range values.AssetExchangeMarketValue {
 			if t := m.RateSource.GetTicker(market, true); t != nil && t.LastTradePrice > 0 {
@@ -31,7 +34,7 @@ func (s *Service) dashboard() object {
 			out["updated"] = updated.Unix()
 		}
 	}
-	if !m.IsPrivacyModeOn() && m.IsHTTPAPIPrivacyModeOff(utils.GovernanceHTTPAPI) && m.Politeia != nil {
+	if !m.IsPrivacyModeOn() && m.IsHTTPAPIPrivacyModeOff(utils.GovernanceHTTPAPI) && m.Politeia != nil && m.NetType() == utils.Mainnet {
 		rows := []object{}
 		proposals, err := m.Politeia.GetProposalsRaw(libwallet.ProposalCategoryAll, 0, 3, true, "")
 		if err == nil {

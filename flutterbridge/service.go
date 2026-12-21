@@ -30,6 +30,8 @@ type Service struct {
 	startupLocked bool
 	activity      map[int]*activity
 	job           *operation
+	operations    map[uint64]*operation
+	publicFeed    atomic.Pointer[[]object]
 	sequence      uint64
 	draft         *sendDraft
 	quote         *quote
@@ -257,9 +259,22 @@ func (s *Service) Call(payload string) string {
 	if s.startupLocked && req.Method != "status" && req.Method != "openWallets" && req.Method != "close" {
 		return encodeResponse(response{ID: req.ID, Error: "startup password required"})
 	}
+	s.reapOperations()
+	if req.Method == "deleteWallet" {
+		for _, op := range s.operations {
+			if op.service == "vsp" && !op.finished() {
+				return encodeResponse(response{ID: req.ID, Error: "wait for the VSP refresh to finish"})
+			}
+		}
+	}
 	if s.job != nil {
 		switch req.Method {
-		case "operation", "cancelOperation", "close", "walletActivity", "status", "applicationLog", "walletLog":
+		case "settings", "rates", "operation", "cancelOperation", "close", "walletActivity", "status", "applicationLog", "walletLog":
+		case "setPreference":
+			var p featureParams
+			if json.Unmarshal(req.Params, &p) != nil || p.Name == "startup" || p.Name == "privacy" || p.Name == "logLevel" {
+				return encodeResponse(response{ID: req.ID, Error: "Finish the current wallet operation before changing this setting."})
+			}
 			// Diagnostics have their own locks and remain available during jobs.
 		default:
 			return encodeResponse(response{ID: req.ID, Error: "a wallet operation is in progress"})

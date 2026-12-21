@@ -400,12 +400,11 @@ func (mgr *AssetsManager) Shutdown() {
 		mgr.InstantSwap.StopSync()
 	}
 
-	// Shutdown dexc before closing wallets.
-	if mgr.DEXCInitialized() {
-		mgr.dexcMtx.RLock()
-		mgr.dexc.Shutdown()
-		mgr.dexc.WaitForShutdown()
-		mgr.dexcMtx.RUnlock()
+	// The DEX flushes its database and logs on exit. Wait without holding
+	// dexcMtx so its shutdown listener can also release the client.
+	if client := mgr.DexClient(); client != nil {
+		client.Shutdown()
+		<-client.WaitForShutdown()
 	}
 
 	for _, wallet := range mgr.AllWallets() {

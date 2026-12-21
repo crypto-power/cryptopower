@@ -170,12 +170,9 @@ func (mgr *AssetsManager) SetCurrencyConversionExchange(xc string) {
 	mgr.rateMutex.Lock()
 	defer mgr.rateMutex.Unlock()
 	mgr.SaveAppConfigValue(sharedW.CurrencyConversionConfigKey, xc)
-	go func() {
-		err := mgr.RateSource.ToggleSource(xc)
-		if err != nil {
-			log.Errorf("Failed to toggle rate source: %v", err)
-		}
-	}()
+	if err := mgr.RateSource.ToggleSource(xc); err != nil {
+		log.Errorf("Failed to toggle rate source: %v", err)
+	}
 }
 
 // ExchangeRateFetchingEnabled returns true if privacy mode isn't turned on and
