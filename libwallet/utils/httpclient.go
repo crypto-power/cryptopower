@@ -50,6 +50,8 @@ type (
 		// If IsRetByte is set to true, client.Do will delegate
 		// response processing to caller.
 		IsRetByte bool
+		Timeout   time.Duration
+		Context   context.Context
 	}
 
 	monitorNetwork struct {
@@ -152,7 +154,20 @@ func (c *Client) query(reqConfig *ReqConfig) (rawData []byte, resp *http.Respons
 	}
 
 	// Create http request
-	req, err := http.NewRequestWithContext(c.context, reqConfig.Method, reqConfig.HTTPURL, bytes.NewReader(requestBody))
+	ctx := c.context
+	if reqConfig.Context != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(reqConfig.Context, cancel)
+		defer stop()
+	}
+	if reqConfig.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, reqConfig.Timeout)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(ctx, reqConfig.Method, reqConfig.HTTPURL, bytes.NewReader(requestBody))
 	if err != nil {
 		return nil, nil, fmt.Errorf("error creating http request: %v", err)
 	}
@@ -172,7 +187,9 @@ func (c *Client) query(reqConfig *ReqConfig) (rawData []byte, resp *http.Respons
 	}
 
 	// assign the headers.
-	req.Header = reqConfig.Headers
+	for k, v := range reqConfig.Headers {
+		req.Header[k] = v
+	}
 
 	// Send request
 	resp, err = c.HTTPClient.Do(req)

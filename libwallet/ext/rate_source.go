@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -148,17 +149,16 @@ type tickerFunc func(market values.Market) (*Ticker, error)
 // should not be used for actual buy or sell orders except to display reasonable
 // estimates. CommonRateSource is embedded in all of the rate sources supported.
 type CommonRateSource struct {
-	ctx                       context.Context
-	source                    string
-	disabled                  bool
-	mtx                       sync.RWMutex
-	tickers                   map[values.Market]*Ticker
-	refreshing                bool
-	cond                      *sync.Cond
-	getTicker                 tickerFunc
-	sourceChanged             chan *struct{}
-	lastUpdate                time.Time
-	disableConversionExchange func()
+	ctx        context.Context
+	source     string
+	disabled   bool
+	mtx        sync.RWMutex
+	tickers    map[values.Market]*Ticker
+	refreshing bool
+	cond       *sync.Cond
+	getTicker  tickerFunc
+	generation uint64
+	lastUpdate time.Time
 
 	notificationListenersMu sync.RWMutex
 	ratesListeners          map[string]*RateListener
@@ -166,19 +166,18 @@ type CommonRateSource struct {
 }
 
 // Used to initialize a rate source.
-func NewCommonRateSource(ctx context.Context, source string, disableConversionExchange func()) (*CommonRateSource, error) {
+func NewCommonRateSource(ctx context.Context, source string, _ func()) (*CommonRateSource, error) {
 	if !isValidSource(source) {
 		return nil, fmt.Errorf("new rate source %s is not supported", source)
 	}
 
 	s := &CommonRateSource{
-		ctx:                       ctx,
-		source:                    source,
-		tickers:                   make(map[values.Market]*Ticker),
-		sourceChanged:             make(chan *struct{}),
-		disableConversionExchange: disableConversionExchange,
-		ratesListeners:            make(map[string]*RateListener),
-		warningMsgListeners:       make(map[string]*WarningMsgListener),
+		ctx:     ctx,
+		source:  source,
+		tickers: make(map[values.Market]*Ticker),
+
+		ratesListeners:      make(map[string]*RateListener),
+		warningMsgListeners: make(map[string]*WarningMsgListener),
 	}
 	s.getTicker = s.sourceGetTickerFunc(source)
 	s.cond = sync.NewCond(&s.mtx)
@@ -188,11 +187,15 @@ func NewCommonRateSource(ctx context.Context, source string, disableConversionEx
 
 // Name is the string associated with the rate source for display.
 func (cs *CommonRateSource) Name() string {
+	cs.mtx.RLock()
+	defer cs.mtx.RUnlock()
 	return cs.source
 }
 
 func (cs *CommonRateSource) Ready() bool {
-	return len(cs.tickers) > 0 && !cs.isDisabled()
+	cs.mtx.RLock()
+	defer cs.mtx.RUnlock()
+	return len(cs.tickers) > 0 && !cs.disabled
 }
 
 func (cs *CommonRateSource) LastUpdate() time.Time {
@@ -208,34 +211,22 @@ func (cs *CommonRateSource) Refreshing() bool {
 }
 
 func (cs *CommonRateSource) ToggleStatus(disable bool) {
-	if cs.isDisabled() != disable {
-		return
-	}
-
-	cs.mtx.Lock()
-	cs.disabled = disable
-	cs.mtx.Unlock()
-}
-
-func (cs *CommonRateSource) ratesUpdated(t time.Time) {
 	cs.mtx.Lock()
 	defer cs.mtx.Unlock()
-	cs.lastUpdate = t
-}
-
-func (cs *CommonRateSource) isDisabled() bool {
-	cs.mtx.RLock()
-	defer cs.mtx.RUnlock()
-	return cs.disabled
+	if cs.disabled != disable {
+		cs.disabled = disable
+		cs.generation++
+		cs.tickers = make(map[values.Market]*Ticker)
+		cs.lastUpdate = time.Time{}
+	}
 }
 
 func (cs *CommonRateSource) AddWarningMsgListener(listener *WarningMsgListener, uniqueIdentifier string) error {
+	cs.notificationListenersMu.Lock()
+	defer cs.notificationListenersMu.Unlock()
 	if _, ok := cs.warningMsgListeners[uniqueIdentifier]; ok {
 		return errors.New(utils.ErrListenerAlreadyExist)
 	}
-
-	cs.notificationListenersMu.Lock()
-	defer cs.notificationListenersMu.Unlock()
 	cs.warningMsgListeners[uniqueIdentifier] = listener
 	return nil
 }
@@ -259,6 +250,8 @@ func (cs *CommonRateSource) IsRateListenerExist(uniqueIdentifier string) bool {
 }
 
 func (cs *CommonRateSource) IsWarningMsgListenerExist(uniqueIdentifier string) bool {
+	cs.notificationListenersMu.RLock()
+	defer cs.notificationListenersMu.RUnlock()
 	_, ok := cs.warningMsgListeners[uniqueIdentifier]
 	return ok
 }
@@ -291,46 +284,35 @@ func (cs *CommonRateSource) pushlishRateUpdated() {
 }
 
 func (cs *CommonRateSource) pushlishWarningMsgUpdated(warningMsg string) {
-	for _, listener := range cs.warningMsgListeners {
+	cs.notificationListenersMu.RLock()
+	var snapshot []*WarningMsgListener
+	for _, v := range cs.warningMsgListeners {
+		snapshot = append(snapshot, v)
+	}
+	cs.notificationListenersMu.RUnlock()
+	for _, listener := range snapshot {
 		if listener.OnWarningMsgUpdated != nil {
 			listener.OnWarningMsgUpdated(warningMsg)
 		}
 	}
 }
 
-// ToggleSource changes the rate source to newSource. This method takes some
-// time to refresh the rates and should be executed a a goroutine.
+// Publish the preference immediately. HTTP work runs outside the settings call.
 func (cs *CommonRateSource) ToggleSource(newSource string) error {
-	if newSource == cs.source {
-		return nil // nothing to do
+	getter := cs.sourceGetTickerFunc(newSource)
+	if getter == nil {
+		return fmt.Errorf("unsupported rate source %s", newSource)
 	}
-	refresh := true
-	if newSource == none {
-		refresh = false /* none is the dummy rate source for when user disables rates */
-	}
-
-	getTickerFn := cs.sourceGetTickerFunc(newSource)
-	if getTickerFn == nil {
-		return fmt.Errorf("new rate source %s is not supported", newSource)
-	}
-
-	// Update source specific fields.
 	cs.mtx.Lock()
-	cs.source = newSource
-	cs.getTicker = getTickerFn
+	cs.generation++
+	cs.source, cs.getTicker = newSource, getter
 	cs.tickers = make(map[values.Market]*Ticker)
+	cs.lastUpdate = time.Time{}
 	cs.mtx.Unlock()
-
-	if refresh {
-		cs.Refresh(true)
+	if newSource != none {
+		go cs.Refresh(true)
 	}
-
 	return nil
-}
-
-// Log the error along with the token and an additional passed identifier.
-func (cs *CommonRateSource) fail(msg string, err error) {
-	log.Errorf("%s: %s: %v", cs.source, msg, err)
 }
 
 func (cs *CommonRateSource) copyRates() map[values.Market]*Ticker {
@@ -344,57 +326,45 @@ func (cs *CommonRateSource) copyRates() map[values.Market]*Ticker {
 	return tickers
 }
 
-// Refresh refreshes all expired rates if it
-// was previously disconnect. This method takes some time to refresh the rates
-// and should be executed a a goroutine.
+// A stale response cannot restore rates after disabling or changing source.
 func (cs *CommonRateSource) Refresh(force bool) {
-	if cs.source == none || cs.isDisabled() {
-		return
-	}
-
-	// Block until previous refresh is done.
 	cs.mtx.Lock()
+	generation := cs.generation
 	for cs.refreshing {
 		cs.cond.Wait()
 	}
+	if cs.disabled || cs.source == none || cs.generation != generation || cs.ctx.Err() != nil {
+		cs.mtx.Unlock()
+		return
+	}
 	cs.refreshing = true
 	cs.mtx.Unlock()
-
-	defer func() {
-		cs.mtx.Lock()
-		cs.refreshing = false
-		cs.cond.Signal()
-		cs.mtx.Unlock()
-	}()
-
-	defer cs.ratesUpdated(time.Now())
-	defer cs.pushlishRateUpdated()
-
-	tickers := make(map[values.Market]*Ticker)
-	if !force {
-		tickers = cs.copyRates()
-	}
-
-	// Refresh only supportedUSDTMarkets, supportedBTCMarkets are requested for
-	// special use-case.
+	tickers := cs.copyRates()
+	updated := false
 	for market := range supportedUSDTMarkets {
-		t, ok := tickers[market]
-		if ok && time.Since(t.lastUpdate) < rateExpiry {
+		if t := tickers[market]; !force && t != nil && time.Since(t.lastUpdate) < rateExpiry {
 			continue
 		}
-
-		ticker, err := cs.retryGetTicker(market)
+		ticker, err := cs.retryGetTicker(market, generation)
 		if err != nil {
-			cs.fail("Error fetching ticker", err)
+			log.Debugf("Could not refresh %s: %v", market, err)
 			continue
 		}
-
 		tickers[market] = ticker
+		updated = true
 	}
-
 	cs.mtx.Lock()
-	cs.tickers = tickers
+	publish := generation == cs.generation && cs.ctx.Err() == nil
+	if publish && updated {
+		cs.tickers = tickers
+		cs.lastUpdate = time.Now()
+	}
+	cs.refreshing = false
+	cs.cond.Broadcast()
 	cs.mtx.Unlock()
+	if publish {
+		cs.pushlishRateUpdated()
+	}
 }
 
 // GetTicker retrieves ticker information for the provided market. Data will be
@@ -403,13 +373,14 @@ func (cs *CommonRateSource) Refresh(force bool) {
 // valid, cached data is available, a network call will be made to fetch the
 // latest ticker information and update the cache.
 func (cs *CommonRateSource) GetTicker(market values.Market, cacheOnly bool) *Ticker {
-	marketName, ok := isSupportedMarket(market, cs.source)
+	marketName, ok := isSupportedMarket(market, cs.Name())
 	if !ok {
 		return nil
 	}
 
 	cs.mtx.RLock()
 	ticker, ok := cs.tickers[marketName]
+	generation := cs.generation
 	cs.mtx.RUnlock()
 
 	// Get rate if market ticker does not exist
@@ -417,12 +388,12 @@ func (cs *CommonRateSource) GetTicker(market values.Market, cacheOnly bool) *Tic
 		if cacheOnly {
 			return nil
 		}
-		return cs.fetchRate(marketName)
+		return cs.fetchRate(marketName, generation)
 	}
 
 	t := *ticker
 	if !cacheOnly && time.Since(t.lastUpdate) > rateExpiry {
-		if ticker := cs.fetchRate(marketName); ticker != nil {
+		if ticker := cs.fetchRate(marketName, generation); ticker != nil {
 			return ticker
 		}
 	}
@@ -431,77 +402,68 @@ func (cs *CommonRateSource) GetTicker(market values.Market, cacheOnly bool) *Tic
 }
 
 // fetchRate retrieves new ticker information via the rate source's HTTP API.
-func (cs *CommonRateSource) fetchRate(market values.Market) *Ticker {
-	newTicker, err := cs.retryGetTicker(market)
+func (cs *CommonRateSource) fetchRate(market values.Market, generation uint64) *Ticker {
+	t, err := cs.retryGetTicker(market, generation)
 	if err != nil {
-		cs.fail("Error fetching ticker", err)
 		return nil
 	}
-
 	cs.mtx.Lock()
-	cs.tickers[market] = newTicker
-	cs.mtx.Unlock()
-
-	return newTicker
+	defer cs.mtx.Unlock()
+	if cs.generation != generation {
+		return nil
+	}
+	cs.tickers[market] = t
+	return t
 }
 
-func (cs *CommonRateSource) retryGetTicker(market values.Market) (*Ticker, error) {
-	var newTicker *Ticker
-	var err error
-	select {
-	case <-cs.ctx.Done():
-		log.Errorf("fetching ticker canceled: %v", cs.ctx.Err())
-		return nil, cs.ctx.Err()
-	default:
-		log.Infof("fetching %s rate from %v", market, cs.source)
-		newTicker, err = cs.getTicker(market)
-		if err == nil {
-			return newTicker, nil
-		}
-	}
-	// fetch ticker from available exchanges
-	log.Infof("fetching from other exchanges")
-	invalidSource := cs.source
-	for _, source := range sources {
-		if source == invalidSource {
+// Fallback is local to this quote. A provider outage must never change the
+// user's configured exchange or turn the dummy "none" ticker into a price.
+func (cs *CommonRateSource) retryGetTicker(market values.Market, generation uint64) (*Ticker, error) {
+	cs.mtx.RLock()
+	preferred, get := cs.source, cs.getTicker
+	cs.mtx.RUnlock()
+	for i, source := range append([]string{preferred}, sources...) {
+		if source == none || (i > 0 && source == preferred) {
 			continue
 		}
-		getTickerFn := cs.sourceGetTickerFunc(source)
-		select {
-		case <-cs.ctx.Done():
-			log.Errorf("fetching ticker canceled: %v", cs.ctx.Err())
-			cs.source = invalidSource
-			return nil, cs.ctx.Err()
-		default:
-			log.Infof("fetching %s rate from %v", market, source)
-			cs.source = source
-			newTicker, err = getTickerFn(market)
-			if err == nil {
-				cs.pushlishWarningMsgUpdated(fmt.Sprintf(values.String(values.StrFetchRateWarningContent), invalidSource, source))
-				log.Infof("%s is chosen", source)
-				return newTicker, nil
+		if i > 0 {
+			if _, btc := supportedBTCMarkets[market]; btc && source != messari {
+				continue
 			}
+			get = cs.sourceGetTickerFunc(source)
+		}
+		cs.mtx.RLock()
+		active := cs.generation == generation && !cs.disabled && cs.ctx.Err() == nil
+		cs.mtx.RUnlock()
+		if !active {
+			return nil, context.Canceled
+		}
+		log.Infof("fetching %s rate from %s", market, source)
+		t, err := get(market)
+		if err == nil && t != nil && t.LastTradePrice > 0 && !math.IsInf(t.LastTradePrice, 0) && (t.PriceChangePercent == nil || (!math.IsNaN(*t.PriceChangePercent) && !math.IsInf(*t.PriceChangePercent, 0))) {
+			if i > 0 {
+				cs.pushlishWarningMsgUpdated(fmt.Sprintf(values.String(values.StrFetchRateWarningContent), preferred, source))
+			}
+			return t, nil
 		}
 	}
-	if cs.disableConversionExchange != nil {
-		cs.disableConversionExchange()
-	}
-	return nil, err
+	return nil, errors.New("no market price available")
 }
 
-func (cs *CommonRateSource) binanceGetTicker(market values.Market) (*Ticker, error) {
+func binanceGetTicker(market values.Market, source string) (*Ticker, error) {
+
 	reqCfg := &utils.ReqConfig{
 		HTTPURL: fmt.Sprintf(binanceURLs.price, market.MarketWithoutSep()),
-		Method:  "GET",
+		Method:  "GET", Timeout: 6 * time.Second,
 	}
-	if cs.source == binanceUS {
+	if source == binanceUS {
 		reqCfg.HTTPURL = fmt.Sprintf(binanceUSURLs.price, market.MarketWithoutSep())
 	}
 
 	resp := new(BinanceTickerResponse)
 	_, err := utils.HTTPRequest(reqCfg, &resp)
 	if err != nil {
-		return nil, fmt.Errorf("%s failed to fetch ticker for %s: %w", cs.source, market, err)
+		return nil, fmt.Errorf("%s failed to fetch ticker for %s: %w", source, market, err)
 	}
 
 	percentChange := resp.PriceChangePercent
@@ -515,57 +477,30 @@ func (cs *CommonRateSource) binanceGetTicker(market values.Market) (*Ticker, err
 	return ticker, nil
 }
 
-// coinpaprikaGetTicker don't need market param, but need it to satisfy the format of the getrate function
 func (cs *CommonRateSource) coinpaprikaGetTicker(market values.Market) (*Ticker, error) {
-	reqCfg := &utils.ReqConfig{
-		HTTPURL: coinpaprikaURLs.price,
-		Method:  "GET",
+	id := map[values.Market]string{values.DCRUSDTMarket: "dcr-decred", values.BTCUSDTMarket: "btc-bitcoin", values.LTCUSDTMarket: "ltc-litecoin"}[market]
+	if id == "" {
+		return nil, errors.New("unsupported Coinpaprika market")
 	}
-
-	var res []*struct {
-		Symbol string `json:"symbol"`
+	var res struct {
 		Quotes struct {
 			USD struct {
-				Price         float64 `json:"price"`
-				PercentChange float64 `json:"percent_change_24h"`
-			} `json:"USD"`
-		} `json:"quotes"`
+				Price  float64
+				Change float64 `json:"percent_change_24h"`
+			}
+		}
 	}
-	_, err := utils.HTTPRequest(reqCfg, &res)
+	_, err := utils.HTTPRequest(&utils.ReqConfig{Method: "GET", HTTPURL: coinpaprikaURLs.price + "/" + id, Timeout: 6 * time.Second}, &res)
 	if err != nil {
-		return nil, fmt.Errorf("%s failed to fetch ticker: %w", coinpaprika, err)
+		return nil, err
 	}
-
-	cs.mtx.Lock()
-	for _, coinInfo := range res {
-		market := values.NewMarket(coinInfo.Symbol, "USDT")
-		_, found := supportedUSDTMarkets[market]
-		if !found {
-			continue
-		}
-
-		price := coinInfo.Quotes.USD.Price
-		if price == 0 {
-			log.Errorf("zero-price returned from coinpaprika for asset with ticker %s", coinInfo.Symbol)
-			continue
-		}
-		ticker := &Ticker{
-			Market:             market.String(), // Ok: e.g BTC-USDT
-			LastTradePrice:     price,
-			lastUpdate:         time.Now(),
-			PriceChangePercent: &coinInfo.Quotes.USD.PercentChange,
-		}
-		cs.tickers[market] = ticker
-	}
-	cs.mtx.Unlock()
-
-	return cs.tickers[market], nil
+	return &Ticker{Market: market.String(), LastTradePrice: res.Quotes.USD.Price, PriceChangePercent: &res.Quotes.USD.Change, lastUpdate: time.Now()}, nil
 }
 
 func messariGetTicker(market values.Market) (*Ticker, error) {
 	reqCfg := &utils.ReqConfig{
 		HTTPURL: fmt.Sprintf(messariURLs.price, market.AssetString()),
-		Method:  "GET",
+		Method:  "GET", Timeout: 6 * time.Second,
 	}
 	var res struct {
 		Data struct {
@@ -600,7 +535,7 @@ func messariGetTicker(market values.Market) (*Ticker, error) {
 func kucoinGetTicker(market values.Market) (*Ticker, error) {
 	reqCfg := &utils.ReqConfig{
 		HTTPURL: fmt.Sprintf(kucoinURLs.price, market.AssetString()),
-		Method:  "GET",
+		Method:  "GET", Timeout: 6 * time.Second,
 	}
 	var res struct {
 		Data map[string]string `json:"data"`
@@ -619,7 +554,7 @@ func kucoinGetTicker(market values.Market) (*Ticker, error) {
 	// Get Stats
 	reqStatsCfg := &utils.ReqConfig{
 		HTTPURL: fmt.Sprintf(kucoinURLs.stats, market.String()),
-		Method:  "GET",
+		Method:  "GET", Timeout: 6 * time.Second,
 	}
 	var statsRes struct {
 		Data struct {
@@ -637,6 +572,7 @@ func kucoinGetTicker(market values.Market) (*Ticker, error) {
 		return nil, fmt.Errorf("kucoin: failed to convert fiat changeRate to float64: %v", err)
 	}
 
+	changeRate *= 100
 	ticker := &Ticker{
 		Market:             market.String(), // Ok: e.g BTC-USDT
 		LastTradePrice:     rate,
@@ -688,7 +624,7 @@ func isValidSource(source string) bool {
 func (cs *CommonRateSource) sourceGetTickerFunc(source string) func(values.Market) (*Ticker, error) {
 	switch source {
 	case binance, binanceUS:
-		return cs.binanceGetTicker
+		return func(m values.Market) (*Ticker, error) { return binanceGetTicker(m, source) }
 	case messari:
 		return messariGetTicker
 	case kucoinExchange:
@@ -704,11 +640,9 @@ func (cs *CommonRateSource) sourceGetTickerFunc(source string) func(values.Marke
 
 var sources = []string{
 	binance,
-	binanceUS,
-	messari,
 	kucoinExchange,
 	coinpaprika,
-	none,
+	binanceUS,
 }
 
 func dummyGetTickerFunc(values.Market) (*Ticker, error) {

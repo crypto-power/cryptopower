@@ -1,3 +1,4 @@
+import 'backend/operations.dart';
 import 'dart:async';
 import 'seed_backup.dart' show BackupPassword;
 import 'ui_session.dart';

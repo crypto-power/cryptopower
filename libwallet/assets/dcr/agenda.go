@@ -26,8 +26,8 @@ type ConsensusAgenda struct {
 	db          *storm.DB
 	chainParams *chaincfg.Params
 
-	mu         *sync.RWMutex // Pointer required to avoid copying literal values.
-	ctx        context.Context
+	mu *sync.RWMutex // Pointer required to avoid copying literal values.
+
 	cancelSync context.CancelFunc
 
 	syncCallbacksMtx *sync.RWMutex // Pointer required to avoid copying literal values.
@@ -105,7 +105,7 @@ func (c *ConsensusAgenda) getAgendaRaw(offset, limit int32, newestFirst bool) ([
 	return agendas, nil
 }
 
-func (c *ConsensusAgenda) getAgendaDataFromURL() ([]*DcrdataAgenda, error) {
+func (c *ConsensusAgenda) getAgendaDataFromURL(ctx context.Context) ([]*DcrdataAgenda, error) {
 	// Fetch high level agenda detail form dcrdata api.
 	var dcrdataAgenda []*DcrdataAgenda
 	host := dcrdataAgendasAPIMainnetURL
@@ -115,7 +115,7 @@ func (c *ConsensusAgenda) getAgendaDataFromURL() ([]*DcrdataAgenda, error) {
 
 	req := &utils.ReqConfig{
 		Method:  http.MethodGet,
-		HTTPURL: host,
+		HTTPURL: host, Context: ctx, Timeout: 7 * time.Second,
 	}
 
 	if _, err := utils.HTTPRequest(req, &dcrdataAgenda); err != nil {
@@ -134,7 +134,6 @@ func (c *ConsensusAgenda) StopSync() {
 	c.mu.Lock()
 	if c.cancelSync != nil {
 		c.cancelSync()
-		c.cancelSync = nil
 	}
 	c.mu.Unlock()
 	log.Info("Consensus agenda sync: stopped")
@@ -207,25 +206,22 @@ func (c *ConsensusAgenda) RemoveSyncCallback(uniqueIdentifier string) {
 
 // Sync fetches all agenda from the server saving them to the db
 func (c *ConsensusAgenda) Sync(ctx context.Context) error {
-	c.mu.RLock()
+	c.mu.Lock()
 	if c.cancelSync != nil {
-		c.mu.RUnlock()
+		c.mu.Unlock()
 		return errors.New(ErrSyncAlreadyInProgress)
 	}
-
-	c.ctx, c.cancelSync = context.WithCancel(ctx)
-	defer func() {
-		c.cancelSync = nil
-	}()
-	c.mu.RUnlock()
-
+	ctx, cancel := context.WithCancel(ctx)
+	c.cancelSync = cancel
+	c.mu.Unlock()
+	defer func() { cancel(); c.mu.Lock(); c.cancelSync = nil; c.mu.Unlock() }()
 	log.Info("Consensus Agenda sync: started")
 	// Check if agenda has been shutdown and exit if true.
-	if c.ctx.Err() != nil {
-		return c.ctx.Err()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 
-	agendaDatas, err := c.getAgendaDataFromURL()
+	agendaDatas, err := c.getAgendaDataFromURL(ctx)
 	if err != nil {
 		log.Errorf("Error fetching for agenda server policy: %v", err)
 		return err

@@ -284,21 +284,67 @@ func (s *Service) unwatch(id int) {
 	}
 }
 
-// A single remote job owns mutating access until its result is collected.
+// Only wallet mutations require exclusive access. Public requests may overlap.
 // Call stays available for progress, cancellation and orderly shutdown.
 type operation struct {
-	id     uint64
-	cancel context.CancelFunc
-	done   chan struct{}
-	result any
-	err    error
+	id      uint64
+	service string
+	expires time.Time
+	cancel  context.CancelFunc
+	done    chan struct{}
+	result  any
+	err     error
 }
 
 func (s *Service) start(run func(context.Context) (any, error)) (any, error) {
+	return s.launch("", run)
+}
+
+func (op *operation) finished() bool {
+	select {
+	case <-op.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// An interrupted poll must not leave the service locked. Retain the result
+// for a late poll without allowing a caller to reuse an operation ID.
+func (s *Service) reapOperations() {
+	for id, op := range s.operations {
+		if op.finished() {
+			if s.job == op {
+				s.job = nil
+			}
+			if op.expires.IsZero() {
+				op.expires = time.Now().Add(3 * time.Minute)
+			}
+			if time.Now().After(op.expires) {
+				delete(s.operations, id)
+			}
+		}
+	}
+}
+
+func (s *Service) launch(service string, run func(context.Context) (any, error)) (any, error) {
+	if s.operations == nil {
+		s.operations = make(map[uint64]*operation)
+	}
+	if service != "" {
+		for _, op := range s.operations {
+			if op.service == service && !op.finished() {
+				return nil, errors.New("refresh already in progress")
+			}
+		}
+	}
 	s.sequence++
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	j := &operation{s.sequence, cancel, make(chan struct{}), nil, nil}
-	s.job = j
+	j := &operation{id: s.sequence, service: service, cancel: cancel, done: make(chan struct{})}
+	s.operations[j.id] = j
+	if service == "" {
+		s.job = j
+	}
 	go func() { defer close(j.done); defer cancel(); j.result, j.err = run(ctx) }()
 	return object{"operation": j.id}, nil
 }
@@ -309,11 +355,14 @@ func (s *Service) shutdown() {
 			s.logs.close()
 		}
 	}()
-	if s.job != nil {
-		s.job.cancel()
-		<-s.job.done
-		s.job = nil
+	for _, op := range s.operations {
+		op.cancel()
 	}
+	for _, op := range s.operations {
+		<-op.done
+	}
+	s.operations = nil
+	s.job = nil
 	for id := range s.activity {
 		s.unwatch(id)
 	}
@@ -336,7 +385,7 @@ func (s *Service) feature(req request) (any, error) {
 	case "exchangeSync", "exchangeRate", "exchangeHistory", "exchangeCreate", "exchangeQuote", "exchangeRefresh":
 		return s.exchange(req)
 	case "operation", "cancelOperation":
-		j := s.job
+		j := s.operations[p.Operation]
 		if j == nil || j.id != p.Operation {
 			return nil, errors.New("unknown operation")
 		}
@@ -345,7 +394,10 @@ func (s *Service) feature(req request) (any, error) {
 		}
 		select {
 		case <-j.done:
-			s.job = nil
+			delete(s.operations, j.id)
+			if s.job == j {
+				s.job = nil
+			}
 			return object{"done": true, "data": j.result}, j.err
 		default:
 			return object{"done": false}, nil
@@ -358,6 +410,13 @@ func (s *Service) feature(req request) (any, error) {
 		return s.settings(), nil
 	case "setPreference":
 		result, err := s.setPreference(p)
+		if err == nil && p.Enabled != nil {
+			for _, op := range s.operations {
+				if op.service != "" && ((p.Name == "privacy" && *p.Enabled) || (!*p.Enabled && p.Name == map[string]string{"governance": "Governance API(s)", "description": "Governance API(s)", "vsp": "VSP API", "fees": "Fee Rates API", "release": "Check for Update API"}[op.service])) {
+					op.cancel()
+				}
+			}
+		}
 		if err != nil {
 			s.logs.app.add(slog.LevelWarn, "CRPW: Preference change rejected")
 		} else {
@@ -367,18 +426,24 @@ func (s *Service) feature(req request) (any, error) {
 			s.rateRevision.Add(1)
 		}
 		return result, err
+	case "feeRates", "checkUpdate":
+		return s.publicAPI(req.Method, p)
 	case "dashboard":
 		return s.dashboard(), nil
 	case "refreshMarket":
 		if !s.manager.ExchangeRateFetchingEnabled() {
 			return nil, errors.New("exchange rates disabled")
 		}
-		return s.start(func(ctx context.Context) (any, error) {
+		return s.launch("market", func(ctx context.Context) (any, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
+			before := s.manager.RateSource.LastUpdate()
 			s.manager.RateSource.Refresh(true)
-			return object{}, nil
+			if !s.manager.RateSource.LastUpdate().After(before) {
+				return nil, errors.New("no new prices available")
+			}
+			return object{}, ctx.Err()
 		})
 	case "rates":
 		rates := object{}

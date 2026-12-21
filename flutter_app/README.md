@@ -123,6 +123,30 @@ mines the joint transaction and verifies automatic shutdown. It spends
 a mixed output to the mining wallet and compares the confirmed payment
 and fee with the review and transaction history.
 
+Run the staking test separately with the same node and solver. A private
+voting wallet keeps the chain advancing. A local HTTP server signs VSP
+responses with a temporary key. The four app wallets buy tickets with a
+mixed split, then check the staking summary before and after maturity.
+
+```sh
+PATH="$nodes:$PATH" CP_SIMNET_DCRD="$nodes/dcrd" go test -timeout 30m -count=1 -tags=simnet -run '^TestFundedStakingSimnet$' -v ./flutterbridge
+```
+
+To check external services, run the opt-in tests below. They use temporary
+app data and contact public services for Mainnet proposals, BTC Testnet fees,
+Testnet voting providers, exchange rates and release metadata. They do not
+spend funds or cast votes.
+
+```sh
+CP_CHECK_PUBLIC=1 go test -count=1 -run '^TestPublic(Services|Proposals)$' -v ./flutterbridge
+```
+
+Market Overview uses the source selected in **Fetch Exchange Rate**.
+**None** disables price requests. **Exchange API** controls instant swaps
+separately. On Testnet, **Browse Mainnet proposals** loads read-only records
+in memory, separate from the voting database. Local consensus choices are
+available even when remote agenda status is unavailable.
+
 To check the public book, use the following opt-in test with `testnet` or
 `mainnet`. It opens a temporary view-only connection with no linked wallets,
 bond, account registration or order submission. It needs a reachable server.

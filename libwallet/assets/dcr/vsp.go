@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
+	"time"
 
 	"decred.org/dcrwallet/v5/wallet"
 	sharedW "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
@@ -91,8 +91,7 @@ func (asset *Asset) SaveVSP(host string) (err error) {
 		return err
 	}
 
-	// TODO: defaultVSPs() uses strings.Contains(network, vspInfo.Network).
-	if info.Network != string(asset.NetType()) {
+	if info.Network != asset.chainParams.Name {
 		return fmt.Errorf("invalid net %s", info.Network)
 	}
 
@@ -138,56 +137,66 @@ func (asset *Asset) updateVSPDBData(data *vspDbData) {
 // This method makes multiple network calls; should be called in a goroutine
 // to prevent blocking the UI thread.
 func (asset *Asset) ReloadVSPList(ctx context.Context) {
-	log.Debugf("Reloading list of known VSPs")
-	defer log.Debugf("Reloaded list of known VSPs")
+	if err := asset.RefreshProviders(ctx); err != nil {
+		log.Debugf("VSP refresh: %v", err)
+	}
+}
 
-	vspDbData := asset.getVSPDBData()
-	vspList := make(map[string]*vspd.VspInfoResponse)
-	for _, host := range vspDbData.SavedHosts {
-		vspInfo, err := vspInfo(host)
+// Keep the last usable list when the directory is temporarily unavailable.
+// The directory names Testnet "testnet", signed providers use "testnet3".
+func (asset *Asset) RefreshProviders(ctx context.Context) error {
+	entries, err := defaultVSPs(ctx)
+	found := make(map[string]*vspd.VspInfoResponse)
+	for host, info := range entries {
+		if info == nil || info.VspClosed || (info.Network != string(asset.NetType()) && info.Network != asset.chainParams.Name) {
+			continue
+		}
+		u, e := url.Parse("https://" + host)
+		if e != nil || u.Hostname() == "" || u.Host != host || u.User != nil {
+			continue
+		}
+		// The small Testnet directory can include offline providers.
+		if asset.NetType() == utils.Testnet {
+			live, e := vspInfoContext(ctx, u.String())
+			if e != nil || live.Network != asset.chainParams.Name || live.VspClosed {
+				continue
+			}
+			info = live
+		}
+		found[u.String()] = info
+	}
+	for _, host := range asset.getVSPDBData().SavedHosts {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		info, e := vspInfoContext(ctx, host)
+		if e == nil && info.Network == asset.chainParams.Name && !info.VspClosed {
+			found[host] = info
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if len(found) == 0 {
 		if err != nil {
-			// User saved this VSP. Log an error message.
-			log.Errorf("get vsp info error for %s: %v", host, err)
-		} else {
-			vspList[host] = vspInfo
+			return fmt.Errorf("VSP directory unavailable, try again later")
 		}
-		if ctx.Err() != nil {
-			return // context canceled, abort
-		}
+		return fmt.Errorf("no available voting providers on %s", asset.NetType())
 	}
-
-	network := string(asset.NetType())
-	otherVSPHosts, err := defaultVSPs()
-	if err != nil {
-		log.Debugf("get default vsp list error: %v", err)
-	}
-
-	for url, VSPInfo := range otherVSPHosts {
-		if !strings.Contains(network, VSPInfo.Network) {
-			continue
-		}
-
-		host := "https://" + url
-		if _, wasAdded := vspList[host]; wasAdded {
-			continue
-		}
-
-		vspList[host] = VSPInfo
-		if ctx.Err() != nil {
-			return // context canceled, abort
-		}
-	}
-
 	asset.vspMu.Lock()
-	asset.vsps = make([]*VSP, 0, len(vspList))
-	for host, info := range vspList {
+	defer asset.vspMu.Unlock()
+	asset.vsps = make([]*VSP, 0, len(found))
+	for host, info := range found {
 		asset.vsps = append(asset.vsps, &VSP{Host: host, VspInfoResponse: info})
 	}
-	asset.vspMu.Unlock()
+	return nil
 }
 
 func vspInfo(vspHost string) (*vspd.VspInfoResponse, error) {
-	req := &utils.ReqConfig{
+	return vspInfoContext(context.Background(), vspHost)
+}
+func vspInfoContext(ctx context.Context, vspHost string) (*vspd.VspInfoResponse, error) {
+	req := &utils.ReqConfig{Context: ctx, Timeout: 10 * time.Second,
 		Method:    http.MethodGet,
 		HTTPURL:   vspHost + "/api/v3/vspinfo",
 		IsRetByte: true,
@@ -214,9 +223,9 @@ func vspInfo(vspHost string) (*vspd.VspInfoResponse, error) {
 }
 
 // defaultVSPs returns a list of known VSPs.
-func defaultVSPs() (map[string]*vspd.VspInfoResponse, error) {
+func defaultVSPs(ctx context.Context) (map[string]*vspd.VspInfoResponse, error) {
 	var vspInfoResponse map[string]*vspd.VspInfoResponse
-	req := &utils.ReqConfig{
+	req := &utils.ReqConfig{Context: ctx, Timeout: 10 * time.Second,
 		Method:  http.MethodGet,
 		HTTPURL: defaultVSPsURL,
 	}

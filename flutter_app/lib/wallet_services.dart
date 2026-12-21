@@ -100,7 +100,7 @@ class _DecredServiceState extends State<DecredServicePage> {
     super.dispose();
   }
 
-  Future<void> load() async {
+  Future<void> load({bool refreshProviders = true}) async {
     setState(() {
       busy = true;
       error = null;
@@ -122,6 +122,18 @@ class _DecredServiceState extends State<DecredServicePage> {
         other = accounts.lastOrNull?['number'];
       }
       data = result;
+      if (widget.feature == 'staking' &&
+          refreshProviders &&
+          data['vspEnabled'] == true &&
+          data['watchOnly'] != true &&
+          data['auto'] != true &&
+          (data['vsps'] as List? ?? []).isEmpty) {
+        setState(() {});
+        await widget.backend.perform('vspRefresh', base);
+        if (!mounted) return;
+        data = await widget.backend.call('staking', base);
+        if (!mounted) return;
+      }
       if (!(data['vsps'] as List? ?? []).any((v) => v['host'] == host)) {
         host = null;
       }
@@ -160,7 +172,7 @@ class _DecredServiceState extends State<DecredServicePage> {
           : review != null
           ? 'Request completed.'
           : null;
-      await load();
+      await load(refreshProviders: false);
     } on Object catch (e) {
       error = e.toString();
     } finally {
@@ -435,7 +447,14 @@ class _DecredServiceState extends State<DecredServicePage> {
     final summary = data['summary'] as Map? ?? {};
     final vsps = data['vsps'] as List? ?? [];
     final vsp = vsps.where((v) => v['host'] == host).firstOrNull;
-    final ready = vsp != null && account != null && data['price'] != null;
+    final ready =
+        vsp != null &&
+        account != null &&
+        data['price'] != null &&
+        data['synced'] != false &&
+        data['mixerConfigured'] != false &&
+        data['vspEnabled'] != false &&
+        data['watchOnly'] != true;
     return [
       Group('Ticket status', [
         for (final r in summary.entries) valueRow(r.key, r.value.toString()),
@@ -451,74 +470,105 @@ class _DecredServiceState extends State<DecredServicePage> {
           ),
           child: const Text('Stop auto ticket purchase'),
         )
+      else if (data['watchOnly'] == true)
+        const Text('A spending wallet is required to buy tickets.')
       else ...[
-        accountField,
-        OutlinedButton(
-          onPressed: () => execute('vspRefresh', {}),
-          child: const Text('Refresh VSP list'),
-        ),
-        DropdownButtonFormField<String>(
-          key: ValueKey(host),
-          initialValue: host,
-          decoration: const InputDecoration(
-            labelText: 'Voting Service Provider',
+        if (data['mixerConfigured'] == false)
+          ListTile(
+            title: const Text('Set up mixing accounts'),
+            subtitle: const Text(
+              'Ticket purchases use a mixed split. Set up the two accounts before buying.',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              await openPage(
+                context,
+                DecredServicePage(widget.backend, widget.id, 'mixer'),
+              );
+              if (mounted) await load();
+            },
           ),
-          isExpanded: true,
-          items: [
-            for (final v in vsps)
-              DropdownMenuItem(
-                value: v['host'] as String,
-                child: Text(
-                  "${v['host']} · ${v['fee']}%",
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-          ],
-          onChanged: (v) => setState(() => host = v),
-        ),
-        const SizedBox(height: 12),
-        TextFormField(
-          initialValue: count,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(labelText: 'Number of tickets'),
-          onChanged: (v) => setState(() => count = v),
-        ),
-        FilledButton(
-          onPressed: !ready || (int.tryParse(count) ?? 0) < 1
-              ? null
-              : () => execute(
-                  'purchase',
-                  {
-                    'account': account,
-                    'host': host,
-                    'price': data['price'],
-                    'count': int.parse(count),
-                  },
-                  review:
-                      'Purchase $count ticket(s) from ${name(account)} at ${data["formatted"]} each?\n\nVSP $host · ${vsp["fee"]}%\nAdditional network fees apply.',
-                ),
-          child: const Text('Purchase tickets'),
-        ),
-        const SizedBox(height: 16),
-        TextFormField(
-          initialValue: reserve,
-          decoration: const InputDecoration(
-            labelText: 'Balance to maintain (DCR)',
+        if (data['vspEnabled'] == false)
+          ListTile(
+            title: const Text('Enable VSP API'),
+            subtitle: const Text(
+              'Choose Network Privacy to allow voting provider requests.',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: settings,
+          )
+        else ...[
+          accountField,
+          OutlinedButton(
+            onPressed: () => execute('vspRefresh', {}),
+            child: const Text('Refresh VSP list'),
           ),
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          onChanged: (v) => setState(() => reserve = v),
-        ),
-        OutlinedButton(
-          onPressed: !ready || reserve.isEmpty
-              ? null
-              : () => execute(
-                  'autoBuyer',
-                  {'account': account, 'host': host, 'value': reserve},
-                  review:
-                      'Allow repeated ticket purchases from ${name(account)} until stopped, maintaining $reserve DCR?\n\nVSP $host · ${vsp["fee"]}%\nTicket prices and network fees vary.',
+          DropdownButtonFormField<String>(
+            key: ValueKey(host),
+            initialValue: host,
+            decoration: const InputDecoration(
+              labelText: 'Voting Service Provider',
+            ),
+            isExpanded: true,
+            items: [
+              for (final v in vsps)
+                DropdownMenuItem(
+                  value: v['host'] as String,
+                  child: Text(
+                    "${v['host']} · ${v['fee']}%",
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-          child: const Text('Start auto ticket purchase'),
-        ),
+            ],
+            onChanged: (v) => setState(() => host = v),
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            initialValue: count,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Number of tickets'),
+            onChanged: (v) => setState(() => count = v),
+          ),
+          FilledButton(
+            onPressed:
+                !ready ||
+                    (int.tryParse(count) ?? 0) < 1 ||
+                    (int.tryParse(count) ?? 0) > 64
+                ? null
+                : () => execute(
+                    'purchase',
+                    {
+                      'account': account,
+                      'host': host,
+                      'price': data['price'],
+                      'count': int.parse(count),
+                    },
+                    review:
+                        'Purchase $count ticket(s) from ${name(account)} at ${data["formatted"]} each?\n\nVSP $host · ${vsp["fee"]}%\nAdditional network fees apply.',
+                  ),
+            child: const Text('Purchase tickets'),
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            initialValue: reserve,
+            decoration: const InputDecoration(
+              labelText: 'Balance to maintain (DCR)',
+            ),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (v) => setState(() => reserve = v),
+          ),
+          OutlinedButton(
+            onPressed: !ready || reserve.isEmpty
+                ? null
+                : () => execute(
+                    'autoBuyer',
+                    {'account': account, 'host': host, 'value': reserve},
+                    review:
+                        'Allow repeated ticket purchases from ${name(account)} until stopped, maintaining $reserve DCR?\n\nVSP $host · ${vsp["fee"]}%\nTicket prices and network fees vary.',
+                  ),
+            child: const Text('Start auto ticket purchase'),
+          ),
+        ],
       ],
     ];
   }
@@ -568,15 +618,25 @@ class _DecredServiceState extends State<DecredServicePage> {
     }
   }
 
+  Future<void> settings() async {
+    await openPage(context, AppSettings(backend: widget.backend));
+    if (mounted) await load();
+  }
+
   List<Widget> governance() {
     final proposals = (data['proposals'] as List? ?? []).where(
       (p) => p['name'].toString().toLowerCase().contains(filter.toLowerCase()),
     );
     return [
-      FilledButton(
-        onPressed: () => execute('governanceSync', {}),
-        child: const Text('Sync proposals and agendas'),
-      ),
+      if (widget.governanceTab != 2)
+        FilledButton(
+          onPressed: () => execute('governanceSync', {}),
+          child: Text(
+            data['browseOnly'] == true
+                ? 'Refresh agenda status'
+                : 'Sync proposals and agendas',
+          ),
+        ),
       if (widget.governanceTab == null)
         TextField(
           controller: search,
@@ -610,7 +670,7 @@ class _DecredServiceState extends State<DecredServicePage> {
             ExpansionTile(
               title: Text(a['agenda_id']),
               subtitle: Text(
-                '${a["status"]} · ${data["choices"]?[a["agenda_id"]] ?? "abstain"}',
+                '${(a["status"] ?? "").toString().isEmpty ? "Status unavailable" : a["status"]} · ${data["choices"]?[a["agenda_id"]] ?? "abstain"}',
               ),
               children: [
                 Text(a['description']),
@@ -685,9 +745,7 @@ class _DecredServiceState extends State<DecredServicePage> {
           child: const Text('Vote transactions'),
         ),
       TextButton(
-        onPressed: busy
-            ? null
-            : () => openPage(context, AppSettings(backend: widget.backend)),
+        onPressed: busy ? null : settings,
         child: const Text('Network Privacy'),
       ),
     ];

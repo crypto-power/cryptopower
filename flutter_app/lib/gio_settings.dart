@@ -219,6 +219,29 @@ class _AppSettingsState extends State<AppSettings> {
     }
   }
 
+  Future<void> _checkRelease() async {
+    setState(() => saving = true);
+    try {
+      final result = await widget.backend!.perform('checkUpdate');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Latest published CryptoPower release  ${result["version"]}',
+          ),
+        ),
+      );
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not check releases. $e')));
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
   static const _exchangeSources = {
     'none': 'None',
     'binance': 'USD (Binance)',
@@ -589,6 +612,13 @@ class _AppSettingsState extends State<AppSettings> {
           if (prefs != null)
             ListTile(
               title: const GioLabel('Fetch Exchange Rate'),
+              subtitle: Text(
+                prefs['privacy'] == true
+                    ? 'External requests are blocked.'
+                    : exchange == 'none'
+                    ? 'Choose a source to show USD prices and Market Overview.'
+                    : 'Provides USD prices and Market Overview.',
+              ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -628,9 +658,28 @@ class _AppSettingsState extends State<AppSettings> {
             'VSP API',
             'Check for Update API',
           ])
-            if (prefs != null)
-              liveToggle(name, name, disabled: prefs["privacy"] == true)
-            else if (session != null)
+            if (prefs != null) ...[
+              liveToggle(name, name, disabled: prefs["privacy"] == true),
+              if (name == 'Exchange API' &&
+                  network == 'testnet' &&
+                  prefs[name] == true)
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Instant swaps require Mainnet. Market prices use the source above.',
+                  ),
+                ),
+              if (name == 'Check for Update API' &&
+                  prefs[name] == true &&
+                  prefs['privacy'] != true)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: saving ? null : _checkRelease,
+                    child: const Text('Check latest release'),
+                  ),
+                ),
+            ] else if (session != null)
               toggle(name)
             else
               ListTile(

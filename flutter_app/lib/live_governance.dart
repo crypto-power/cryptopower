@@ -11,7 +11,7 @@ class _LiveGovernance extends StatefulWidget {
 class _LiveGovernanceState extends State<_LiveGovernance> {
   int tab = 0;
   String filter = 'All';
-  bool busy = false;
+  bool busy = false, browseOnly = false;
   bool? enabled;
   String? error;
   List<Params> rows = [];
@@ -40,11 +40,15 @@ class _LiveGovernanceState extends State<_LiveGovernance> {
       final params = {'walletId': walletId};
       final data = await widget.backend.call('governance', params);
       if (!mounted) return;
+      browseOnly = data['browseOnly'] == true;
       rows = (data['proposals'] as List).cast<Params>();
-      if (sync || rows.isEmpty) {
+      if (sync || (rows.isEmpty && !browseOnly)) {
         setState(() {});
         try {
-          await widget.backend.perform('governanceSync', params);
+          await widget.backend.perform('governanceSync', {
+            ...params,
+            if (browseOnly) 'choice': 'public',
+          });
         } on Object catch (e) {
           // The agenda request can fail after proposals have already been saved.
           error = e.toString();
@@ -165,29 +169,41 @@ class _LiveGovernanceState extends State<_LiveGovernance> {
                                     icon: const Icon(Icons.refresh),
                                     onPressed: () => _load(sync: true),
                                   ),
-                                PopupMenuButton<String>(
-                                  tooltip: 'Filter proposals',
-                                  icon: const Icon(Icons.filter_alt),
-                                  initialValue: filter,
-                                  onSelected: (v) => setState(() => filter = v),
-                                  itemBuilder: (_) => [
-                                    for (final label in [
-                                      'All',
-                                      'In Discussion',
-                                      'Voting',
-                                      'Approved',
-                                      'Rejected',
-                                      'Abandoned',
-                                    ])
-                                      CheckedPopupMenuItem(
-                                        value: label,
-                                        checked: label == filter,
-                                        child: Text(label),
-                                      ),
-                                  ],
-                                ),
+                                if (!browseOnly)
+                                  PopupMenuButton<String>(
+                                    tooltip: 'Filter proposals',
+                                    icon: const Icon(Icons.filter_alt),
+                                    initialValue: filter,
+                                    onSelected: (v) =>
+                                        setState(() => filter = v),
+                                    itemBuilder: (_) => [
+                                      for (final label in [
+                                        'All',
+                                        'In Discussion',
+                                        'Voting',
+                                        'Approved',
+                                        'Rejected',
+                                        'Abandoned',
+                                      ])
+                                        CheckedPopupMenuItem(
+                                          value: label,
+                                          checked: label == filter,
+                                          child: Text(label),
+                                        ),
+                                    ],
+                                  ),
                               ],
                             ),
+                            if (browseOnly) ...[
+                              const Text(
+                                'Testnet proposals are unavailable. You can read recent Mainnet proposals here. Voting is disabled for these records.',
+                              ),
+                              if (rows.isEmpty && !busy)
+                                TextButton(
+                                  onPressed: () => _load(sync: true),
+                                  child: const Text('Browse Mainnet proposals'),
+                                ),
+                            ],
                             if (error != null)
                               Text(
                                 error!,
@@ -195,7 +211,9 @@ class _LiveGovernanceState extends State<_LiveGovernance> {
                                   color: Theme.of(context).colorScheme.error,
                                 ),
                               ),
-                            if (results.isEmpty)
+                            if (results.isEmpty &&
+                                error == null &&
+                                (!browseOnly || busy))
                               Padding(
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 40,
@@ -291,37 +309,38 @@ class _ProposalPageState extends State<_ProposalPage> {
                           Text('${_ago(p["timestamp"])} ago'),
                       ],
                     ),
-                    if (widget.wallets.length == 1)
-                      Text(
-                        widget.wallets.single['name'],
-                        overflow: TextOverflow.ellipsis,
-                      )
-                    else
-                      DropdownButton<int>(
-                        value: id,
-                        isExpanded: true,
-                        items: [
-                          for (final wallet in widget.wallets)
-                            DropdownMenuItem(
-                              value: wallet['id'] as int,
-                              child: Row(
-                                children: [
-                                  Image.asset(_assetLogo('DCR'), width: 24),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      wallet['name'],
-                                      overflow: TextOverflow.ellipsis,
+                    if (p['readOnly'] != true)
+                      if (widget.wallets.length == 1)
+                        Text(
+                          widget.wallets.single['name'],
+                          overflow: TextOverflow.ellipsis,
+                        )
+                      else
+                        DropdownButton<int>(
+                          value: id,
+                          isExpanded: true,
+                          items: [
+                            for (final wallet in widget.wallets)
+                              DropdownMenuItem(
+                                value: wallet['id'] as int,
+                                child: Row(
+                                  children: [
+                                    Image.asset(_assetLogo('DCR'), width: 24),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        wallet['name'],
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) setState(() => id = v);
-                        },
-                      ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) setState(() => id = v);
+                          },
+                        ),
                     const SizedBox(height: 16),
                     if (total > 0) ...[
                       Row(
@@ -336,8 +355,10 @@ class _ProposalPageState extends State<_ProposalPage> {
                         backgroundColor: const Color(0xffe47350),
                       ),
                     ],
-                    valueRow('Total votes', '$total'),
-                    valueRow('Quorum requirement', '${p["quorum"] ?? 0}%'),
+                    if (p['readOnly'] != true)
+                      valueRow('Total votes', '$total'),
+                    if (p['readOnly'] != true)
+                      valueRow('Quorum requirement', '${p["quorum"] ?? 0}%'),
                     valueRow('Discussions', '${p["comments"] ?? 0}'),
                     valueRow('Published', date(p['published'])),
                     const Align(
