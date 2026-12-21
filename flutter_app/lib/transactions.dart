@@ -211,41 +211,85 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     }
   }
 
-  void _export() => showDialog<void>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      scrollable: true,
-      title: const Text('Export transactions'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text('CSV preview · loaded rows only'),
-          SelectableText(
-            [
-              'Wallet,Asset,Type,Amount,Hash',
-              for (final tx in _rows.where(_matches))
-                [
-                  for (final key in [
-                    'walletName',
-                    'asset',
-                    'type',
-                    'amount',
-                    'hash',
-                  ])
-                    '"${(tx[key] ?? '').toString().replaceAll('"', '""')}"',
-                ].join(','),
-            ].join('\n'),
+  bool _exporting = false;
+
+  Future<void> _export() async {
+    if (_exporting) return;
+    final wallets = _wallets
+        .where((wallet) => _walletId == null || wallet['id'] == _walletId)
+        .toList();
+    if (wallets.isEmpty) return;
+    final scope = wallets.length == 1
+        ? wallets.first['name'] ?? wallets.first['asset']
+        : 'all ${wallets.length} open wallets';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Export transactions'),
+        content: Text(
+          'Save the complete history of $scope as a CSV file? '
+          'This includes all transaction types, dates and directions, '
+          'regardless of search and filters. Keep the file private.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Export'),
           ),
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('Done'),
-        ),
-      ],
-    ),
-  );
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => _exporting = true);
+    void notify(String message) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+      }
+    }
+
+    try {
+      final csv = TransactionCsv();
+      for (final wallet in wallets) {
+        final seen = <String>{};
+        while (true) {
+          final page = await _transactionPage(
+            widget.backend,
+            wallet,
+            offset: seen.length,
+            limit: 100,
+            newest: true,
+          );
+          if (!mounted) return;
+          for (final tx in page.rows) {
+            if (!seen.add(tx['hash'] as String)) {
+              // A new transaction can shift the next page during export.
+              notify('Transaction history changed. Please export again.');
+              return;
+            }
+            csv.add(tx);
+          }
+          if (!page.more) break;
+        }
+      }
+      if (csv.count == 0) {
+        notify('No transactions to export.');
+      } else if (await csv.save()) {
+        notify(
+          'Saved ${csv.count} ${csv.count == 1 ? "transaction" : "transactions"} to CSV.',
+        );
+      }
+    } on Object catch (error) {
+      notify('Could not export transactions. $error');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
 
   Widget _walletPicker(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -308,7 +352,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
   Widget _filter() => PopupMenuButton<String>(
     tooltip: 'Filter',
-    enabled: !_loading,
+    enabled: !_loading && !_exporting,
     icon: const Icon(Icons.filter_list),
     onSelected: (action) {
       switch (action) {
@@ -445,7 +489,16 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                             ),
                           ),
                         ),
-                      _filter(),
+                      if (_exporting)
+                        const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      else
+                        _filter(),
                     ],
                   ),
                   if (_showSearch || widget.wallets.isEmpty)

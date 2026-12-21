@@ -23,6 +23,7 @@ type plan struct {
 	SendMax         bool
 	Recipients      []recipient
 	Inputs          []string
+	FeeRate         *int64 // Sat/kvB (BTC) or Lit/kvB (LTC). Omit for wallet default.
 }
 type sendDraft struct {
 	plan    plan
@@ -77,6 +78,15 @@ func (s *Service) sendPrepare(raw json.RawMessage) (object, error) {
 	if e = a.NewUnsignedTx(*p.AccountNumber, selected); e != nil {
 		return nil, e
 	}
+	if p.FeeRate != nil {
+		tx, ok := author(a).(interface{ SetFeeRatePerKVByte(int64) error })
+		if !ok {
+			return nil, errors.New("manual fee rates are available for BTC and LTC only")
+		}
+		if e = tx.SetFeeRatePerKVByte(*p.FeeRate); e != nil {
+			return nil, e
+		}
+	}
 	var total int64
 	for i, r := range append([]recipient{{p.Address, p.Amount}}, p.Recipients...) {
 		address := strings.TrimSpace(r.Address)
@@ -102,6 +112,9 @@ func (s *Service) sendPrepare(raw json.RawMessage) (object, error) {
 	if e != nil {
 		return nil, e
 	}
+	if p.FeeRate != nil && *p.FeeRate != fee.FeeRate {
+		return nil, errors.New("wallet did not apply the requested fee rate")
+	}
 	if p.SendMax {
 		if fee.Change == nil || fee.Change.UnitValue <= 0 {
 			return nil, errors.New("no spendable change for send max")
@@ -111,7 +124,19 @@ func (s *Service) sendPrepare(raw json.RawMessage) (object, error) {
 	}
 	s.sequence++
 	s.draft = &sendDraft{p, s.sequence, time.Now().Add(5 * time.Minute), fee.Fee.UnitValue, author(a)}
-	return object{"amount": a.ToAmount(total).String(), "fee": a.ToAmount(fee.Fee.UnitValue).String(), "draft": s.sequence, "estimatedSize": fee.EstimatedSignedSize}, nil
+	unit := "B"
+	switch a.(type) {
+	case *btc.Asset, *ltc.Asset:
+		unit = "vB"
+	}
+	return object{
+		"estimatedSizeUnit": unit,
+		"amount":            a.ToAmount(total).String(),
+		"fee":               a.ToAmount(fee.Fee.UnitValue).String(),
+		"draft":             s.sequence,
+		"estimatedSize":     fee.EstimatedSignedSize,
+		"feeRate":           fee.FeeRate,
+	}, nil
 }
 func (s *Service) sendBroadcast(raw json.RawMessage) (map[string]string, error) {
 	var p struct {
@@ -144,7 +169,7 @@ func (s *Service) sendBroadcast(raw json.RawMessage) (map[string]string, error) 
 	if e != nil {
 		return nil, e
 	}
-	if fee.Fee.UnitValue != d.fee {
+	if fee.Fee.UnitValue != d.fee || (p.FeeRate != nil && *p.FeeRate != fee.FeeRate) {
 		return nil, errors.New("transaction fee changed")
 	}
 	hash, e := a.Broadcast(p.Passphrase, strings.TrimSpace(p.Label))

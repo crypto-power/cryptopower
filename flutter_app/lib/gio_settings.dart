@@ -174,25 +174,31 @@ Future<void> showDexSeed(BuildContext context, String seed) async {
   }
 }
 
-/// Read only the active service's bounded, redacted events.
-class SessionLogPage extends StatefulWidget {
-  const SessionLogPage({super.key, required this.backend, this.walletId});
+/// One bounded page at a time. Keep only the cursors when browsing older
+/// entries, and pause live refresh there so incoming records cannot move them.
+class DiagnosticLogPage extends StatefulWidget {
+  const DiagnosticLogPage({super.key, required this.backend, this.walletId});
   final WalletBackend backend;
   final int? walletId;
 
   @override
-  State<SessionLogPage> createState() => _SessionLogPageState();
+  State<DiagnosticLogPage> createState() => _DiagnosticLogPageState();
 }
 
-class _SessionLogPageState extends State<SessionLogPage> {
+class _DiagnosticLogPageState extends State<DiagnosticLogPage> {
   Timer? _timer;
+  int _request = 0;
+  List<int> _pages = const [];
+  int? _older;
   String? _log;
+  String? _asset;
   bool _failed = false;
+  bool _paused = false;
 
   @override
   void initState() {
     super.initState();
-    _read();
+    _read(const []);
   }
 
   @override
@@ -201,24 +207,44 @@ class _SessionLogPageState extends State<SessionLogPage> {
     super.dispose();
   }
 
-  Future<void> _read() async {
+  Future<void> _read(List<int> pages) async {
+    _timer?.cancel();
+    final request = ++_request;
     try {
       final data = await widget.backend.call(
         widget.walletId == null ? 'applicationLog' : 'walletLog',
-        {'walletId': ?widget.walletId},
+        {'walletId': ?widget.walletId, 'cursor': ?pages.lastOrNull},
       );
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       final text = data['log'] as String;
-      if (_log != text || _failed) {
+      final older = data['cursor'] as int?;
+      final asset = data['asset'] as String?;
+      if (_log != text ||
+          _older != older ||
+          _asset != asset ||
+          _pages.lastOrNull != pages.lastOrNull ||
+          _failed) {
         setState(() {
+          _pages = pages;
+          _older = older;
+          _asset = asset;
           _log = text;
           _failed = false;
         });
       }
-      _timer = Timer(const Duration(seconds: 2), _read);
+      if (pages.isEmpty && !_paused) {
+        _timer = Timer(const Duration(seconds: 2), () => _read(const []));
+      }
     } on Object {
-      if (mounted) setState(() => _failed = true);
+      if (mounted && request == _request) setState(() => _failed = true);
     }
+  }
+
+  void _toggleRefresh() {
+    setState(() => _paused = !_paused);
+    _timer?.cancel();
+    _request++;
+    if (!_paused) _read(const []);
   }
 
   @override
@@ -226,25 +252,94 @@ class _SessionLogPageState extends State<SessionLogPage> {
     final title = widget.walletId == null ? 'Application log' : 'Wallet log';
     if (_failed) {
       return PageList(title, [
-        const Text('Could not read the session log.'),
+        const Text(
+          'This log page is unavailable. Older entries may have expired.',
+        ),
         TextButton(
-          onPressed: () {
-            setState(() => _failed = false);
-            _read();
-          },
-          child: const Text('Retry'),
+          onPressed: () => _read(const []),
+          child: const Text('Retry latest'),
         ),
       ]);
     }
-    if (_log == null) {
+    final log = _log;
+    if (log == null) {
       return PageList(title, const [
         Center(child: CircularProgressIndicator()),
       ]);
     }
-    if (_log!.isEmpty) {
-      return PageList(title, const [Text('No events logged this session.')]);
-    }
-    return LogPage(title: translate(context, title), log: _log);
+    final text = log.split('\n').reversed.join('\n');
+    return PageList(
+      title,
+      key: ValueKey(_pages.lastOrNull),
+      actions: [
+        if (_pages.isEmpty)
+          IconButton(
+            tooltip: _paused ? 'Resume live updates' : 'Pause live updates',
+            onPressed: _toggleRefresh,
+            icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
+          )
+        else
+          IconButton(
+            tooltip: 'Latest entries',
+            onPressed: () => _read(const []),
+            icon: const Icon(Icons.first_page),
+          ),
+        IconButton(
+          tooltip: 'Copy page',
+          onPressed: log.isEmpty
+              ? null
+              : () => Clipboard.setData(ClipboardData(text: text)),
+          icon: const Icon(Icons.copy),
+        ),
+      ],
+      [
+        if (log.isEmpty)
+          const Text('No entries at the selected log level.')
+        else ...[
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  [
+                    if (_asset != null) 'All $_asset wallets',
+                    'Newest first',
+                  ].join(' · '),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              if (_pages.isNotEmpty)
+                TextButton(
+                  onPressed: () => _read(_pages.sublist(0, _pages.length - 1)),
+                  child: const Text('Newer'),
+                ),
+              if (_older case final older?)
+                TextButton(
+                  onPressed: () => _read([..._pages, older]),
+                  child: const Text('Older'),
+                ),
+            ],
+          ),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: SelectableText(
+                text,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                  height: 1.45,
+                ),
+              ),
+            ),
+          ),
+          if (_older case final older?)
+            TextButton(
+              onPressed: () => _read([..._pages, older]),
+              child: const Text('Older entries'),
+            ),
+        ],
+      ],
+    );
   }
 }
 
@@ -258,6 +353,7 @@ class AppSettings extends StatefulWidget {
 
 class _AppSettingsState extends State<AppSettings> {
   late final status = widget.backend?.call('status');
+  late Future<bool>? _alerts = widget.backend?.systemAlerts();
   Map? updated;
   bool saving = false;
   Future<void> save(String name, Object value) async {
@@ -273,6 +369,10 @@ class _AppSettingsState extends State<AppSettings> {
         else if (value is Map<String, String>)
           ...value,
       });
+      if (mounted && name == 'notifications' && value == true) {
+        _alerts = widget.backend!.systemAlerts(request: true);
+        await _alerts;
+      }
       if (mounted) setState(() => updated = result);
     } on Object catch (e) {
       if (mounted) {
@@ -632,6 +732,24 @@ class _AppSettingsState extends State<AppSettings> {
             toggle('Transaction Notification')
           else
             liveToggle('Transaction Notification', 'notifications'),
+          if (prefs?['notifications'] == true)
+            FutureBuilder<bool>(
+              future: _alerts,
+              builder: (context, permission) => permission.data == false
+                  ? ListTile(
+                      title: const Text('System notifications are off'),
+                      subtitle: const Text(
+                        'Alerts still appear in the app. If prompted, allow notifications or enable them in device settings.',
+                      ),
+                      trailing: TextButton(
+                        onPressed: () => setState(() {
+                          _alerts = widget.backend!.systemAlerts(request: true);
+                        }),
+                        child: const Text('Allow'),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
         ]),
         group('Network Privacy', [
           if (prefs != null)
@@ -817,7 +935,7 @@ class _AppSettingsState extends State<AppSettings> {
             context,
             'View Application Log',
             widget.backend != null && session == null
-                ? SessionLogPage(backend: widget.backend!)
+                ? DiagnosticLogPage(backend: widget.backend!)
                 : LogPage(
                     log: session == null ? null : '[INF] Preview wallet opened',
                   ),

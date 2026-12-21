@@ -101,8 +101,8 @@ func TestManualRescanReport(t *testing.T) {
 	for i := 0; i < 205; i++ {
 		a.recordPeerCount(int32(i))
 	}
-	if len(strings.Split(a.events.text(), "\n")) != 200 {
-		t.Fatal("unbounded event log")
+	if a.revision.Load() != 207 {
+		t.Fatal("missed peer change")
 	}
 }
 
@@ -144,8 +144,8 @@ func TestApplicationPreferencesAndLogs(t *testing.T) {
 	}
 	s.Close()
 	s = open()
-	if read()["logLevel"] != "error" || read()["notifications"] != true || log() != "" {
-		t.Fatal("session data or preferences incorrect after restart")
+	if read()["logLevel"] != "error" || read()["notifications"] != true || !strings.Contains(log(), before) {
+		t.Fatal("persisted log or preferences incorrect after restart")
 	}
 	call(t, s, "level", "setPreference", `{"name":"logLevel","value":"debug"}`)
 	if !strings.Contains(log(), "Application preferences updated") {

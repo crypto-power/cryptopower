@@ -92,14 +92,32 @@ and can expose controls ahead of the live implementation.
 
 | Area | Connected to Go | Remaining work |
 | --- | --- | --- |
-| Startup and overview | Saved launch state, startup authentication, wallet reopening, balances across open wallets, sync, recent transactions, cached proposals and local exchange orders | Verify upgrades from shipping builds and desktop layouts. Transaction alerts currently appear inside the app for the active wallet. |
+| Startup and overview | Saved launch state, authentication, wallet reopening, balances, sync, recent transactions, proposals, exchange orders and transaction alerts across wallets. Android and iOS can show local alerts during background sync. | Verify upgrades from shipping builds, desktop layouts and OS permission prompts on devices. |
 | Wallet and account settings | Wallet selection, rename, lock, passphrase, deletion, accounts, peer preferences, stats, blockchain rescan and cancellation, Decred address discovery and spending preferences | Validate a full rescan on each chain with a known history. |
-| Transactions and transfers | Search and filter, details, explorer links, address generation, QR code, inputs, multiple recipients, internal destinations, fee review and broadcast | Search and CSV preview use loaded rows. File export, rebroadcast and manual BTC/LTC fees remain open. Validate funded sends separately. |
+| Transactions and transfers | Search and filter, details, explorer links, address generation, QR code, inputs, multiple recipients, internal destinations, manual BTC/LTC fee rates, fee review, broadcast and full CSV export for selected wallets | Search uses loaded rows. Manual rebroadcast remains open. Test mobile save dialogs and funded sends on public test networks. |
 | Backup and security | Seed backup, word recovery, watch-only import, message signing and verification | Hex restore remains in preview. |
 | Staking and privacy | VSP selection, ticket purchases, automatic buyer, balances, mixer setup, account reassignment and progress | Verify funded ticket and mixer workflows and complete ticket-specific details. |
 | Governance | Cached proposals and details, agenda choices, treasury policies and voting with eligible wallets | Verify a ballot against a compatible service. |
-| Trading on supported platforms | Provider history, sync, filters, quotes and order creation. DCRDEX setup, bond and trade review, fee estimates, market books, orders, backup and reset | Book refresh is every 15 seconds. Quote volume is estimated. Validate live providers, bonds, order lifecycle and scheduling. Automatic server discovery and bond renewal remain open. |
-| App settings | Per-API permissions, exchange rates, preferences, log levels and the latest 200 session events | Full log files, runtime network switching, update checks and complete translations remain open. |
+| Trading on supported platforms | Provider history, sync, quotes and orders. DCRDEX known servers, opt-in discovery, view-only books, candles, maximum lots, bond and renewal review, market and limit orders, fees, paged history, settlement details, backup and reset | Verify funded bonds, live execution, settlement and provider schedules in a controlled trading environment. |
+| App settings | Per-API permissions, exchange rates, preferences, log levels and live and archived application and asset logs | Runtime network switching, update checks and complete translations remain open. |
+
+### Verify alerts, exports and trading
+
+1. On a disposable synced wallet, enable Transaction Notification. Check the
+   permission prompt, foreground alert, tap to history and background alert.
+   Repeat with permission denied. A rescan must not replay old alerts.
+2. In Transactions, select one wallet or all wallets. Choose Export
+   transactions, check the scope and save. Confirm that the CSV includes
+   pages beyond the displayed list and that cancellation leaves no export.
+3. In Settings, change Log Level and open View Application Log. Reopen
+   after restart, load older records, then check View Log for each asset.
+4. On Android or desktop, open DCRDEX settings, select a server and get
+   its configuration. Choose Watch market without a bond. Confirm the
+   connection and check that depth and volume load with trading disabled.
+   Account discovery and posting or renewing a bond require separate approval.
+
+See [the integration test commands](README.md#isolated-payments-and-public-market-data)
+for funded local payments, matching and public market data.
 
 ### Verify launch, About and rescan
 

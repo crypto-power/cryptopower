@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 class _Backend implements WalletBackend {
   final calls = <String, Map<String, Object?>>{};
   int tier = 1;
+  bool registered = true, watching = false;
   int overlap = 0;
   Map<String, Object> get market => {
     'base': 'DCR',
@@ -13,6 +14,7 @@ class _Backend implements WalletBackend {
     'host': 'example.test:7232',
     'market': 'dcr_btc',
     'tier': tier,
+    'viewOnly': watching,
     'pending': tier == 0 ? 1 : 0,
     'lot': 10000000,
     'step': 10,
@@ -64,8 +66,80 @@ class _Backend implements WalletBackend {
             },
           ],
         };
+      case 'dexBookClose':
+        return {};
+      case 'dexWatch':
+        watching = true;
+        return {
+          'loggedIn': true,
+          'markets': [market],
+          'orders': [],
+        };
+      case 'dexServer':
+        return {
+          'configured': registered || watching,
+          'registered': registered,
+          'host': params['host'],
+          'target': 2,
+          'tier': 1,
+          'asset': 42,
+          'bonds': [
+            {
+              'asset': 42,
+              'symbol': 'DCR',
+              'amount': 100000000,
+              'linked': true,
+              'required': 2,
+            },
+          ],
+        };
+      case 'dexBondOptionsReview':
+      case 'dexBondReview':
+        return {
+          ...params,
+          'asset': 'DCR',
+          'tier': params['lots'],
+          'currentTier': 1,
+          'registered': registered,
+          'target': 2,
+          'amount': 100000000,
+          'buffer': 5000,
+          'cap': 800000000,
+          'review': 45,
+        };
+      case 'dexMax':
+        return {'lots': 3};
+      case 'dexOrders':
+        return {
+          if (params['orderID'] == null) 'next': 'page2',
+          'orders': [
+            {
+              'id': params['orderID'] == null ? 'fixture-1' : 'fixture-2',
+              'sell': true,
+              'type': 'limit',
+              'quantity': 100000000,
+              'rate': 12345,
+              'filled': 100000000,
+              'settled': '100%',
+              'status': 'executed',
+              'stamp': 100000,
+              'matches': [
+                {
+                  'id': 'fixture-match',
+                  'quantity': 100000000,
+                  'rate': 12345,
+                  'status': 'complete',
+                  'redeem': 'fixture-redemption',
+                },
+              ],
+            },
+          ],
+        };
+      case 'dexBookUpdates':
       case 'dexBook':
         return {
+          'stream': 17,
+          'volume': {'base': 100000000, 'quote': 22405, 'end': 1700000000000},
           'epoch': 24,
           'mid': 23150,
           'market': market,
@@ -155,7 +229,127 @@ Future<void> tap(WidgetTester tester, Finder target) async {
   await tester.pumpAndSettle();
 }
 
+// The settings screen keeps its progress bar active while approval is pending.
+Future<void> _approvalTap(WidgetTester tester, Finder target) async {
+  await tester.ensureVisible(target);
+  await tester.pump(const Duration(milliseconds: 350));
+  await tester.tap(target);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
+}
+
 void main() {
+  testWidgets(
+    'The live book uses server quote volume, depth and releases the subscription',
+    (tester) async {
+      final backend = await _start(tester);
+      expect(find.text('0.00022405'), findsOneWidget);
+      expect(find.textContaining('≈'), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(backend.calls['dexBookUpdates']?['stream'], 17);
+      await tap(tester, find.text('10').first);
+      await tap(tester, find.text('25').last);
+      expect(backend.calls['dexBookUpdates']?['depth'], 25);
+      await tap(tester, find.byTooltip('DCRDEX settings'));
+      expect(backend.calls['dexBookClose']?['stream'], 17);
+    },
+  );
+
+  testWidgets(
+    'Max uses the current price without submitting, and history pages by market',
+    (tester) async {
+      final backend = await _start(tester);
+      await tap(tester, find.text('Max'));
+      expect(backend.calls['dexMax']?['rate'], 23150);
+      expect(find.text('0.3'), findsOneWidget);
+      await tap(tester, find.text('Trade History').last);
+      expect(backend.calls['dexOrders']?['market'], 'dcr_btc');
+      await tap(tester, find.text('Load more orders'));
+      expect(backend.calls['dexOrders']?['orderID'], 'page2');
+      expect(find.text('Sell DCR/BTC · limit'), findsNWidgets(2));
+      await tap(tester, find.text('Sell DCR/BTC · limit').first);
+      expect(find.text('Settled'), findsOneWidget);
+      await tap(tester, find.text('1 DCR at 0.00012345 BTC'));
+      expect(
+        find.textContaining('fixture-redemption', findRichText: true),
+        findsOneWidget,
+      );
+      expect(backend.calls.containsKey('dexReview'), false);
+    },
+  );
+
+  testWidgets('View-only market needs consent and no trading identity', (
+    tester,
+  ) async {
+    final backend = await _start(tester);
+    backend.registered = false;
+    await _approvalTap(tester, find.byTooltip('DCRDEX settings'));
+    await _approvalTap(tester, find.text('Get server configuration'));
+    final watch = find.text('Watch market without a bond');
+    await _approvalTap(tester, watch);
+    await _approvalTap(tester, find.text('Cancel'));
+    expect(backend.calls.containsKey('dexWatch'), false);
+    await _approvalTap(tester, watch);
+    await _approvalTap(tester, find.text('Confirm'));
+    expect(backend.calls['dexWatch'], {
+      'host': 'example.test:7232',
+      'certificate': '',
+    });
+    expect(find.textContaining('View only'), findsOneWidget);
+    for (final method in [
+      'dexDiscover',
+      'dexWallet',
+      'dexReview',
+      'dexConfirm',
+    ]) {
+      expect(backend.calls.containsKey(method), false);
+    }
+  });
+
+  testWidgets('Discovery and new bond renewal require explicit consent', (
+    tester,
+  ) async {
+    final backend = await _start(tester);
+    backend.registered = false;
+    await _approvalTap(tester, find.byTooltip('DCRDEX settings'));
+    await _approvalTap(tester, find.text('Discover account'));
+    await _approvalTap(tester, find.text('Cancel'));
+    expect(backend.calls.containsKey('dexDiscover'), false);
+    await _approvalTap(tester, find.text('Get server configuration'));
+    expect(backend.calls['dexServer']?['host'], 'example.test:7232');
+    await _approvalTap(tester, find.text('Review DCR bond'));
+    expect(backend.calls['dexBondReview']?['maintainTier'], false);
+    await _approvalTap(tester, find.text('Cancel'));
+    await _approvalTap(tester, find.text('Automatically renew this bond'));
+    await _approvalTap(tester, find.text('Review DCR bond'));
+    expect(backend.calls['dexBondReview']?['maintainTier'], true);
+    expect(find.textContaining('8 DCR', findRichText: true), findsOneWidget);
+    await _approvalTap(tester, find.text('Cancel'));
+    expect(backend.calls.containsKey('dexConfirm'), false);
+  });
+
+  testWidgets(
+    'Existing DEX renewal settings are reviewed independently of new bonds',
+    (tester) async {
+      final backend = await _start(tester);
+      await _approvalTap(tester, find.byTooltip('DCRDEX settings'));
+      await _approvalTap(tester, find.text('Get server configuration'));
+      await _approvalTap(tester, find.text('Review DCR automatic renewal'));
+      expect(backend.calls['dexBondOptionsReview']?['maintainTier'], true);
+      await _approvalTap(tester, find.text('Cancel'));
+      await _approvalTap(
+        tester,
+        find.text('Review stopping automatic renewal'),
+      );
+      expect(backend.calls['dexBondOptionsReview']?['maintainTier'], false);
+      expect(backend.calls['dexBondOptionsReview']?['lots'], 0);
+      await _approvalTap(tester, find.text('Cancel'));
+      expect(backend.calls.containsKey('dexConfirm'), false);
+      expect(backend.calls.containsKey('dexBondReview'), false);
+    },
+  );
+
   testWidgets(
     'Overview reads cached trades and opens history without starting DEX',
     (tester) async {

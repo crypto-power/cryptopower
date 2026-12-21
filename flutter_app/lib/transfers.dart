@@ -661,11 +661,53 @@ class _SendScreenState extends _TransferState<SendScreen>
   final _amountController = TextEditingController();
   final _labelController = TextEditingController();
   final _passphraseController = TextEditingController();
+  final _feeRateController = TextEditingController();
+  int? _estimatedRate;
+  int? _estimatedSize;
+  bool get _hasFeeRate => reviewedSend && (_asset == 'BTC' || _asset == 'LTC');
+  String get _rateUnit => _asset == 'LTC' ? 'Lit/kvB' : 'Sat/kvB';
+
+  int? get _manualRate => _hasFeeRate
+      ? int.tryParse(_feeRateController.text.trim(), radix: 10)
+      : null;
+
+  String? get _rateError {
+    if (!_hasFeeRate || _feeRateController.text.trim().isEmpty) return null;
+    final rate = _manualRate;
+    if (rate == null || rate < 1000) {
+      return 'Enter a whole number of at least 1,000 $_rateUnit.';
+    }
+    // The wallet multiplies the rate by size before dividing by 1000.
+    if (rate > 0x7fffffffffffffff ~/ 4000000) {
+      return 'Fee rate too large.';
+    }
+    return null;
+  }
+
+  void _rateChanged() {
+    setState(() {
+      draft = null;
+      _estimatedFee = null;
+      _estimatedAmount = null;
+      _error = null;
+      if (_sendMax) _amountController.clear();
+    });
+  }
+
+  String? get _rateSummary {
+    if (!_hasFeeRate || _estimatedFee == null || _estimatedRate == null) {
+      return null;
+    }
+    final size = _estimatedSize;
+    return '$_estimatedRate $_rateUnit${size != null && size > 0 ? ' · $size vB' : ''}';
+  }
+
   bool reviewedSend = false;
   int? draft;
   Set<String> selected = {};
   Map<String, Object?> get extras => {
     if (reviewedSend) ...{
+      'feeRate': ?_manualRate,
       'inputs': selected.toList(),
       'recipients': [
         for (final k in _additionalRecipients)
@@ -797,6 +839,7 @@ class _SendScreenState extends _TransferState<SendScreen>
     }
     _addressController.dispose();
     _amountController.dispose();
+    _feeRateController.dispose();
     _labelController.dispose();
     _passphraseController.dispose();
     super.dispose();
@@ -817,6 +860,7 @@ class _SendScreenState extends _TransferState<SendScreen>
     _addressController.clear();
     _amountController.clear();
     _labelController.clear();
+    _feeRateController.clear();
     _additionalRecipients.clear();
     for (final editor in _addresses.values) {
       editor.dispose();
@@ -1004,8 +1048,9 @@ class _SendScreenState extends _TransferState<SendScreen>
   }
 
   Future<void> _prepare() async {
-    if (_busy || !_synced) return;
+    if (_busy || !_synced || _rateError != null) return;
     final session = _session;
+    final requestedRate = _manualRate;
     draft = null;
     if (!reviewedSend && _additionalRecipients.isNotEmpty) return;
     final accountNumber = _accountNumber;
@@ -1032,7 +1077,17 @@ class _SendScreenState extends _TransferState<SendScreen>
         'sendMax': _sendMax,
       });
       if (!mounted || session != _session) return;
+      if (requestedRate != null && result['feeRate'] != requestedRate) {
+        setState(
+          () => _error = 'Wallet could not confirm the requested fee rate.',
+        );
+        return;
+      }
       setState(() {
+        _estimatedRate = result['feeRate'] as int?;
+        _estimatedSize = result['estimatedSizeUnit'] == 'vB'
+            ? result['estimatedSize'] as int?
+            : null;
         draft = result['draft'] as int?;
         _estimatedFee = result['fee'] as String?;
         _estimatedAmount = result['amount'] as String?;
@@ -1108,6 +1163,7 @@ class _SendScreenState extends _TransferState<SendScreen>
               'Estimated fee: '
               '${formatWalletAmount(reviewedFee, _asset)}',
             ),
+            if (_rateSummary case final rate?) Text('Fee rate: $rate'),
             Text('Total cost: $cost'),
             Text('Balance after send: $after'),
           ],
@@ -1294,7 +1350,10 @@ class _SendScreenState extends _TransferState<SendScreen>
   @override
   List<Widget> _fields(BuildContext context) {
     final enabled =
-        _synced && !_busy && (reviewedSend || _additionalRecipients.isEmpty);
+        _synced &&
+        !_busy &&
+        _rateError == null &&
+        (reviewedSend || _additionalRecipients.isEmpty);
     final (cost, balance) = _totals;
     return [
       if (_synced || widget.embedded) ...[
@@ -1401,6 +1460,34 @@ class _SendScreenState extends _TransferState<SendScreen>
                     'Multiple recipients are available for layout preview only. Remove the extra recipients to send.',
                   ),
                 ),
+              if (_hasFeeRate) ...[
+                const SizedBox(height: 8),
+                TextField(
+                  key: const ValueKey('send-fee-rate'),
+                  controller: _feeRateController,
+                  enabled: !_busy,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => _rateChanged(),
+                  decoration: InputDecoration(
+                    labelText: 'Fee rate ($_rateUnit)',
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    hintText: 'Wallet default',
+                    errorText: _rateError,
+                    errorMaxLines: 2,
+                    suffixIcon: _feeRateController.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Use wallet default',
+                            onPressed: () {
+                              _feeRateController.clear();
+                              _rateChanged();
+                            },
+                            icon: const Icon(Icons.close),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
               TextField(
                 controller: _labelController,
                 decoration: const InputDecoration(
@@ -1426,6 +1513,8 @@ class _SendScreenState extends _TransferState<SendScreen>
             ],
           ),
         ),
+        if (_rateSummary case final rate?)
+          _DetailBalanceRow(label: 'Fee rate', amount: rate),
         if (_estimatedFee != null)
           _DetailBalanceRow(
             label: 'Estimated network fee',

@@ -2,6 +2,24 @@ import Flutter
 import Flutterbridge
 import UIKit
 import BackgroundTasks
+import UserNotifications
+
+// A separate object keeps the Go listener from retaining the app delegate.
+private final class TransactionAlerts: NSObject, FlutterbridgeTransactionNotifierProtocol {
+  static let identifier = "wallet.transaction"
+
+  func notifyTransaction() {
+    DispatchQueue.main.async {
+      guard UIApplication.shared.applicationState != .active else { return }
+      let content = UNMutableNotificationContent()
+      content.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "CryptoPower"
+      content.body = "New wallet transaction"
+      content.sound = .default
+      UNUserNotificationCenter.current().add(
+        UNNotificationRequest(identifier: Self.identifier, content: content, trigger: nil))
+    }
+  }
+}
 
 // Keep the system progress bar and its lock-screen text on the same scale.
 // Parallel wallets finish when the slowest wallet is done.
@@ -98,6 +116,19 @@ struct SyncRetry {
       binaryMessenger: controller.binaryMessenger)
     channel.setMethodCallHandler { [weak self] call, reply in
       guard let self = self else { return }
+      if call.method == "requestTransactionAlerts" {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+          DispatchQueue.main.async { reply(granted) }
+        }
+        return
+      }
+      if call.method == "transactionAlertsAllowed" {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+          let granted = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+          DispatchQueue.main.async { reply(granted) }
+        }
+        return
+      }
       self.walletQueue.async {
         let value = self.handle(call)
         DispatchQueue.main.async { reply(value) }
@@ -120,6 +151,7 @@ struct SyncRetry {
         var error: NSError?
         service = FlutterbridgeNewService(root.path, network, &error)
         if service == nil { return failure }
+        service?.setTransactionNotifier(TransactionAlerts())
         return nil
       } catch { return failure }
     case "call":
@@ -144,6 +176,7 @@ struct SyncRetry {
       return reply
     case "close":
       DispatchQueue.main.async { self.finishSync(success: false) }
+      service?.setTransactionNotifier(nil)
       service?.close()
       service = nil
       return nil
@@ -213,6 +246,7 @@ struct SyncRetry {
   }
 
   override func applicationDidBecomeActive(_ application: UIApplication) {
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [TransactionAlerts.identifier])
     privacyCover?.removeFromSuperview()
     privacyCover = nil
     super.applicationDidBecomeActive(application)

@@ -557,21 +557,235 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
       'walletPassword': spending,
     });
     message = 'Wallet linked.';
+    server = {};
+    renew = false;
     await load();
   }
 
-  Future<void> review(Map row, {Map<String, Object?>? order}) async {
-    final bond = order == null;
-    final result = await backend.perform(
-      bond ? 'dexBondReview' : 'dexReview',
-      order ??
-          {
-            'host': host,
-            'certificate': certificate,
-            'asset': row['asset'],
-            'lots': int.tryParse(bondLots),
-          },
-    );
+  bool renew = false;
+  List<String> get knownHosts => <String>{
+    ...(data['servers'] as List? ?? []).cast<String>(),
+    for (final m in data['markets']) m['host'] as String,
+  }.toList();
+  String? selectedHost;
+
+  void chooseHost(String? value) {
+    selectedHost = value;
+    host = value ?? '';
+    certificate = '';
+    server = {};
+    renew = false;
+  }
+
+  Future<void> configure({bool discover = false}) async {
+    String? pw;
+    if (discover) {
+      if (!await confirmAction(
+            context,
+            'Discover DEX account?',
+            'Check $host for an existing account using your DEX identity. This can link your account on this device.',
+          ) ||
+          !mounted ||
+          !foreground) {
+        return;
+      }
+      pw = await dexPassword();
+      if (pw == null || !mounted || !foreground) return;
+    }
+    server = await backend.perform(discover ? 'dexDiscover' : 'dexServer', {
+      'host': host,
+      'certificate': certificate,
+      if (discover) 'password': pw,
+    });
+    renew = false;
+    if (discover) {
+      message = server['registered'] == true
+          ? 'Account found.'
+          : 'No registered account found.';
+      if (server['registered'] == true) await load();
+    }
+  }
+
+  Future<void> watchMarket() async {
+    final target = host;
+    final cert = certificate;
+    if (!await confirmAction(
+          context,
+          'Watch this market?',
+          'Save $target and connect when DCRDEX starts. View public order books without account discovery, wallet access or a bond.',
+        ) ||
+        !mounted ||
+        !foreground) {
+      return;
+    }
+    data = await backend.perform('dexWatch', {
+      'host': target,
+      'certificate': cert,
+    });
+    if (!mounted) return;
+    chooseHost(target);
+    setup = false;
+    if ((data['markets'] as List).isEmpty) {
+      message = 'This server has no supported markets.';
+    }
+  }
+
+  Future<void> bondReview(
+    Map row, {
+    bool options = false,
+    bool stop = false,
+  }) async {
+    final result = await backend
+        .perform(options ? 'dexBondOptionsReview' : 'dexBondReview', {
+          'host': server['host'],
+          'certificate': certificate,
+          'asset': row['asset'],
+          'lots': stop ? 0 : int.tryParse(bondLots),
+          'maintainTier': !stop && (options || renew),
+        });
+    final asset = result['asset'];
+    final enabling = result['maintainTier'] == true;
+    final title = stop
+        ? 'Stop automatic renewal?'
+        : options
+        ? 'Change automatic renewal?'
+        : 'Post bond';
+    final summary = [
+      "${result['host']} · effective tier ${result['currentTier']}",
+      if (stop)
+        "Stop maintaining tier ${result['target']}. Existing bonds stay locked until they expire. Your trading tier may fall."
+      else ...[
+        if (!options)
+          "Lock ${_coins(result['amount'])} $asset as a fidelity bond.",
+        if (enabling)
+          "Authorize automatic bond payments from your $asset wallet to maintain tier ${result['tier']} (${_coins(result['amount'])} $asset). Funds may be locked immediately and again at each renewal. Maximum locked for renewal is ${_coins(result['cap'])} $asset. Network fees are additional."
+        else if (result['registered'] == true)
+          "Your automatic renewal target stays at tier ${result['target']}."
+        else
+          'Automatic renewal is off.',
+        "Fee buffer ${_coins(result['buffer'])} $asset.",
+      ],
+    ].join('\n\n');
+    if (!mounted ||
+        !foreground ||
+        !await confirmAction(context, title, summary) ||
+        !mounted ||
+        !foreground) {
+      return;
+    }
+    final pw = await dexPassword();
+    if (pw == null || !mounted || !foreground) return;
+    final placed = await backend.perform('dexConfirm', {
+      'review': result['review'],
+      'password': pw,
+    });
+    message = options
+        ? "Automatic renewal target updated to tier ${placed['target']}."
+        : "Bond submitted · ${placed['id']}";
+    server = {};
+    renew = false;
+    await load();
+  }
+
+  List<Widget> serverControls() => [
+    DropdownButtonFormField<String>(
+      decoration: const InputDecoration(labelText: 'DEX server'),
+      isExpanded: true,
+      initialValue: selectedHost ?? '',
+      items: [
+        for (final h in knownHosts)
+          DropdownMenuItem(
+            value: h,
+            child: Text(h, overflow: TextOverflow.ellipsis),
+          ),
+        const DropdownMenuItem(value: '', child: Text('Custom server')),
+      ],
+      onChanged: (h) => setState(() => chooseHost(h == '' ? null : h)),
+    ),
+    if (selectedHost == null) ...[
+      field(
+        'DEX server (host:port)',
+        (v) => setState(() {
+          host = v;
+          server = {};
+          renew = false;
+        }),
+        initial: host,
+      ),
+      field(
+        'Certificate PEM (optional)',
+        (v) => setState(() {
+          certificate = v;
+          server = {};
+          renew = false;
+        }),
+        initial: certificate,
+      ),
+    ],
+    OutlinedButton(
+      onPressed: host.isEmpty ? null : () => run(configure),
+      child: const Text('Get server configuration'),
+    ),
+    if (host.isNotEmpty && server['registered'] != true)
+      OutlinedButton(
+        onPressed: () => run(() => configure(discover: true)),
+        child: const Text('Discover account'),
+      ),
+    if (server.isNotEmpty) ...[
+      Text(server['host'], style: _heading),
+      if (server['configured'] == false && server['registered'] != true)
+        OutlinedButton.icon(
+          icon: const Icon(Icons.visibility_outlined),
+          onPressed: () => run(watchMarket),
+          label: const Text('Watch market without a bond'),
+        ),
+      if (server['registered'] == true) ...[
+        Text(
+          "Effective tier ${server['tier']} · Renewal target ${server['target']}",
+        ),
+        ..._pendingBonds(server),
+        if ((server['target'] ?? 0) > 0)
+          OutlinedButton(
+            onPressed: () =>
+                run(() => bondReview(server, options: true, stop: true)),
+            child: const Text('Review stopping automatic renewal'),
+          ),
+      ] else
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Automatically renew this bond'),
+          value: renew,
+          onChanged: (v) => setState(() => renew = v == true),
+        ),
+      field(
+        'Bond strength',
+        (v) => bondLots = v,
+        initial: bondLots,
+        number: true,
+      ),
+      for (final row in server['bonds']) ...[
+        Text(
+          "${_coins(row['amount'])} ${row['symbol']} per tier · ${row['required']} confirmations",
+        ),
+        if (row['linked'] != true)
+          Text("Link your ${row['symbol']} wallet first.")
+        else ...[
+          OutlinedButton(
+            onPressed: () => run(() => bondReview(row)),
+            child: Text("Review ${row['symbol']} bond"),
+          ),
+          if (server['registered'] == true)
+            OutlinedButton(
+              onPressed: () => run(() => bondReview(row, options: true)),
+              child: Text("Review ${row['symbol']} automatic renewal"),
+            ),
+        ],
+      ],
+    ],
+  ];
+
+  Future<void> review(Map row, {required Map<String, Object?> order}) async {
+    final result = await backend.perform('dexReview', order);
     final market = result['marketOrder'] == true;
     final sell = result['sell'] == true;
     final side = sell ? 'Sell' : 'Buy';
@@ -583,17 +797,12 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
     final duration = result['immediate'] == true
         ? 'Any unmatched quantity will be canceled immediately.'
         : 'This order stays open until filled or canceled.';
-    final summary = bond
-        ? "${result['host']}\nLock ${_coins(result['amount'])} ${result['asset']} as a fidelity bond.\nFee buffer ${_coins(result['buffer'])} ${result['asset']}. Automatic renewal is off."
-        : "${result['host']} · $base/$quote\n$amount ${market ? 'at market. There is no price limit. The execution price can differ from the estimate.' : 'at ${_coins(result['rate'])} $quote per $base.\n$duration'}\n\n${_fees(result['estimate'], sell, base, quote)}";
+    final summary =
+        "${result['host']} · $base/$quote\n$amount ${market ? 'at market. There is no price limit. The execution price can differ from the estimate.' : 'at ${_coins(result['rate'])} $quote per $base.\n$duration'}\n\n${_fees(result['estimate'], sell, base, quote)}";
     if (!mounted ||
         !await confirmAction(
           context,
-          bond
-              ? 'Post bond'
-              : market
-              ? 'Submit market order'
-              : 'Submit limit order',
+          market ? 'Submit market order' : 'Submit limit order',
           summary,
         ) ||
         !mounted) {
@@ -646,7 +855,13 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
         ),
       ),
     ] else if ((data['markets'] as List).isNotEmpty && !setup) ...[
-      _DexMarket(parent: this, settings: () => setState(() => setup = true)),
+      _DexMarket(
+        parent: this,
+        settings: (h) => setState(() {
+          chooseHost(h);
+          setup = true;
+        }),
+      ),
     ] else ...[
       if ((data['markets'] as List).isNotEmpty)
         TextButton.icon(
@@ -683,41 +898,7 @@ class _TradeState extends State<LiveTrade> with WidgetsBindingObserver {
         onPressed: source == null ? null : () => run(linkWallet),
         child: const Text('Link wallet'),
       ),
-      field(
-        'DEX server (host:port)',
-        (v) => setState(() {
-          host = v;
-          server = {};
-        }),
-      ),
-      field(
-        'Certificate PEM (optional)',
-        (v) => setState(() {
-          certificate = v;
-          server = {};
-        }),
-      ),
-      OutlinedButton(
-        onPressed: host.isEmpty
-            ? null
-            : () => run(() async {
-                server = await backend.perform('dexServer', {
-                  'host': host,
-                  'certificate': certificate,
-                });
-              }),
-        child: const Text('Get server configuration'),
-      ),
-      if (server.isNotEmpty) ...[
-        field('Bond strength', (v) => bondLots = v, initial: '1', number: true),
-        for (final row in server['bonds'])
-          OutlinedButton(
-            onPressed: () => run(() => review(row)),
-            child: Text(
-              "Review ${row['symbol']} bond · ${row['amount']} atoms per tier",
-            ),
-          ),
-      ],
+      ...serverControls(),
     ],
   ];
 
@@ -803,3 +984,14 @@ bool matchesApproval(Map approved, Map current) {
         approved[k] == current[k],
   );
 }
+
+List<Widget> _pendingBonds(Map source) => [
+  for (final b in source['pendingBonds'] ?? [])
+    ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      title: Text(
+        "${b['symbol']} bond · ${b['confirmations'] ?? '—'}/${b['required'] ?? '—'} confirmations",
+      ),
+      children: [SelectableText(b['id'])],
+    ),
+];

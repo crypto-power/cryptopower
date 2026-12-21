@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -29,17 +30,42 @@ type TxAuthor struct {
 	// is supposed to be unique.
 	destinations      map[int]*sharedW.TransactionDestination
 	changeAddress     string
-	inputs            []*wire.TxIn
-	inputValues       []btcutil.Amount
-	txSpendAmount     btcutil.Amount // Equal to fee + send amount
 	changeDestination *sharedW.TransactionDestination
 
-	unsignedTx     *txauthor.AuthoredTx
-	needsConstruct bool
+	unsignedTx       *txauthor.AuthoredTx
+	needsConstruct   bool
+	feeRatePerKVByte int64
 
 	selectedUXTOs []*sharedW.UnspentOutput
 
 	mu sync.RWMutex
+}
+
+// SetFeeRatePerKVByte overrides the wallet default for this unsigned
+// transaction only. Once constructed, its fee is part of the reviewed draft.
+func (tx *TxAuthor) SetFeeRatePerKVByte(rate int64) error {
+	tx.mu.Lock()
+	defer tx.mu.Unlock()
+	if tx.unsignedTx != nil {
+		return fmt.Errorf("transaction already constructed")
+	}
+	if rate < int64(MinFeeRatePerkvB) {
+		return fmt.Errorf("minimum rate is %d Sat/kvB", int64(MinFeeRatePerkvB))
+	}
+	// Fee calculation multiplies rate by size before dividing by 1000.
+	if rate > math.MaxInt64/wire.MaxBlockPayload {
+		return fmt.Errorf("fee rate too large")
+	}
+	tx.feeRatePerKVByte = rate
+	return nil
+}
+
+// The caller holds the transaction lock.
+func (asset *Asset) txFeeRate() int64 {
+	if rate := asset.TxAuthoredInfo.feeRatePerKVByte; rate != 0 {
+		return rate
+	}
+	return asset.GetUserFeeRate().ToInt()
 }
 
 // NewUnsignedTx creates a new unsigned transaction.
@@ -209,9 +235,6 @@ func (asset *Asset) TotalSendAmount() *sharedW.Amount {
 
 // EstimateFeeAndSize estimates the fee and size of the transaction.
 func (asset *Asset) EstimateFeeAndSize() (*sharedW.TxFeeAndSize, error) {
-	// compute the amount to be sent in the current tx.
-	sendAmount := btcutil.Amount(asset.TotalSendAmount().UnitValue)
-
 	asset.TxAuthoredInfo.mu.Lock()
 	defer asset.TxAuthoredInfo.mu.Unlock()
 
@@ -220,9 +243,9 @@ func (asset *Asset) EstimateFeeAndSize() (*sharedW.TxFeeAndSize, error) {
 		return nil, utils.TranslateError(err)
 	}
 
-	// Since the fee is already calculated when computing the change source out
-	// or single destination to send max amount, no need to repeat calculations again.
-	feeToSpend := asset.TxAuthoredInfo.txSpendAmount - sendAmount
+	// Input selection starts with a single-input estimate. The actual fee
+	// includes all selected inputs and the final change output.
+	feeToSpend := unsignedTx.TotalInput - txauthor.SumOutputValues(unsignedTx.Tx.TxOut)
 	feeAmount := &sharedW.Amount{
 		UnitValue: int64(feeToSpend),
 		CoinValue: feeToSpend.ToBTC(),
@@ -237,14 +260,25 @@ func (asset *Asset) EstimateFeeAndSize() (*sharedW.TxFeeAndSize, error) {
 		}
 	}
 
-	// TODO: confirm if the size on UI needs to be in vB to B.
-	// This estimation returns size in Bytes (B).
-	estimatedSize := txsizes.EstimateSerializeSize(len(unsignedTx.Tx.TxIn), unsignedTx.Tx.TxOut, true)
-	// This estimation returns size in virtualBytes (vB).
-	// estimatedSize := feeToSpend.ToBTC() / fallBackFeeRate.ToBTC()
+	// Use txauthor's input classifications and virtual size estimator.
+	// The authored outputs already include change, so do not add it twice.
+	var p2pkh, p2tr, p2wpkh, nested int
+	for _, script := range unsignedTx.PrevScripts {
+		switch {
+		case txscript.IsPayToScriptHash(script):
+			nested++
+		case txscript.IsPayToWitnessPubKeyHash(script):
+			p2wpkh++
+		case txscript.IsPayToTaproot(script):
+			p2tr++
+		default:
+			p2pkh++
+		}
+	}
+	estimatedSize := txsizes.EstimateVirtualSize(p2pkh, p2tr, p2wpkh, nested, unsignedTx.Tx.TxOut, 0)
 
 	return &sharedW.TxFeeAndSize{
-		FeeRate:             asset.GetUserFeeRate().ToInt(),
+		FeeRate:             asset.txFeeRate(),
 		EstimatedSignedSize: estimatedSize,
 		Fee:                 feeAmount,
 		Change:              change,
@@ -313,18 +347,24 @@ func (asset *Asset) Broadcast(privatePassphrase, transactionLabel string) (strin
 	// https://bitcoin.stackexchange.com/questions/48384/why-bitcoin-core-creates-time-locked-transactions-by-default
 	msgTx.LockTime = uint32(asset.GetBestBlockHeight())
 
+	// Validate the reviewed amounts and scripts before using the inputs.
+	// The shared hash cache needs every previous output for taproot.
+	prevOutFetcher := txscript.NewMultiPrevOutFetcher(nil)
 	for index, txIn := range msgTx.TxIn {
 		_, previousTXout, _, _, err := asset.Internal().BTC.FetchInputInfo(&txIn.PreviousOutPoint)
 		if err != nil {
 			log.Errorf("fetch previous outpoint txout failed: %v", err)
 			return "", err
 		}
-
-		prevOutScript := unsignedTx.PrevScripts[index]
-		prevOutAmount := int64(asset.TxAuthoredInfo.inputValues[index])
-		prevOutFetcher := txscript.NewCannedPrevOutputFetcher(prevOutScript, prevOutAmount)
-		sigHashes := txscript.NewTxSigHashes(msgTx, prevOutFetcher)
-
+		if previousTXout == nil || previousTXout.Value != int64(unsignedTx.PrevInputValues[index]) ||
+			!bytes.Equal(previousTXout.PkScript, unsignedTx.PrevScripts[index]) {
+			return "", fmt.Errorf("input %d changed since review", index)
+		}
+		prevOutFetcher.AddPrevOut(txIn.PreviousOutPoint, previousTXout)
+	}
+	sigHashes := txscript.NewTxSigHashes(msgTx, prevOutFetcher)
+	for index, txIn := range msgTx.TxIn {
+		previousTXout := prevOutFetcher.FetchPrevOutput(txIn.PreviousOutPoint)
 		witness, signature, err := asset.Internal().BTC.ComputeInputScript(
 			msgTx, previousTXout, index, sigHashes, txscript.SigHashAll, nil,
 		)
@@ -338,10 +378,8 @@ func (asset *Asset) Broadcast(privatePassphrase, transactionLabel string) (strin
 
 		// Prove that the transaction has been validly signed by executing the
 		// script pair.
-		flags := txscript.ScriptBip16 | txscript.ScriptVerifyDERSignatures |
-			txscript.ScriptStrictMultiSig | txscript.ScriptDiscourageUpgradableNops
-		vm, err := txscript.NewEngine(previousTXout.PkScript, msgTx, 0, flags, nil, nil,
-			prevOutAmount, prevOutFetcher)
+		vm, err := txscript.NewEngine(previousTXout.PkScript, msgTx, index,
+			txscript.StandardVerifyFlags, nil, sigHashes, previousTXout.Value, prevOutFetcher)
 		if err != nil {
 			log.Errorf("creating validation engine failed: %v", err)
 			return "", err
@@ -390,7 +428,7 @@ func (asset *Asset) constructTransaction() (*txauthor.AuthoredTx, error) {
 	var err error
 	outputs := make([]*wire.TxOut, 0)
 	var changeSource *txauthor.ChangeSource
-	setFeeRate := btcutil.Amount(asset.GetUserFeeRate().ToInt())
+	setFeeRate := btcutil.Amount(asset.txFeeRate())
 	var sendMax bool
 
 	for _, destination := range asset.TxAuthoredInfo.destinations {
@@ -579,14 +617,8 @@ func (asset *Asset) makeInputSource(outputs []*sharedW.UnspentOutput, sendMax bo
 			return 0, nil, nil, nil, sourceErr
 		}
 
-		// This sets the amount the tx will spend if utxos to balance it exists.
-		// This spend amount will be crucial in calculating the projected tx fee.
-		asset.TxAuthoredInfo.txSpendAmount = target
-
 		// All utxos are to be spent with no change amount expected.
 		if sendMax {
-			asset.TxAuthoredInfo.inputs = inputs
-			asset.TxAuthoredInfo.inputValues = inputValues
 			return totalInputValue, inputs, inputValues, pkScripts, nil
 		}
 
@@ -603,8 +635,6 @@ func (asset *Asset) makeInputSource(outputs []*sharedW.UnspentOutput, sendMax bo
 			}
 			break
 		}
-		asset.TxAuthoredInfo.inputs = inputs[:index]
-		asset.TxAuthoredInfo.inputValues = inputValues[:index]
 		return totalUtxo, inputs[:index], inputValues[:index], pkScripts[:index], nil
 	}
 }
