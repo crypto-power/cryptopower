@@ -47,18 +47,33 @@ func mixerBalances(accounts []*w.Account, mixed, unmixed int32) object {
 }
 
 type mixerSummary struct {
+	Phase          string   `json:"phase,omitempty"`
 	UnmixedBalance string   `json:"unmixedBalance,omitempty"`
 	Progress       *float64 `json:"progress,omitempty"`
 }
 
-func mixerActive(wallet w.Asset) bool {
+func mixerActivity(wallet w.Asset) (bool, string) {
+	if b := btcMixerFor(wallet); b != nil {
+		return b.BitcoinMixerActivity()
+	}
 	a, ok := wallet.(*dcr.Asset)
-	return ok && a.IsAccountMixerActive()
+	return ok && a.IsAccountMixerActive(), ""
 }
 
 // A temporary balance error should not hide a running mixer or prevent
 // loading the rest of the wallet. Never run a readiness scan for Overview.
 func activeMixerSummary(wallet w.Asset) *mixerSummary {
+	if b := btcMixerFor(wallet); b != nil {
+		active, phase := b.BitcoinMixerActivity()
+		if !active {
+			return nil
+		}
+		summary := &mixerSummary{Phase: phase}
+		if state, err := b.BitcoinMixerStatus(); err == nil {
+			summary.UnmixedBalance, _ = state["unmixedBalance"].(string)
+		}
+		return summary
+	}
 	a, ok := wallet.(*dcr.Asset)
 	if !ok || !a.IsAccountMixerActive() {
 		return nil

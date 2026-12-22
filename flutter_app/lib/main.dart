@@ -1,4 +1,5 @@
 import 'live_trade.dart';
+import 'bitcoin_mixer.dart';
 import 'evm_wallet.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1778,6 +1779,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
             previous != null &&
                 (previous['revision'] != data['revision'] ||
                     previous['mixerActive'] != data['mixerActive'] ||
+                    previous['mixerPhase'] != data['mixerPhase'] ||
                     previous['synced'] != data['synced'] ||
                     previous['rescanning'] != data['rescanning'])) {
           refresh = true;
@@ -1830,6 +1832,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
           activity['autoSync'] != data['autoSync'] ||
           activity['revision'] != data['revision'] ||
           activity['mixerActive'] != data['mixerActive'] ||
+          activity['mixerPhase'] != data['mixerPhase'] ||
           activity['discoveryPasswordRequired'] !=
               data['discoveryPasswordRequired'] ||
           activity['transactionEvents'] != data['transactionEvents'] ||
@@ -2301,11 +2304,22 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
               'Receive',
               'Transactions',
               if (dcr && !watchOnly) 'StakeShuffle',
+              if (widget.asset == 'BTC' &&
+                  !watchOnly &&
+                  current['bitcoinMixer'] == true)
+                'Bitcoin mixer',
               if (dcr) 'Staking',
               'Accounts',
               'Settings',
             ];
             Widget mixerPage(Params wallet) {
+              if (wallet['asset'] == 'BTC') {
+                return BitcoinMixerPage(
+                  widget.backend,
+                  wallet['id'] as int,
+                  hidden: _hidden,
+                );
+              }
               final history = TransactionHistoryScreen(
                 backend: widget.backend,
                 walletId: wallet['id'],
@@ -2329,7 +2343,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
             Future<void> selectTab(String name) async {
               if (_broadcasting) return;
               if (!context.mounted) return;
-              if (name == 'Staking' || name == 'StakeShuffle') {
+              if (name == 'Staking' ||
+                  name == 'StakeShuffle' ||
+                  name == 'Bitcoin mixer') {
                 await openPage(
                   context,
                   name == 'Staking'
@@ -2469,7 +2485,16 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
             });
 
             final mixingWallets =
-                dcrWallets
+                [
+                      ...dcrWallets,
+                      if (preview == null)
+                        ...wallets.where(
+                          (w) =>
+                              w['asset'] == 'BTC' &&
+                              w['bitcoinMixer'] == true &&
+                              w['opened'] == true,
+                        ),
+                    ]
                     .where(
                       (w) =>
                           w['watchOnly'] != true &&

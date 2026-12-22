@@ -250,6 +250,48 @@ They cannot verify store eligibility, signer rotation, the selected network,
 data retention or wallet recovery. Confirm those separately on a disposable
 installation. Never use the debug Testnet build to replace a shipping wallet.
 
+## Experimental Bitcoin mixer on Simnet
+
+Use disposable wallets in a separate checkout. Normal builds keep the
+standard Bitcoin dependencies. Experimental builds pin the developer's
+[btcwallet fork](https://github.com/itswisdomagain/btcwallet/tree/4f2cc01d05c1e9f0b65dfb2ae9abe66f7c7fb1a9)
+and matching btcd and Neutrino forks. The preparation script adapts the
+changed loader and chain client signatures in a temporary copy of DCRDEX.
+It leaves the shared module cache and project module files unchanged.
+
+Run from the repository root after initial setup. Building csppsolver needs
+the same native libraries as the Decred mixer test. Allow two ten-minute
+epoch boundaries and signing time for the joint transaction.
+
+```sh
+lab=$(mktemp -d)
+python3 flutter_app/tool/btc_mixing.py "$lab"
+go build -modfile="$lab/mix.mod" -o "$lab/btcd" github.com/btcsuite/btcd
+go build -o "$lab/csppsolver" decred.org/cspp/v2/cmd/csppsolver
+PATH="$lab:$PATH" CP_MIX_BTCD="$lab/btcd" go test -modfile="$lab/mix.mod" \
+  -tags=btcmixing,simnet -timeout=30m -count=1 -run '^TestBitcoinMix(Cancel)?Simnet$' -v ./flutterbridge
+GOFLAGS="-modfile=$lab/mix.mod -tags=btcmixing" bash flutter_app/tool/build_bridge.sh desktop
+```
+
+The tests launch their own local node. One test stops a pending round and
+checks wallet locking. The other funds two wallets, mines a joint spend and
+checks both mixed balances. These tests establish interoperability only.
+
+To try the screen, launch Flutter with `--dart-define=CRYPTOPOWER_NETWORK=simulation`
+and the experimental desktop bridge. Connect the BTC wallet to a separate
+mixing-enabled Simnet node. Choose **Bitcoin mixer** and set up dedicated
+legacy accounts. Fund the displayed address and wait for two confirmations.
+A matching peer and at least one solver are required. Keep the app open.
+The worker requests a rate on each block and uses 1 sat/vB for this local
+chain. Change below a usable denomination can raise the actual fee.
+
+The wallet stays unlocked while the worker runs. Stop cancels the pending
+request and locks the wallet. It cannot reverse a signed or broadcast
+transaction. The fork only mixes legacy P2PKH outputs. Regular Send uses
+SegWit accounts and cannot spend these experimental outputs. Public networks
+and watch-only wallets have no mixer. Rebuild the regular bridge before
+returning to a normal wallet.
+
 ## Ethereum, BNB Smart Chain and other EVM wallets
 
 The regular app defaults to `--dart-define=CRYPTOPOWER_NETWORK=mainnet`.

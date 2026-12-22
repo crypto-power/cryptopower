@@ -17,6 +17,27 @@ func rejected(t *testing.T, s *Service, method, params string) {
 		t.Fatalf("%s must fail without exposing data", method)
 	}
 }
+func TestBitcoinMixerUnavailableOnPublicNetworks(t *testing.T) {
+	for _, network := range []string{"mainnet", "testnet"} {
+		t.Run(network, func(t *testing.T) {
+			s, err := NewService(t.TempDir(), network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			created := callForResult[walletResult](t, s, "1", "createWallet", `{"asset":"BTC","name":"local","passphrase":"secret-value","seedWordCount":12}`)
+			id := jsonNumber(created.ID)
+			view := callForResult[object](t, s, "2", "walletOverview", `{"walletId":`+id+`}`)
+			if view["bitcoinMixer"] == true || view["mixer"] != nil {
+				t.Fatal("Bitcoin mixing exposed on a public network")
+			}
+			for _, method := range []string{"bitcoinMixer", "bitcoinMixerSetup", "bitcoinMixerStart", "bitcoinMixerStop"} {
+				rejected(t, s, method, `{"walletId":`+id+`,"passphrase":"secret-value","enabled":true}`)
+			}
+		})
+	}
+}
+
 func TestProtectedSession(t *testing.T) {
 	root := t.TempDir()
 	start := func() *Service {
