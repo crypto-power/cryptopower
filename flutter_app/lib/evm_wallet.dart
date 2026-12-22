@@ -100,7 +100,9 @@ class _EvmEntryState extends State<EvmEntry> {
                   fontSize: 18,
                 ),
               ),
-              subtitle: Text(subtitle),
+              subtitle: Text(
+                info['mainnet'] == true ? '$subtitle · Mainnet' : subtitle,
+              ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -179,6 +181,7 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
   bool working = false, restoring = false, sending = false;
   String? balance, error;
   int epoch = 0;
+  bool get mainnet => status?['mainnet'] == true;
   Map get chain => status!['networks'][network] as Map;
   String? contract;
   List<Map> get tokens => (chain['tokens'] as List? ?? []).cast<Map>();
@@ -439,6 +442,14 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
     if (restoring && phrase.text.trim().isEmpty) {
       throw const WalletBackendException('Enter the recovery phrase.');
     }
+    if (mainnet) {
+      final allowed = await confirmAction(
+        context,
+        restoring ? 'Restore mainnet wallet?' : 'Create mainnet wallet?',
+        'Mainnet uses real assets. Keep this recovery phrase private and separate from all test accounts. Check every network before receiving or sending.',
+      );
+      if (!mounted || !allowed || generation != epoch) return;
+    }
     final password = await passwordFor(
       context,
       'Set a spending password',
@@ -452,6 +463,7 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
     }
     final info = await backend.call(restoring ? 'evmRestore' : 'evmCreate', {
       'passphrase': password,
+      if (mainnet) 'confirmMainnet': true,
       if (restoring) 'seed': phrase.text,
     });
     if (!mounted) return;
@@ -490,8 +502,10 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
             const SizedBox(height: 12),
             SelectableText(value, textAlign: TextAlign.center),
             const SizedBox(height: 12),
-            const Text(
-              'Use this test network only. Check the network in the sending wallet.',
+            Text(
+              mainnet
+                  ? 'Mainnet · Only send assets on ${chain["name"]}. Verify the network and address before continuing.'
+                  : 'Use this test network only. Check the network in the sending wallet.',
             ),
           ],
         ),
@@ -535,7 +549,14 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
     final net = review['network'] as Map;
     final agreed = await confirmAction(
       context,
-      original == null ? 'Review test transfer' : 'Review replacement',
+      mainnet
+          ? (original == null
+                ? 'Confirm mainnet transfer'
+                : 'Confirm mainnet replacement')
+          : original == null
+          ? 'Review test transfer'
+          : 'Review replacement',
+      '${mainnet ? "Real funds will move. Verify the address, amount and fees.\n\n" : ""}'
       '${net["name"]} · Chain ${net["chainId"]}\n\n'
       'Send ${review["amount"]} ${review["asset"]}\n'
       'From ${review["from"]}\n\nTo ${review["recipient"]}\n\n'
@@ -551,6 +572,7 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
     final result = await backend.perform('evmSend', {
       'chainId': net['chainId'],
       'reviewId': review['reviewId'],
+      if (mainnet) 'confirmMainnet': true,
       'passphrase': pass,
     });
     if (!mounted) return;
@@ -606,8 +628,10 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
     const Text(
       'One recovery phrase and address cover all Ethereum-compatible networks. Each network has its own balance and history.',
     ),
-    const Text(
-      'Only use test funds and a dedicated test phrase. Never enter a mainnet recovery phrase.',
+    Text(
+      mainnet
+          ? 'Mainnet · This wallet controls real funds. Never reuse a test recovery phrase.'
+          : 'Only use test funds and a dedicated test phrase. Never enter a mainnet recovery phrase.',
     ),
     if (restoring) ...[
       const Text(
@@ -619,12 +643,22 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
         autocorrect: false,
         enableSuggestions: false,
         enableIMEPersonalizedLearning: false,
-        decoration: const InputDecoration(labelText: 'Test recovery phrase'),
+        decoration: InputDecoration(
+          labelText: mainnet
+              ? 'Mainnet recovery phrase'
+              : 'Test recovery phrase',
+        ),
       ),
     ],
     FilledButton(
       onPressed: () => run(setup),
-      child: Text(restoring ? 'Restore account' : 'Create test account'),
+      child: Text(
+        restoring
+            ? 'Restore account'
+            : mainnet
+            ? 'Create mainnet account'
+            : 'Create test account',
+      ),
     ),
     TextButton(
       onPressed: () => setState(() {
@@ -697,7 +731,7 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
         if (contract != null) ...[
           if (token?['custom'] == true)
             const Text('Custom token · Verify the contract before sending.')
-          else if (symbol == 'USDT')
+          else if (!mainnet && symbol == 'USDT')
             const Text('Aave test USDT · Sepolia only'),
           SelectableText(
             contract!,
@@ -730,7 +764,7 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
         ],
         if (chain["readOnly"] == true)
           const Text(
-            "Receive and check balances only. Sending is unavailable on this test network.",
+            "Receive and check balances only. Sending is unavailable on this network.",
           ),
         Row(
           children: [
@@ -919,6 +953,24 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
+      bottom: mainnet
+          ? PreferredSize(
+              preferredSize: const Size.fromHeight(28),
+              child: Container(
+                width: double.infinity,
+                color: Theme.of(context).colorScheme.tertiaryContainer,
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
+                  'Mainnet · Real funds',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onTertiaryContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            )
+          : null,
       title: Text(
         status == null ? 'Wallet' : '${chain["name"]} · $symbol',
         overflow: TextOverflow.ellipsis,

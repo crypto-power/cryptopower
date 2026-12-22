@@ -34,7 +34,28 @@ type Network struct {
 }
 
 func Networks(profile string) []Network {
+	nets := profiles(profile)
+	for i, n := range nets {
+		for j, t := range n.Tokens {
+			nets[i].Tokens[j].Contract = common.HexToAddress(t.Contract).Hex()
+		}
+	}
+	return nets
+}
+func profiles(profile string) []Network {
 	switch profile {
+	case "mainnet":
+		return []Network{
+			{Name: "Ethereum", Symbol: "ETH", ID: 1, URL: "https://ethereum-rpc.publicnode.com", Tokens: []Token{{Symbol: "USDC", Decimals: 6, Contract: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"}, {Symbol: "USDT", Decimals: 6, Contract: "0xdac17f958d2ee523a2206206994597c13d831ec7"}}},
+			{Name: "BNB Smart Chain", Symbol: "BNB", ID: 56, URL: "https://bsc-rpc.publicnode.com"},
+			{Name: "Polygon", Symbol: "POL", ID: 137, URL: "https://polygon-bor-rpc.publicnode.com", Tokens: []Token{{Symbol: "USDC", Decimals: 6, Contract: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"}}},
+			{Name: "Avalanche C-Chain", Symbol: "AVAX", ID: 43114, URL: "https://api.avax.network/ext/bc/C/rpc", Tokens: []Token{{Symbol: "USDC", Decimals: 6, Contract: "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E"}, {Symbol: "USDT", Decimals: 6, Contract: "0x9702230a8ea53601f5cd2dc00fdbc13d4df4a8c7"}}},
+			{Name: "Base", Symbol: "ETH", ID: 8453, URL: "https://base-rpc.publicnode.com", Tokens: []Token{{Symbol: "USDC", Decimals: 6, Contract: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}}},
+			{Name: "Arbitrum One", Symbol: "ETH", ID: 42161, URL: "https://arbitrum-one-rpc.publicnode.com", Tokens: []Token{{Symbol: "USDC", Decimals: 6, Contract: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"}}},
+			{Name: "OP Mainnet", Symbol: "ETH", ID: 10, URL: "https://optimism-rpc.publicnode.com", Explorer: "https://explorer.optimism.io", Tokens: []Token{{Symbol: "USDC", Decimals: 6, Contract: "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85"}}},
+			{Name: "Unichain", Symbol: "ETH", ID: 130, URL: "https://mainnet.unichain.org", Explorer: "https://unichain.blockscout.com", Tokens: []Token{{Symbol: "USDC", Decimals: 6, Contract: "0x078D782b760474a361dDA0AF3839290b0EF57AD6"}}},
+			{Name: "World Chain", Symbol: "ETH", ID: 480, URL: "https://worldchain-mainnet.g.alchemy.com/public", Explorer: "https://worldchain-mainnet.explorer.alchemy.com", Tokens: []Token{{Symbol: "USDC", Decimals: 6, Contract: "0x79A02482A880bCe3F13E09da970dC34dB4cD24D1"}}},
+		}
 	case "testnet":
 		return []Network{
 			{Name: "Ethereum Sepolia", Symbol: "ETH", ID: 11155111, Explorer: "https://eth-sepolia.blockscout.com", URL: "https://ethereum-sepolia-rpc.publicnode.com", Tokens: []Token{{Symbol: "USDC", Contract: "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238", Decimals: 6}, {Symbol: "USDT", Contract: "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0", Decimals: 6}}},

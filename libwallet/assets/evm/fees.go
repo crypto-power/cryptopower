@@ -17,7 +17,7 @@ import (
 // Arbitrum's eth_estimateGas already includes the parent-chain component.
 func (n Network) opStack() bool {
 	switch n.ID {
-	case 84532, 11155420, 1301, 4801:
+	case 8453, 10, 130, 480, 84532, 11155420, 1301, 4801:
 		return true
 	}
 	return false

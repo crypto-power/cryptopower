@@ -137,20 +137,37 @@ func (n Network) blocks(ctx context.Context, addr common.Address, cursor *Cursor
 	for i := range count {
 		group.Go(func() error { return fetch(worker, i) })
 	}
-	if err := group.Wait(); err != nil {
-		page.ListedOnly = true
-		contracts := make([]string, 0, len(n.Tokens))
-		for _, t := range n.Tokens {
-			contracts = append(contracts, t.Contract)
-		}
-		if len(contracts) == 0 {
-			return page, nil
-		}
-		logs = make([][]types.Log, 2)
+	byTopic := group.Wait() != nil
+	if byTopic {
+		// Some nodes lack block receipts but allow Transfer queries across
+		// all contracts. Restrict by contract only if the provider requires it.
 		account := common.BytesToHash(addr.Bytes())
-		for i, topics := range [][]any{{sig, account}, {sig, nil, account}} {
-			filter := map[string]any{"address": contracts, "topics": topics, "fromBlock": hexutil.EncodeUint64(start), "toBlock": hexutil.EncodeUint64(end)}
-			if err := n.call(ctx, "eth_getLogs", []any{filter}, &logs[i]); err != nil {
+		query := func(contracts []string) error {
+			logs = make([][]types.Log, 2)
+			for i, topics := range [][]any{{sig, account}, {sig, nil, account}} {
+				filter := map[string]any{"topics": topics, "fromBlock": hexutil.EncodeUint64(start), "toBlock": hexutil.EncodeUint64(end)}
+				if len(contracts) > 0 {
+					filter["address"] = contracts
+				}
+				if err := n.call(ctx, "eth_getLogs", []any{filter}, &logs[i]); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := query(nil); err != nil {
+			if ctx.Err() != nil {
+				return HistoryPage{}, ctx.Err()
+			}
+			page.ListedOnly = true
+			if len(n.Tokens) == 0 {
+				return page, nil
+			}
+			contracts := make([]string, 0, len(n.Tokens))
+			for _, t := range n.Tokens {
+				contracts = append(contracts, t.Contract)
+			}
+			if err := query(contracts); err != nil {
 				return HistoryPage{}, err
 			}
 		}
@@ -161,7 +178,7 @@ func (n Network) blocks(ctx context.Context, addr common.Address, cursor *Cursor
 				continue
 			}
 			from, to := common.BytesToAddress(log.Topics[1][:]), common.BytesToAddress(log.Topics[2][:])
-			if (from != addr && to != addr) || (page.ListedOnly && i == 1 && from == addr) {
+			if (from != addr && to != addr) || (byTopic && i == 1 && from == addr) {
 				continue
 			}
 			page.Rows = append(page.Rows, n.transfer(addr, from, to, log.TxHash, log.BlockNumber, times[log.BlockNumber-start], new(big.Int).SetBytes(log.Data), log.Address.Hex(), logID(uint64(log.Index))))

@@ -250,12 +250,18 @@ They cannot verify store eligibility, signer rotation, the selected network,
 data retention or wallet recovery. Confirm those separately on a disposable
 installation. Never use the debug Testnet build to replace a shipping wallet.
 
-## Ethereum and BNB test accounts
+## Ethereum, BNB Smart Chain and other EVM wallets
 
-Build with `--dart-define=CRYPTOPOWER_NETWORK=testnet` for public testnets or
-`--dart-define=CRYPTOPOWER_NETWORK=simulation` for two local EVM nodes. Open
-**Wallets** and choose the network or a listed token directly. The same
-network cards are available on the welcome screen. Mainnet builds do not offer this account. Use a dedicated test phrase.
+The regular app defaults to `--dart-define=CRYPTOPOWER_NETWORK=mainnet`.
+**Mainnet sends move real funds.** Mainnet creation and restore require
+explicit confirmation. Review the chain, recipient, amount, contract and
+fee before confirming each send or replacement and entering your spending
+password. Use a dedicated test phrase with `CRYPTOPOWER_NETWORK=testnet`
+for public testnets or `CRYPTOPOWER_NETWORK=simulation` for local nodes.
+Keep mainnet phrases out of test builds.
+
+Open **Wallets** or the welcome screen and choose a network directly.
+After backup verification each listed token also has its own entry.
 
 Each profile has one independent encrypted account. A new account generates
 24 English BIP39 words and requires backup verification before use. Restore
@@ -266,6 +272,15 @@ their original chain. This account is separate from BTC, DCR and LTC.
 
 | Network | Chain ID | Assets | Actions |
 | --- | ---: | --- | --- |
+| Ethereum | 1 | ETH, USDC, USDT | Receive and send |
+| BNB Smart Chain | 56 | BNB | Receive and send |
+| Polygon | 137 | POL, USDC | Receive and send |
+| Avalanche C-Chain | 43114 | AVAX, USDC, USDT | Receive and send |
+| Base | 8453 | ETH, USDC | Receive and send |
+| Arbitrum One | 42161 | ETH, USDC | Receive and send |
+| OP Mainnet | 10 | ETH, USDC | Receive and send |
+| Unichain | 130 | ETH, USDC | Receive and send |
+| World Chain | 480 | ETH, USDC | Receive and send |
 | Ethereum Sepolia | 11155111 | ETH, USDC, test USDT | Receive and send |
 | BNB Smart Chain Testnet | 97 | tBNB | Receive and send |
 | Polygon Amoy | 80002 | POL, USDC | Receive and send |
@@ -276,12 +291,13 @@ their original chain. This account is separate from BTC, DCR and LTC.
 | Unichain Sepolia | 1301 | ETH, USDC | Receive and send |
 | World Chain Sepolia | 4801 | ETH, USDC | Receive and send |
 
-USDC uses [Circle's test contracts](https://developers.circle.com/stablecoins/usdc-contract-addresses).
-The USDT entry is the six-decimal [Aave Sepolia test asset](https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV3Sepolia.sol).
-Use **Add token** to check an ERC-20 contract on the selected test chain.
+USDC uses [Circle's contract list](https://developers.circle.com/stablecoins/usdc-contract-addresses).
+Mainnet USDT contracts are listed by [Tether](https://tether.to/en/supported-protocols/).
+Sepolia USDT is the six-decimal [Aave Sepolia test asset](https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV3Sepolia.sol).
+Use **Add token** to check an ERC-20 contract on the selected chain.
 Compare the contract address independently before confirming. A symbol alone
 cannot establish authenticity. The wallet checks for bytecode, a short
-ASCII symbol, 0–77 decimals and a readable balance. Custom sends also simulate
+ASCII symbol, 0–77 decimals and a readable balance. Token sends also simulate
 the transfer. Removing a token hides it locally and keeps saved history.
 The wallet list shows the last balance requested for each chain and asset
 during the current session. Sending clears those snapshots. The opt-in
@@ -290,15 +306,14 @@ by a provider. These prices describe public assets, not the value of test funds.
 
 Review a send at the provider's suggested gas price, 20% above it or 50%
 above it. Arbitrum includes posting costs in the gas estimate. For OP Stack
-test networks, the wallet queries GasPriceOracle for the L1 upper bound
+networks, the wallet queries GasPriceOracle for the L1 upper bound
 and operator fee, and asks for another review if those costs increase.
 Rollup fees are estimates. **Speed up** replaces a pending legacy transfer
 using the original nonce and destination, amount and call data. It requires
 a fresh review and spending password. Once either transaction is mined the
 other cannot be mined on the same chain. A node may reject replacements.
 
-No RPC calls
-are needed to create or recover an account or display its QR code. Explicit
+No RPC calls are needed to create or recover an account or display its QR code. Explicit
 balance, receipt and transfer requests use the selected network's provider.
 Network Privacy disables those requests. A review binds the chain, recipient,
 amount, gas price, gas limit and nonce for three minutes. A transaction hash
@@ -309,7 +324,8 @@ retrying. Mined means included in a block, not finality.
 
 **Refresh history** queries only the selected chain and shares the account
 address with the providers shown in the wallet. Network Privacy blocks these
-requests. Ethereum, Base, Unichain, OP and World Chain Sepolia use Blockscout-compatible address indexes
+requests. OP Mainnet, Unichain and World Chain, plus the Sepolia networks
+for Ethereum, Base, Unichain, OP and World Chain, use Blockscout-compatible indexes
 for transactions, internal transfers and ERC-20 logs. **Load older activity**
 pages through each feed. Provider indexing can lag or omit events.
 
@@ -318,8 +334,9 @@ failed initial indexed request also falls back to this mode. The scan reads
 direct transactions and searches block receipts for ERC-20 events, including
 contracts you have not imported. **Inspect unlisted token** opens a contract
 review. No token is added automatically. If the provider does not support
-block receipts, the scan uses logs for listed contracts only and displays
-this limitation. You can fetch up to ten older pages at once and stop after
+block receipts, the scan requests Transfer logs by account. If the node
+requires a contract filter, the wallet searches only listed contracts and
+displays this limitation. You can fetch up to ten older pages at once and stop after
 the current page.
 Internal calls are unavailable without a trace index. Use **Scan a specific
 block** to jump to a known height, then page backward. A refresh starts at the
@@ -328,7 +345,7 @@ Gas fees shown from receipts may exclude extra rollup costs.
 
 Local sends and previously loaded activity persist across restarts without
 a 50-row cap. The cache is local to this installation and may contain stale
-entries after a reorganization or a local node reset. Restore the test
+entries after a reorganization or a local node reset. Restore the
 account, add its custom contracts again and refresh to rebuild history.
 
 ### Local verification

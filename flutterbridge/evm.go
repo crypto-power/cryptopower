@@ -13,6 +13,7 @@ import (
 )
 
 type evmRequest struct {
+	ConfirmMainnet                                       bool
 	Speed                                                string
 	Cursor                                               *evm.Cursor
 	Token                                                evm.Token
@@ -27,12 +28,19 @@ type evmRequest struct {
 func (s *Service) evmCall(req request) (any, error) {
 	networks := evm.Networks(string(s.manager.NetType()))
 	if len(networks) == 0 {
-		return nil, errors.New("EVM accounts require Testnet or Simnet")
+		return nil, errors.New("EVM accounts unavailable on this network")
 	}
 	v := evm.Vault{File: filepath.Join(s.manager.RootDir(), "evm", string(s.manager.NetType()), "account.json")}
 	var p evmRequest
 	if len(req.Params) > 0 && json.Unmarshal(req.Params, &p) != nil {
 		return nil, errors.New("invalid EVM parameters")
+	}
+	mainnet := string(s.manager.NetType()) == "mainnet"
+	if mainnet && !p.ConfirmMainnet {
+		switch req.Method {
+		case "evmCreate", "evmRestore", "evmSend":
+			return nil, errors.New("explicit mainnet confirmation required")
+		}
 	}
 	switch req.Method {
 	case "evmCreate", "evmRestore":
@@ -57,7 +65,7 @@ func (s *Service) evmCall(req request) (any, error) {
 	}
 	switch req.Method {
 	case "evmCreate", "evmRestore", "evmStatus", "evmWallets":
-		info := object{"networks": networks, "exists": from != (common.Address{}), "verified": verified, "privacy": s.manager.IsPrivacyModeOn()}
+		info := object{"mainnet": mainnet, "networks": networks, "exists": from != (common.Address{}), "verified": verified, "privacy": s.manager.IsPrivacyModeOn()}
 		if req.Method == "evmWallets" {
 			balances := object{}
 			if verified {

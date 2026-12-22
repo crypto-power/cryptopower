@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 class _Backend implements WalletBackend {
   final calls = <String>[];
   bool verified = true;
+  bool mainnet = false;
+  bool exists = true;
   bool privacy = false;
   bool imported = false;
   final sample = {
@@ -32,14 +34,15 @@ class _Backend implements WalletBackend {
       case 'evmWallets':
       case 'evmStatus':
         return {
-          'exists': true,
+          'exists': exists,
+          'mainnet': mainnet,
           'verified': verified,
           'privacy': privacy,
           'address': '0x1111111111111111111111111111111111111111',
           'networks': [
             {
-              'chainId': 11155111,
-              'name': 'Ethereum Sepolia',
+              'chainId': mainnet ? 1 : 11155111,
+              'name': mainnet ? 'Ethereum' : 'Ethereum Sepolia',
               'symbol': 'ETH',
               'endpoint': 'https://example.invalid',
               'tokens': [
@@ -76,6 +79,17 @@ class _Backend implements WalletBackend {
             },
           ],
         };
+      case 'evmReview':
+        return {
+          'network': {'name': 'Ethereum', 'chainId': 1, 'symbol': 'ETH'},
+          'reviewId': 'fake',
+          'amount': '1',
+          'asset': 'ETH',
+          'from': '0x1111111111111111111111111111111111111111',
+          'recipient': '0x2222222222222222222222222222222222222222',
+          'maxFee': '0.000021',
+          'gasPriceGwei': '1',
+        };
       case 'evmBalance':
         asset = params['asset'];
         return {'amount': '1.23'};
@@ -86,6 +100,52 @@ class _Backend implements WalletBackend {
 }
 
 void main() {
+  testWidgets(
+    'Mainnet setup requires explicit approval and cancel makes no changes',
+    (tester) async {
+      final backend = _Backend()
+        ..mainnet = true
+        ..exists = false
+        ..verified = false;
+      await tester.pumpWidget(MaterialApp(home: EvmWallet(backend)));
+      await tester.pumpAndSettle();
+      expect(find.text('Mainnet · Real funds'), findsOneWidget);
+      expect(find.text('Create test account'), findsNothing);
+      await tester.tap(find.text('Create mainnet account'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Create mainnet wallet?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(backend.calls, ['evmStatus']);
+    },
+  );
+
+  testWidgets('Cancelling a mainnet review never requests a signature', (
+    tester,
+  ) async {
+    final backend = _Backend()..mainnet = true;
+    await tester.pumpWidget(MaterialApp(home: EvmWallet(backend)));
+    await tester.pumpAndSettle();
+    for (final label in ['Send', 'Review transfer']) {
+      final target = find.text(label);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(find.text('Confirm mainnet transfer'), findsOneWidget);
+    expect(
+      find.textContaining('Real funds will move', findRichText: true),
+      findsWidgets,
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Authorize transfer'), findsNothing);
+    expect(backend.calls, ['evmStatus', 'evmReview']);
+  });
+
   testWidgets(
     'Individual network and token entries open the requested chain without RPC',
     (tester) async {
@@ -235,11 +295,28 @@ void main() {
             '$port',
           ]);
           try {
-            final stopped = await Future.any([
-              node.exitCode.then((_) => true),
-              Future.delayed(const Duration(milliseconds: 700), () => false),
-            ]);
-            expect(stopped, isFalse, reason: 'Could not start local chain');
+            // A cold Anvil start can take longer than a fixed delay on CI.
+            var ready = false;
+            for (var i = 0; i < 100; i++) {
+              final stopped = await Future.any([
+                node.exitCode.then((_) => true),
+                Future.delayed(const Duration(milliseconds: 100), () => false),
+              ]);
+              expect(stopped, isFalse, reason: 'Could not start local chain');
+              try {
+                final socket = await Socket.connect(
+                  InternetAddress.loopbackIPv4,
+                  port,
+                  timeout: const Duration(milliseconds: 200),
+                );
+                socket.destroy();
+                ready = true;
+                break;
+              } on SocketException {
+                continue;
+              }
+            }
+            expect(ready, isTrue, reason: 'Local chain did not start');
             final params = {'chainId': id, 'asset': asset};
             final balance = await backend.perform('evmBalance', params);
             expect(balance['amount'], '10000');
