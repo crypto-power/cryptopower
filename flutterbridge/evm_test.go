@@ -73,7 +73,17 @@ func TestEVMIsolation(t *testing.T) {
 	}
 	s.Close()
 	s = open("mainnet")
+	status = request(s, "evmStatus", nil, false)
+	if status["exists"] != false || status["mainnet"] != true {
+		t.Fatal("mainnet isolation")
+	}
 	request(s, "evmCreate", pass, true)
-	request(s, "evmStatus", nil, true)
-	request(s, "evmWallets", nil, true)
+	request(s, "evmRestore", pass, true)
+	request(s, "evmSend", object{"chainId": 1}, true)
+	request(s, "evmWallets", nil, false)
+	status = request(s, "evmCreate", object{"passphrase": "local-only test", "confirmMainnet": true}, false)
+	if status["verified"] != false || status["address"] != nil {
+		t.Fatal("mainnet backup bypassed")
+	}
+	request(s, "evmReview", object{"chainId": 1}, true)
 }

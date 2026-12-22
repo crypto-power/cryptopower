@@ -8,11 +8,11 @@ class AssetBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, color) = switch (chainId) {
-      84532 => ('B', 0xff0052ff),
-      11155420 => ('OP', 0xffe32835),
-      421614 => ('ARB', 0xff17486e),
-      1301 => ('UNI', 0xffd00070),
-      4801 => ('W', 0xff20242a),
+      8453 || 84532 => ('B', 0xff0052ff),
+      10 || 11155420 => ('OP', 0xffe32835),
+      42161 || 421614 => ('ARB', 0xff17486e),
+      130 || 1301 => ('UNI', 0xffd00070),
+      480 || 4801 => ('W', 0xff20242a),
       _ => switch (symbol) {
         'ETH' => ('Ξ', 0xff526acd),
         'tBNB' || 'BNB' => ('BNB', 0xfff0b90b),

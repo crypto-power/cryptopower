@@ -960,13 +960,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                     ),
                                   ),
                               ],
-                              if (evmAvailable &&
-                                  !busy &&
-                                  !startupLocked &&
-                                  _backendError == null)
-                                EvmEntry(widget.backend),
                               SizedBox(
-                                height: compact
+                                height: compact || evmAvailable
                                     ? 16
                                     : mobile
                                     ? 268
@@ -993,6 +988,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                   ),
                                 ),
                               ),
+                              if (evmAvailable &&
+                                  !busy &&
+                                  !startupLocked &&
+                                  _backendError == null) ...[
+                                const SizedBox(height: 24),
+                                EvmEntry(widget.backend),
+                              ],
                             ],
                           ),
                         ),

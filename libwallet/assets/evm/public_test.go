@@ -10,9 +10,9 @@ import (
 
 func TestPublicHistory(t *testing.T) {
 	if os.Getenv("CP_EVM_READS") != "1" {
-		t.Skip("opt-in public testnet history")
+		t.Skip("opt-in public testnet and mainnet history")
 	}
-	for _, n := range Networks("testnet") {
+	for _, n := range append(Networks("testnet"), Networks("mainnet")...) {
 		t.Run(n.Name, func(t *testing.T) {
 			t.Parallel()
 			if n.opStack() {

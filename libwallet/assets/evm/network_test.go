@@ -79,8 +79,8 @@ func TestAmountsAndNetwork(t *testing.T) {
 		t.Fatal("lost wei precision")
 	}
 	n := Networks("testnet")[0]
-	if len(Networks("mainnet")) != 0 {
-		t.Fatal("mainnet enabled")
+	if len(Networks("mainnet")) != 9 || len(Networks("unknown")) != 0 {
+		t.Fatal("invalid network registry")
 	}
 	for _, bad := range []string{"0x1", "0x0000000000000000000000000000000000000000", "0x70997970c51812dc3A010C7d01b50e0d17dc79C8"} {
 		if _, err = n.Review(t.Context(), common.Address{}, bad, "1", "ETH"); err == nil {
@@ -202,22 +202,33 @@ func TestLocalTransfers(t *testing.T) {
 // Only query the zero address. Never send a real account to a provider in tests.
 func TestPublicNetworks(t *testing.T) {
 	if os.Getenv("CP_EVM_READS") != "1" {
-		t.Skip("opt in to public testnet RPC checks")
+		t.Skip("opt in to public testnet and mainnet RPC checks")
 	}
-	for _, n := range Networks("testnet") {
-		t.Run(n.Name, func(t *testing.T) {
-			t.Parallel()
-			if _, err := n.Balance(t.Context(), common.Address{}, n.Symbol); err != nil {
-				t.Fatal(err)
-			}
-			for _, token := range n.Tokens {
-				if !common.IsHexAddress(token.Contract) {
-					t.Fatal("invalid token contract")
-				}
-				if _, err := n.Balance(t.Context(), common.Address{}, token.Contract); err != nil {
+	for _, profile := range []string{"testnet", "mainnet"} {
+		for _, n := range Networks(profile) {
+			t.Run(n.Name, func(t *testing.T) {
+				t.Parallel()
+				if _, err := n.Balance(t.Context(), common.Address{}, n.Symbol); err != nil {
 					t.Fatal(err)
 				}
-			}
-		})
+				for _, token := range n.Tokens {
+					if profile == "mainnet" {
+						probe := n
+						probe.Tokens = nil
+						meta, err := probe.InspectToken(t.Context(), strings.ToLower(token.Contract))
+						if err != nil || meta.Decimals != token.Decimals || !strings.EqualFold(meta.Symbol, token.Symbol) {
+							t.Fatalf("contract mismatch: %s %v %v", token.Symbol, meta, err)
+						}
+					}
+					if !common.IsHexAddress(token.Contract) {
+						t.Fatal("invalid token contract")
+					}
+					if _, err := n.Balance(t.Context(), common.Address{}, token.Contract); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+		}
 	}
+
 }
