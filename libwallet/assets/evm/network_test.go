@@ -169,7 +169,7 @@ func TestLocalTransfers(t *testing.T) {
 			// Install a mock ERC-20 contract returning a 1-token balance, then check
 			// the exact calldata in the signed, mined transaction.
 			n.Tokens = []Token{{Symbol: "USDC", Contract: "0x1111111111111111111111111111111111111111", Decimals: 6}}
-			resp, err := http.Post(n.URL, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"anvil_setCode","params":["0x1111111111111111111111111111111111111111","0x620f424060005260206000f3"]}`))
+			resp, err := http.Post(n.URL, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"anvil_setCode","params":["0x1111111111111111111111111111111111111111","0x60003560e01c63a9059cbb14601b57620f424060005260206000f35b600160005260206000f3"]}`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -194,6 +194,7 @@ func TestLocalTransfers(t *testing.T) {
 				t.Fatal("unexpected transfer calldata")
 			}
 			checkTokenActivity(ctx, t, n, v, from, to, waitMined)
+			checkSpeedUp(ctx, t, n, v, from, to, waitMined)
 		})
 	}
 }

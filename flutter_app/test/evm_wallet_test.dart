@@ -29,6 +29,7 @@ class _Backend implements WalletBackend {
   ]) async {
     calls.add(method);
     switch (method) {
+      case 'evmWallets':
       case 'evmStatus':
         return {
           'exists': true,
@@ -85,6 +86,33 @@ class _Backend implements WalletBackend {
 }
 
 void main() {
+  testWidgets(
+    'Individual network and token entries open the requested chain without RPC',
+    (tester) async {
+      final backend = _Backend();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ListView(children: [EvmEntry(backend)])),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Ethereum Sepolia'), findsWidgets);
+      expect(find.text('BNB Smart Chain Testnet'), findsOneWidget);
+      expect(find.text('USDT'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('wallet-97/tBNB')));
+      await tester.pumpAndSettle();
+      expect(find.text('— tBNB'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final item = find.byKey(const ValueKey('wallet-11155111/0x22'));
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+      expect(find.text('— USDT'), findsOneWidget);
+      expect(backend.calls.toSet(), {'evmStatus', 'evmWallets'});
+    },
+  );
   testWidgets(
     'No RPC until requested, switching chains clears the balance and token',
     (tester) async {
@@ -215,12 +243,17 @@ void main() {
             final params = {'chainId': id, 'asset': asset};
             final balance = await backend.perform('evmBalance', params);
             expect(balance['amount'], '10000');
+            final listing = await backend.call('evmWallets');
+            expect(listing['balances']['$id/$asset'], '10000');
+            expect(listing.containsKey('transfers'), isFalse);
             final review = await backend.perform('evmReview', {
               ...params,
               'recipient': '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
               'amount': '0.01',
+              'speed': 'fast',
             });
             expect(review['asset'], asset);
+            expect(review['gasPriceGwei'], isNotEmpty);
             final auth = {
               'chainId': id,
               'reviewId': review['reviewId'],

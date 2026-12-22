@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 )
 
 func TestPublicHistory(t *testing.T) {
@@ -14,6 +15,11 @@ func TestPublicHistory(t *testing.T) {
 	for _, n := range Networks("testnet") {
 		t.Run(n.Name, func(t *testing.T) {
 			t.Parallel()
+			if n.opStack() {
+				if _, err := n.extraFee(t.Context(), types.NewTx(&types.LegacyTx{Gas: 21000})); err != nil {
+					t.Fatal(err)
+				}
+			}
 			page, err := n.Activity(t.Context(), common.HexToAddress("0x000000000000000000000000000000000000dead"), nil)
 			if err != nil {
 				t.Fatal(err)
@@ -21,7 +27,8 @@ func TestPublicHistory(t *testing.T) {
 			if page.Oldest == nil && n.Explorer == "" {
 				t.Fatal("missing scan range")
 			}
-			if n.Explorer != "" && page.Next != nil {
+			t.Logf("indexed=%t, listed only=%t", page.Oldest == nil, page.ListedOnly)
+			if page.Next != nil {
 				if _, err = n.Activity(t.Context(), common.HexToAddress("0x000000000000000000000000000000000000dead"), page.Next); err != nil {
 					t.Fatal("second page", err)
 				}

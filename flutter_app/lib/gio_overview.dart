@@ -1,3 +1,4 @@
+import 'asset_badge.dart';
 import 'gio_preferences.dart';
 import 'package:flutter/material.dart';
 
@@ -15,10 +16,19 @@ class MarketOverview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final compact = MediaQuery.sizeOf(context).width < 600;
-    const assets = [
+    final assets = [
       ('DCR', 'Decred', 'logo_dcr_blue'),
       ('BTC', 'Bitcoin', 'go_logo_btc'),
       ('LTC', 'Litecoin', 'go_logo_ltc'),
+      for (final pair in const [
+        ('ETH', 'Ethereum'),
+        ('BNB', 'BNB'),
+        ('POL', 'Polygon'),
+        ('AVAX', 'Avalanche'),
+        ('USDC', 'USD Coin'),
+        ('USDT', 'Tether'),
+      ])
+        if (quotes.containsKey(pair.$1)) (pair.$1, pair.$2, ''),
     ];
     final heading = Text(
       translate(context, 'Market Overview'),
@@ -82,11 +92,14 @@ class MarketOverview extends StatelessWidget {
                             ),
                             child: Column(
                               children: [
-                                Image.asset(
-                                  'assets/$image.png',
-                                  width: 48,
-                                  height: 48,
-                                ),
+                                if (image.isEmpty)
+                                  AssetBadge(ticker, size: 48)
+                                else
+                                  Image.asset(
+                                    'assets/$image.png',
+                                    width: 48,
+                                    height: 48,
+                                  ),
                                 const SizedBox(height: 8),
                                 Text.rich(
                                   TextSpan(
@@ -181,11 +194,14 @@ class MarketOverview extends StatelessWidget {
                       flex: 2,
                       child: Row(
                         children: [
-                          Image.asset(
-                            'assets/$image.png',
-                            width: 28,
-                            height: 28,
-                          ),
+                          if (image.isEmpty)
+                            AssetBadge(ticker, size: 28)
+                          else
+                            Image.asset(
+                              'assets/$image.png',
+                              width: 28,
+                              height: 28,
+                            ),
                           const SizedBox(width: 8),
                           Flexible(
                             child: Column(

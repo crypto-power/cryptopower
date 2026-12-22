@@ -18,6 +18,9 @@ const (
 	UnknownMarket Market = "Unknown"
 )
 
+// EVMQuoteMarkets are public prices, independent of any account or token list.
+var EVMQuoteMarkets = []Market{"ETH-USDT", "BNB-USDT", "POL-USDT", "AVAX-USDT", "USDC-USDT", "USDT-USD"}
+
 func NewMarket(asset, unit string) Market {
 	return Market(fmt.Sprintf("%s-%s", asset, unit))
 }

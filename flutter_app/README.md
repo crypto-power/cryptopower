@@ -254,8 +254,8 @@ installation. Never use the debug Testnet build to replace a shipping wallet.
 
 Build with `--dart-define=CRYPTOPOWER_NETWORK=testnet` for public testnets or
 `--dart-define=CRYPTOPOWER_NETWORK=simulation` for two local EVM nodes. Open
-**Wallets → Ethereum & BNB Smart Chain** or use the same entry on the welcome
-screen. Mainnet builds do not offer this account. Use a dedicated test phrase.
+**Wallets** and choose the network or a listed token directly. The same
+network cards are available on the welcome screen. Mainnet builds do not offer this account. Use a dedicated test phrase.
 
 Each profile has one independent encrypted account. A new account generates
 24 English BIP39 words and requires backup verification before use. Restore
@@ -270,11 +270,11 @@ their original chain. This account is separate from BTC, DCR and LTC.
 | BNB Smart Chain Testnet | 97 | tBNB | Receive and send |
 | Polygon Amoy | 80002 | POL, USDC | Receive and send |
 | Avalanche Fuji | 43113 | AVAX, USDC | Receive and send |
-| Base Sepolia | 84532 | ETH, USDC | Receive and check balance |
-| Arbitrum Sepolia | 421614 | ETH, USDC | Receive and check balance |
-| OP Sepolia | 11155420 | ETH, USDC | Receive and check balance |
-| Unichain Sepolia | 1301 | ETH, USDC | Receive and check balance |
-| World Chain Sepolia | 4801 | ETH, USDC | Receive and check balance |
+| Base Sepolia | 84532 | ETH, USDC | Receive and send |
+| Arbitrum Sepolia | 421614 | ETH, USDC | Receive and send |
+| OP Sepolia | 11155420 | ETH, USDC | Receive and send |
+| Unichain Sepolia | 1301 | ETH, USDC | Receive and send |
+| World Chain Sepolia | 4801 | ETH, USDC | Receive and send |
 
 USDC uses [Circle's test contracts](https://developers.circle.com/stablecoins/usdc-contract-addresses).
 The USDT entry is the six-decimal [Aave Sepolia test asset](https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV3Sepolia.sol).
@@ -283,7 +283,21 @@ Compare the contract address independently before confirming. A symbol alone
 cannot establish authenticity. The wallet checks for bytecode, a short
 ASCII symbol, 0–77 decimals and a readable balance. Custom sends also simulate
 the transfer. Removing a token hides it locally and keeps saved history.
-Rollup sends are disabled pending network-specific fee handling. No RPC calls
+The wallet list shows the last balance requested for each chain and asset
+during the current session. Sending clears those snapshots. The opt-in
+Market Overview feed includes ETH, BNB, POL, AVAX, USDC and USDT when quoted
+by a provider. These prices describe public assets, not the value of test funds.
+
+Review a send at the provider's suggested gas price, 20% above it or 50%
+above it. Arbitrum includes posting costs in the gas estimate. For OP Stack
+test networks, the wallet queries GasPriceOracle for the L1 upper bound
+and operator fee, and asks for another review if those costs increase.
+Rollup fees are estimates. **Speed up** replaces a pending legacy transfer
+using the original nonce and destination, amount and call data. It requires
+a fresh review and spending password. Once either transaction is mined the
+other cannot be mined on the same chain. A node may reject replacements.
+
+No RPC calls
 are needed to create or recover an account or display its QR code. Explicit
 balance, receipt and transfer requests use the selected network's provider.
 Network Privacy disables those requests. A review binds the chain, recipient,
@@ -295,12 +309,18 @@ retrying. Mined means included in a block, not finality.
 
 **Refresh history** queries only the selected chain and shares the account
 address with the providers shown in the wallet. Network Privacy blocks these
-requests. Ethereum, Base and Unichain Sepolia use Blockscout's address index
+requests. Ethereum, Base, Unichain, OP and World Chain Sepolia use Blockscout-compatible address indexes
 for transactions, internal transfers and ERC-20 logs. **Load older activity**
 pages through each feed. Provider indexing can lag or omit events.
 
-Other chains and local nodes scan 16 blocks per page using JSON-RPC. This
-covers direct transactions and Transfer events for listed ERC-20 contracts.
+Other chains and local nodes scan 16 blocks per page using JSON-RPC. A
+failed initial indexed request also falls back to this mode. The scan reads
+direct transactions and searches block receipts for ERC-20 events, including
+contracts you have not imported. **Inspect unlisted token** opens a contract
+review. No token is added automatically. If the provider does not support
+block receipts, the scan uses logs for listed contracts only and displays
+this limitation. You can fetch up to ten older pages at once and stop after
+the current page.
 Internal calls are unavailable without a trace index. Use **Scan a specific
 block** to jump to a known height, then page backward. A refresh starts at the
 latest block. To find older activity after importing a token, rescan its range.
@@ -320,7 +340,8 @@ These simulate Ethereum-compatible transactions, including chain ID and
 nonce checks. They do not reproduce BNB consensus. The basic token test verifies mined call data. Set
 `CP_SOLCJS` to a solcjs executable (tested with 0.8.30) to also compile and
 deploy TestToken.sol, import the contract and check balances and events for
-both parties on each chain.
+both parties on each chain. The native transfer test also pauses mining,
+replaces a pending transaction and verifies a single payment.
 
 ```sh
 # From the repository root

@@ -73,6 +73,12 @@ func checkTokenActivity(ctx context.Context, t *testing.T, n Network, v Vault, f
 	if balance, err := n.Balance(ctx, to, id); err != nil || balance != "0.123456" {
 		t.Fatal(balance, err)
 	}
+	unknown := n
+	unknown.Tokens = nil
+	discover, err := unknown.Activity(ctx, to, nil)
+	if err != nil || discover.ListedOnly || len(discover.Rows) != 2 {
+		t.Fatal("expected native and unlisted token history", err, discover)
+	}
 	for _, account := range []common.Address{from, to} {
 		page, err := n.Activity(ctx, account, nil)
 		if err != nil {

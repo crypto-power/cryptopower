@@ -341,7 +341,8 @@ func (cs *CommonRateSource) Refresh(force bool) {
 	cs.mtx.Unlock()
 	tickers := cs.copyRates()
 	updated := false
-	for market := range supportedUSDTMarkets {
+	markets := []values.Market{values.DCRUSDTMarket, values.BTCUSDTMarket, values.LTCUSDTMarket}
+	for _, market := range append(markets, values.EVMQuoteMarkets...) {
 		if t := tickers[market]; !force && t != nil && time.Since(t.lastUpdate) < rateExpiry {
 			continue
 		}
@@ -478,7 +479,8 @@ func binanceGetTicker(market values.Market, source string) (*Ticker, error) {
 }
 
 func (cs *CommonRateSource) coinpaprikaGetTicker(market values.Market) (*Ticker, error) {
-	id := map[values.Market]string{values.DCRUSDTMarket: "dcr-decred", values.BTCUSDTMarket: "btc-bitcoin", values.LTCUSDTMarket: "ltc-litecoin"}[market]
+	id := map[values.Market]string{values.DCRUSDTMarket: "dcr-decred", values.BTCUSDTMarket: "btc-bitcoin", values.LTCUSDTMarket: "ltc-litecoin",
+		"ETH-USDT": "eth-ethereum", "BNB-USDT": "bnb-binance-coin", "POL-USDT": "pol-polygon-ecosystem-token", "AVAX-USDT": "avax-avalanche", "USDC-USDT": "usdc-usd-coin", "USDT-USD": "usdt-tether"}[market]
 	if id == "" {
 		return nil, errors.New("unsupported Coinpaprika market")
 	}
@@ -605,6 +607,11 @@ func isSupportedMarket(market values.Market, rateSource string) (values.Market, 
 	marketName := values.NewMarket(fromCur, toCur)
 	_, notUSDTMarket := supportedUSDTMarkets[marketName]
 	_, notBTCMarket := supportedBTCMarkets[marketName]
+	for _, m := range values.EVMQuoteMarkets {
+		if m == marketName {
+			return m, true
+		}
+	}
 	if !notUSDTMarket && !notBTCMarket {
 		return "", false
 	}

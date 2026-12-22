@@ -34,6 +34,7 @@ func TestEVMIsolation(t *testing.T) {
 	pass := object{"passphrase": "test spending password"}
 	s.startupLocked = true
 	request(s, "evmStatus", nil, true)
+	request(s, "evmWallets", nil, true)
 	request(s, "evmCreate", pass, true)
 	s.startupLocked = false
 	status := request(s, "evmCreate", pass, false)
@@ -53,7 +54,7 @@ func TestEVMIsolation(t *testing.T) {
 	}
 	request(s, "evmReview", object{"chainId": 1}, true)
 	s.manager.SetPrivacyMode(true)
-	for _, method := range []string{"evmHistory", "evmInspectToken", "evmImportToken", "evmRemoveToken"} {
+	for _, method := range []string{"evmSpeedUp", "evmHistory", "evmInspectToken", "evmImportToken", "evmRemoveToken"} {
 		request(s, method, object{"chainId": 97}, true)
 	}
 	request(s, "evmBalance", object{"chainId": 97, "asset": "tBNB"}, true)
@@ -74,4 +75,5 @@ func TestEVMIsolation(t *testing.T) {
 	s = open("mainnet")
 	request(s, "evmCreate", pass, true)
 	request(s, "evmStatus", nil, true)
+	request(s, "evmWallets", nil, true)
 }
