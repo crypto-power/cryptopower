@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -8,6 +10,26 @@ import 'backend/wallet_backend.dart';
 import 'seed_backup.dart';
 import 'wallet_services.dart' show confirmAction, passwordFor;
 
+// Carry the vault selection through balance, review, signing and backup calls.
+class _ProfileBackend implements WalletBackend {
+  _ProfileBackend(this.parent, this.id);
+  final WalletBackend parent;
+  final String id;
+  @override
+  Future<Map<String, dynamic>> call(
+    String method, [
+    Map<String, Object?> params = const {},
+  ]) => parent.call(
+    method,
+    method.startsWith('evm') ? {...params, 'profileId': id} : params,
+  );
+  @override
+  Future<Map<String, dynamic>> initialize(String network) =>
+      parent.initialize(network);
+  @override
+  Future<void> close() async {}
+}
+
 class EvmEntry extends StatefulWidget {
   const EvmEntry(this.backend, {super.key, this.hidden = false});
   final WalletBackend backend;
@@ -17,9 +39,28 @@ class EvmEntry extends StatefulWidget {
 }
 
 class _EvmEntryState extends State<EvmEntry> {
-  late Future<Map<String, dynamic>> data = widget.backend.call('evmWallets');
+  Timer? discovery;
+  Future<Map<String, dynamic>> load() async {
+    final backend = widget.backend;
+    final result = await backend.call('evmWallets');
+    if (mounted && backend == widget.backend) {
+      discovery?.cancel();
+      if (result['discovery'] == 'running') {
+        discovery = Timer(const Duration(seconds: 2), refresh);
+      }
+    }
+    return result;
+  }
+
+  @override
+  void dispose() {
+    discovery?.cancel();
+    super.dispose();
+  }
+
+  late Future<Map<String, dynamic>> data = load();
   void refresh() {
-    final next = widget.backend.call('evmWallets');
+    final next = load();
     setState(() {
       data = next;
     });
@@ -29,7 +70,7 @@ class _EvmEntryState extends State<EvmEntry> {
   void didUpdateWidget(EvmEntry oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.backend != widget.backend) {
-      data = widget.backend.call('evmWallets');
+      data = load();
     }
   }
 
@@ -129,11 +170,38 @@ class _EvmEntryState extends State<EvmEntry> {
         );
       }
 
+      final profiles = (info['profiles'] as List? ?? []).cast<Map>();
       final networks = (info['networks'] as List).cast<Map>();
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final net in networks) asset(net),
+          if (info['discovery'] == 'running') const LinearProgressIndicator(),
+          if (info['discovery'] == 'partial')
+            const Text(
+              'Some balances or activity could not be loaded. Open a network to refresh it.',
+            ),
+          for (final p in profiles) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                p['name'] as String,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            EvmEntry(
+              _ProfileBackend(widget.backend, p['id'] as String),
+              key: ValueKey(p['id']),
+              hidden: widget.hidden,
+            ),
+          ],
+          if (profiles.isNotEmpty) const Text('Standalone EVM wallet'),
+          if (profiles.isEmpty || info['exists'] == true)
+            for (final net in networks) asset(net)
+          else
+            ExpansionTile(
+              title: const Text('Create or restore separately'),
+              children: [for (final net in networks) asset(net)],
+            ),
           if (verified &&
               networks.any(
                 (n) => (n['tokens'] as List?)?.isNotEmpty == true,

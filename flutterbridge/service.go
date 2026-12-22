@@ -21,6 +21,7 @@ import (
 type Service struct {
 	evmReview        *evm.Review
 	evmBalances      sync.Map
+	evmDiscovery     sync.Map
 	logs             *diagnosticLogs
 	rateRevision     atomic.Uint64
 	proposalRevision atomic.Uint64
@@ -77,9 +78,10 @@ type walletParams struct {
 }
 
 type walletResult struct {
-	ID    int    `json:"id"`
-	Name  string `json:"name"`
-	Asset string `json:"asset"`
+	SyncWarning string `json:"syncWarning,omitempty"`
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	Asset       string `json:"asset"`
 }
 
 type walletOverview struct {
@@ -348,6 +350,10 @@ func (s *Service) Call(payload string) string {
 			s.startupLocked = false
 			result, err = s.status()
 		}
+	case "profiles":
+		result, err = s.profiles()
+	case "createProfile", "restoreProfile", "addProfileAssets":
+		result, err = s.profileCall(req)
 	case "createWallet":
 		result, err = s.createWallet(req.Params)
 	case "restoreWallet":

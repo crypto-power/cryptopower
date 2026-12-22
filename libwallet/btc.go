@@ -29,6 +29,10 @@ func (mgr *AssetsManager) CreateNewBTCWallet(walletName, privatePassphrase strin
 		PrivatePassType: privatePassphraseType,
 		WordSeedType:    wordSeedType,
 	}
+	return mgr.btcCreateNew(pass)
+}
+
+func (mgr *AssetsManager) btcCreateNew(pass *sharedW.AuthInfo) (sharedW.Asset, error) {
 	wallet, err := btc.CreateNewWallet(pass, mgr.params)
 	if err != nil {
 		return nil, err
@@ -59,6 +63,10 @@ func (mgr *AssetsManager) RestoreBTCWallet(walletName, seedMnemonic, privatePass
 		PrivatePassType: privatePassphraseType,
 		WordSeedType:    wordSeedType,
 	}
+	return mgr.btcRestore(seedMnemonic, pass)
+}
+
+func (mgr *AssetsManager) btcRestore(seedMnemonic string, pass *sharedW.AuthInfo) (sharedW.Asset, error) {
 	wallet, err := btc.RestoreWallet(seedMnemonic, pass, mgr.params)
 	if err != nil {
 		return nil, err

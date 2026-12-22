@@ -18,7 +18,10 @@ import (
 	"github.com/crypto-power/cryptopower/libwallet/utils"
 )
 
+func (wallet *Wallet) WalletProfile() Profile { return wallet.Profile }
+
 type Wallet struct {
+	Profile   Profile
 	ID        int       `storm:"id,increment"`
 	Name      string    `storm:"unique"`
 	CreatedAt time.Time `storm:"index"`
@@ -392,6 +395,7 @@ func CreateNewWallet(pass *AuthInfo, loader loader.AssetLoader,
 
 	wallet := &Wallet{
 		Name:                  pass.Name,
+		Profile:               pass.Profile,
 		db:                    params.DB,
 		dbDriver:              params.DbDriver,
 		rootDir:               params.RootDir,
@@ -444,12 +448,20 @@ func (wallet *Wallet) createWallet(privatePassphrase, seedMnemonic string, wordS
 	}
 
 	ctx, _ := wallet.ShutdownContextWithCancel()
-	_, err = wallet.loader.CreateNewWallet(ctx, params)
+	loaded, err := wallet.loader.CreateNewWallet(ctx, params)
 	if err != nil {
 		log.Error(err)
 		return err
 	}
 
+	// A unified profile always uses the registered Decred path, including
+	// during recovery. Standalone wallets retain legacy account discovery.
+	if wallet.Profile.ID != "" && wallet.Type == utils.DCRWalletAsset {
+		if err := loaded.DCR.UpgradeToSLIP0044CoinType(ctx); err != nil {
+			_ = wallet.loader.UnloadWallet()
+			return err
+		}
+	}
 	log.Info("Created Wallet")
 	return nil
 }
@@ -523,6 +535,7 @@ func RestoreWallet(seedMnemonic string, pass *AuthInfo, loader loader.AssetLoade
 
 	wallet := &Wallet{
 		Name:                  pass.Name,
+		Profile:               pass.Profile,
 		PrivatePassphraseType: pass.PrivatePassType,
 		db:                    params.DB,
 		dbDriver:              params.DbDriver,

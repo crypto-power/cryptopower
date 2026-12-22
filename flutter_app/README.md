@@ -6,6 +6,35 @@ platform channel. Desktop uses a local child process over stdin and stdout.
 Never log bridge payloads. They may include passphrases, seeds or addresses.
 Use the [isolated preview](GIO_PARITY.md) for screenshots.
 
+## Multi-asset wallets
+
+Choose **Add wallet → Create multi-asset wallet**, select a first native
+asset and save the 24 English BIP39 words offline. Verify them once, then
+choose the other assets. **Add assets to a profile** uses a verified
+member's spending password. It never asks for another phrase. If setup
+stops partway through, check Wallets and add the remaining assets there.
+
+Each profile has its own recovery phrase. Each native wallet and EVM vault
+keeps an encrypted copy so a member can be removed independently. Changing
+one wallet's password only changes that wallet. A compromised phrase or
+decrypted copy exposes **every asset in the profile**. Keep separate
+phrases for production and test networks.
+
+**Restore multi-asset wallet** recreates BTC, LTC, DCR and supported EVM
+accounts. Mainnet first-address paths are `m/84'/0'/0'/0/0`,
+`m/84'/2'/0'/0/0`, `m/44'/42'/0'/0/0` and `m/44'/60'/0'/0/0`,
+respectively. Native discovery runs during sync. EVM discovery asks the
+configured providers for balances, built-in tokens and recent activity.
+Open a network for older pages. Reimport custom token contracts manually.
+Privacy mode suppresses automatic discovery. If offline, start sync or
+refresh the network after reconnecting.
+
+Use standalone restore for previously independent wallets, especially
+Litecoin wallets using coin type 0. Creating a profile leaves their keys
+and funds in place. Moving funds requires a separate, user-approved
+transaction. Removing the last native member leaves an enabled EVM vault
+accessible in the network wallet list.
+
 ## Build and test
 
 Use the Go version in go.mod, Flutter, and the target platform toolchain.

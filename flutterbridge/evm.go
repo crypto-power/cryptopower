@@ -5,7 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/crypto-power/cryptopower/libwallet/assets/evm"
@@ -13,6 +14,7 @@ import (
 )
 
 type evmRequest struct {
+	ProfileID                                            string
 	ConfirmMainnet                                       bool
 	Speed                                                string
 	Cursor                                               *evm.Cursor
@@ -30,11 +32,16 @@ func (s *Service) evmCall(req request) (any, error) {
 	if len(networks) == 0 {
 		return nil, errors.New("EVM accounts unavailable on this network")
 	}
-	v := evm.Vault{File: filepath.Join(s.manager.RootDir(), "evm", string(s.manager.NetType()), "account.json")}
+
 	var p evmRequest
 	if len(req.Params) > 0 && json.Unmarshal(req.Params, &p) != nil {
 		return nil, errors.New("invalid EVM parameters")
 	}
+	if p.ProfileID != "" && (!profileID.MatchString(p.ProfileID) || req.Method == "evmCreate" || req.Method == "evmRestore") {
+		return nil, errors.New("invalid EVM profile")
+	}
+	v := s.vault(p.ProfileID)
+	prefix := p.ProfileID + "/"
 	mainnet := string(s.manager.NetType()) == "mainnet"
 	if mainnet && !p.ConfirmMainnet {
 		switch req.Method {
@@ -69,9 +76,37 @@ func (s *Service) evmCall(req request) (any, error) {
 		if req.Method == "evmWallets" {
 			balances := object{}
 			if verified {
-				s.evmBalances.Range(func(k, v any) bool { balances[k.(string)] = v; return true })
+				s.evmBalances.Range(func(k, v any) bool {
+					if key, ok := strings.CutPrefix(k.(string), prefix); ok {
+						balances[key] = v
+					}
+					return true
+				})
 			}
 			info["balances"] = balances
+			if state, ok := s.evmDiscovery.Load(p.ProfileID); ok {
+				info["discovery"] = state
+			}
+			if p.ProfileID == "" {
+				ids, err := s.vaultIDs()
+				if err != nil {
+					return nil, err
+				}
+				names := map[string]string{}
+				for _, w := range s.manager.AllWallets() {
+					profile := w.WalletProfile()
+					names[profile.ID] = profile.Name
+				}
+				var profiles []object
+				for _, id := range ids {
+					name := names[id]
+					if name == "" {
+						name = "EVM · " + id[:8]
+					}
+					profiles = append(profiles, object{"id": id, "name": name})
+				}
+				info["profiles"] = profiles
+			}
 			return info, nil
 		}
 		if verified {
@@ -90,6 +125,9 @@ func (s *Service) evmCall(req request) (any, error) {
 	}
 	if s.manager.IsPrivacyModeOn() {
 		return nil, errors.New("network privacy is enabled")
+	}
+	if state, _ := s.evmDiscovery.Load(p.ProfileID); state == "running" {
+		return nil, errors.New("account discovery in progress, try again shortly")
 	}
 	var n evm.Network
 	for _, net := range networks {
@@ -132,7 +170,7 @@ func (s *Service) evmCall(req request) (any, error) {
 		case "evmBalance":
 			amount, err := n.Balance(ctx, from, p.Asset)
 			if err == nil {
-				s.evmBalances.Store(fmt.Sprintf("%d/%s", n.ID, p.Asset), amount)
+				s.evmBalances.Store(prefix+fmt.Sprintf("%d/%s", n.ID, p.Asset), amount)
 			}
 			return object{"amount": amount}, err
 		case "evmSpeedUp":
@@ -186,4 +224,65 @@ func (s *Service) evmCall(req request) (any, error) {
 		}
 		return nil, errors.New("unknown EVM operation")
 	})
+}
+
+// discoverEVM fetches the first activity page and known token balances.
+// The existing history screen can continue paging on each network. No
+// password or recovery material is captured by this background operation.
+func (s *Service) discoverEVM(id string) error {
+	v := s.vault(id)
+	from, verified, err := v.Account()
+	if err != nil || !verified {
+		return errors.New("profile vault unavailable")
+	}
+	networks := evm.Networks(string(s.manager.NetType()))
+	s.evmDiscovery.Store(id, "running")
+	_, err = s.launch("evm-discovery-"+id, func(parent context.Context) (any, error) {
+		ctx, cancel := context.WithTimeout(parent, 25*time.Second)
+		defer cancel()
+		var mu sync.Mutex
+		var rows []evm.Transfer
+		var group sync.WaitGroup
+		partial := false
+		for _, n := range networks {
+			group.Go(func() {
+				assets := []string{n.Symbol}
+				for _, token := range n.Tokens {
+					assets = append(assets, token.Contract)
+				}
+				failed := false
+				for _, asset := range assets {
+					amount, err := n.Balance(ctx, from, asset)
+					if err != nil {
+						failed = true
+						continue
+					}
+					s.evmBalances.Store(fmt.Sprintf("%s/%d/%s", id, n.ID, asset), amount)
+				}
+				page, err := n.Activity(ctx, from, nil)
+				mu.Lock()
+				defer mu.Unlock()
+				partial = partial || failed || err != nil
+				if err == nil {
+					rows = append(rows, page.Rows...)
+				}
+			})
+		}
+		group.Wait()
+		if len(rows) > 0 {
+			if _, err := v.MergeHistory(rows); err != nil {
+				partial = true
+			}
+		}
+		if partial {
+			s.evmDiscovery.Store(id, "partial")
+		} else {
+			s.evmDiscovery.Delete(id)
+		}
+		return object{}, nil
+	})
+	if err != nil {
+		s.evmDiscovery.Delete(id)
+	}
+	return err
 }

@@ -212,3 +212,13 @@ func (v Vault) Verify(password, phrase string) (bool, error) {
 	}
 	return true, nil
 }
+
+// MatchesAddress checks for a duplicate account without opening an existing vault.
+func MatchesAddress(words string, address common.Address) bool {
+	key, err := derive(words)
+	if err != nil {
+		return false
+	}
+	defer key.D.SetInt64(0)
+	return crypto.PubkeyToAddress(key.PublicKey) == address
+}
