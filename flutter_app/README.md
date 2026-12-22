@@ -20,6 +20,20 @@ one wallet's password only changes that wallet. A compromised phrase or
 decrypted copy exposes **every asset in the profile**. Keep separate
 phrases for production and test networks.
 
+Leaving the app clears unfinished recovery input, including words entered
+before the password step. Backup verification must finish saving before
+the app treats the wallet as backed up.
+
+Native wallets use a fresh 16-byte random salt for each encrypted phrase
+record. Older records upgrade when you successfully read or verify the
+phrase or change the spending password. A failed upgrade leaves the old
+record available for retry. **Older builds cannot read upgraded records.**
+Keep your offline phrase before changing versions.
+
+An unreadable EVM account is marked unavailable. Other accounts remain
+accessible. The app reserves the damaged file, but cannot check its address
+for duplicates. Avoid restoring that account twice.
+
 **Restore multi-asset wallet** recreates BTC, LTC, DCR and supported EVM
 accounts. Mainnet first-address paths are `m/84'/0'/0'/0/0`,
 `m/84'/2'/0'/0/0`, `m/44'/42'/0'/0/0` and `m/44'/60'/0'/0/0`,

@@ -145,7 +145,9 @@ class _ProfileAssetsState extends State<ProfileAssets> {
                         _ => 'EVM networks and tokens',
                       }),
                       subtitle: Text(
-                        enabled.contains(symbol)
+                        symbol == 'EVM' && profile['evmUnavailable'] == true
+                            ? 'Unavailable. Keep the original files and check your backup.'
+                            : enabled.contains(symbol)
                             ? 'Enabled'
                             : symbol == 'EVM'
                             ? 'Ethereum, BNB Smart Chain and more'

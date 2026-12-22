@@ -17,7 +17,8 @@ class RecoveryEntry extends StatefulWidget {
   State<RecoveryEntry> createState() => _RecoveryEntryState();
 }
 
-class _RecoveryEntryState extends State<RecoveryEntry> {
+class _RecoveryEntryState extends State<RecoveryEntry>
+    with WidgetsBindingObserver {
   late int length = widget.profile
       ? 24
       : widget.asset == 'DCR'
@@ -29,8 +30,39 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
   final phrase = TextEditingController();
   String? error;
   String? indexedText;
+  int revision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) return;
+    final hasDraft =
+        phrase.text.isNotEmpty ||
+        indexedText != null ||
+        words.any((word) => word.text.isNotEmpty);
+    FocusScope.of(context).unfocus();
+    phrase.clear();
+    for (final word in words) {
+      word.clear();
+    }
+    setState(() {
+      indexedText = null;
+      // Rebuild the text fields to discard their undo histories too.
+      revision++;
+      if (hasDraft) {
+        error = 'Recovery words cleared for privacy. Enter them again.';
+      }
+    });
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     scroll.dispose();
     phrase.dispose();
     for (final word in words) {
@@ -238,7 +270,7 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
                       radius: const Radius.circular(3),
                       child: ListView(
                         controller: scroll,
-                        key: ValueKey((hex, paste)),
+                        key: ValueKey((hex, paste, revision)),
                         padding: const EdgeInsets.only(
                           top: 11,
                           bottom: 16,

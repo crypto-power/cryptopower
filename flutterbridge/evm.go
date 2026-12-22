@@ -62,14 +62,18 @@ func (s *Service) evmCall(req request) (any, error) {
 		return object{"verified": ok}, err
 	}
 	from, verified, err := v.Account()
-	if err != nil {
-		return nil, err
+	if err == nil && verified {
+		err = v.LoadTokens(networks)
 	}
-	if verified {
-		if err := v.LoadTokens(networks); err != nil {
+	if err != nil {
+		// The aggregate list must remain usable even if the standalone
+		// account or its token file cannot be read. All direct calls fail closed.
+		if req.Method != "evmWallets" || p.ProfileID != "" {
 			return nil, err
 		}
+		verified = false
 	}
+	unavailable := err != nil
 	switch req.Method {
 	case "evmCreate", "evmRestore", "evmStatus", "evmWallets":
 		info := object{"mainnet": mainnet, "networks": networks, "exists": from != (common.Address{}), "verified": verified, "privacy": s.manager.IsPrivacyModeOn()}
@@ -88,7 +92,8 @@ func (s *Service) evmCall(req request) (any, error) {
 				info["discovery"] = state
 			}
 			if p.ProfileID == "" {
-				ids, err := s.vaultIDs()
+				info["unavailable"] = unavailable
+				vaults, err := s.profileVaults()
 				if err != nil {
 					return nil, err
 				}
@@ -98,12 +103,13 @@ func (s *Service) evmCall(req request) (any, error) {
 					names[profile.ID] = profile.Name
 				}
 				var profiles []object
-				for _, id := range ids {
+				for _, vault := range vaults {
+					id := vault.id
 					name := names[id]
 					if name == "" {
 						name = "EVM · " + id[:8]
 					}
-					profiles = append(profiles, object{"id": id, "name": name})
+					profiles = append(profiles, object{"id": id, "name": name, "unavailable": vault.unreadable})
 				}
 				info["profiles"] = profiles
 			}
