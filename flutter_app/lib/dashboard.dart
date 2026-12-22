@@ -694,10 +694,11 @@ class _RunningMixer extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const Tooltip(
-                    message:
-                        'StakeShuffle mixes eligible funds from the unmixed account into the mixed account.',
-                    child: Icon(Icons.info_outline, size: 18),
+                  Tooltip(
+                    message: wallet['asset'] == 'BTC'
+                        ? 'Experimental Bitcoin mixing on Simnet.'
+                        : 'StakeShuffle mixes eligible funds from the unmixed account into the mixed account.',
+                    child: const Icon(Icons.info_outline, size: 18),
                   ),
                   const SizedBox(width: 12),
                   Icon(
@@ -745,6 +746,7 @@ class _RunningMixer extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
+              if (data['phase'] case final String phase) Text(phase),
               if (balance != null) ...[
                 const SizedBox(height: 4),
                 Wrap(

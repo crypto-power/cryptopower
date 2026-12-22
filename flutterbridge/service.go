@@ -85,6 +85,7 @@ type walletResult struct {
 }
 
 type walletOverview struct {
+	BitcoinMixer      bool          `json:"bitcoinMixer,omitempty"`
 	Mixer             *mixerSummary `json:"mixer,omitempty"`
 	ActivitySupported bool          `json:"activitySupported"`
 	ID                int           `json:"id"`
@@ -938,6 +939,7 @@ func (s *Service) walletOverviewFor(walletID int) (walletOverview, error) {
 	if err != nil {
 		return walletOverview{}, fmt.Errorf("get wallet balance: %w", err)
 	}
+	overview.BitcoinMixer = btcMixerFor(wallet) != nil
 	overview.Mixer = activeMixerSummary(wallet)
 	overview.Total = balance.Total.String()
 	overview.Spendable = balance.Spendable.String()

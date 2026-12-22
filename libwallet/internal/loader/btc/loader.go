@@ -95,7 +95,7 @@ func (l *btcLoader) getWalletLoader(walletID string, createIfNotFound bool) (*wa
 	path := filepath.Dir(dbpath)
 
 	// Loader takes the db path without the actual db attached it.
-	ldr := wallet.NewLoader(l.chainParams, path, true, l.dbTimeout, l.recoveryWindow)
+	ldr := l.newWalletLoader(path)
 	return ldr, nil
 }
 
