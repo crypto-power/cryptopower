@@ -1,7 +1,9 @@
 package wallet
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -85,6 +87,8 @@ func (wallet *Wallet) MarkWalletAsDiscoveredAccounts() error {
 	}
 
 	log.Infof("Set discovered accounts = true for wallet %d", wallet.ID)
+	wallet.mu.Lock()
+	defer wallet.mu.Unlock()
 	wallet.HasDiscoveredAccounts = true
 	err := wallet.db.Save(wallet)
 	if err != nil {
@@ -117,71 +121,124 @@ func (wallet *Wallet) batchDbTransaction(dbOp func(node storm.Node) error) (err 
 	return err
 }
 
-// DecryptSeed decrypts wallet.EncryptedMnemonic using privatePassphrase
+// DecryptSeed upgrades legacy storage only after authenticating the original
+// record. A failed migration must never prevent access to a valid backup.
 func (wallet *Wallet) DecryptSeed(privatePassphrase string) (string, error) {
-	if wallet.EncryptedMnemonic == nil {
+	wallet.mu.Lock()
+	defer wallet.mu.Unlock()
+	if len(wallet.EncryptedMnemonic) == 0 {
 		return "", errors.New(utils.ErrNoSeed)
 	}
-
-	return decryptWalletMnemonic([]byte(privatePassphrase), wallet.EncryptedMnemonic)
-}
-
-// VerifySeedForWallet compares seedMnemonic with the decrypted
-// wallet.EncryptedMnemonic.
-func (wallet *Wallet) VerifySeedForWallet(seedMnemonic, privpass string) (bool, error) {
-	wallet.mu.RLock()
-	defer wallet.mu.RUnlock()
-
-	decryptedMnemonic, err := decryptWalletMnemonic([]byte(privpass), wallet.EncryptedMnemonic)
-	if err != nil {
-		return false, err
-	}
-
-	if decryptedMnemonic == seedMnemonic {
-		if wallet.IsBackedUp {
-			return true, nil // return early
-		}
-
-		wallet.IsBackedUp = true
-		return true, utils.TranslateError(wallet.db.Save(wallet))
-	}
-
-	return false, errors.New(utils.ErrInvalid)
-}
-
-// naclLoadFromPass derives a nacl.Key from pass using scrypt.Key.
-func naclLoadFromPass(pass []byte) (nacl.Key, error) {
-	const N, r, p = 1 << 15, 8, 1
-
-	hash, err := scrypt.Key(pass, nil, N, r, p, 32)
-	if err != nil {
-		return nil, err
-	}
-	return nacl.Load(utils.EncodeHex(hash))
-}
-
-// encryptWalletMnemonic encrypts the mnemonic with secretbox.EasySeal using pass.
-func encryptWalletMnemonic(pass []byte, mnemonic string) ([]byte, error) {
-	key, err := naclLoadFromPass(pass)
-	if err != nil {
-		return nil, err
-	}
-	return secretbox.EasySeal([]byte(mnemonic), key), nil
-}
-
-// decryptWalletMnemonic decrypts the encryptedMnemonic with secretbox.EasyOpen using pass.
-func decryptWalletMnemonic(pass []byte, encryptedMnemonic []byte) (string, error) {
-	key, err := naclLoadFromPass(pass)
+	pass := []byte(privatePassphrase)
+	defer clear(pass)
+	phrase, err := decryptWalletMnemonic(pass, wallet.EncryptedMnemonic)
 	if err != nil {
 		return "", err
 	}
+	if err := wallet.saveMnemonicState(pass, phrase, wallet.IsBackedUp); err != nil {
+		log.Warn("Could not upgrade recovery phrase storage. Will retry on next access.")
+	}
+	return phrase, nil
+}
 
-	decryptedMnemonic, err := secretbox.EasyOpen(encryptedMnemonic, key)
+// VerifySeedForWallet reports success only after the backup flag is durable.
+func (wallet *Wallet) VerifySeedForWallet(seedMnemonic, privpass string) (bool, error) {
+	wallet.mu.Lock()
+	defer wallet.mu.Unlock()
+	pass := []byte(privpass)
+	defer clear(pass)
+	phrase, err := decryptWalletMnemonic(pass, wallet.EncryptedMnemonic)
+	if err != nil {
+		return false, err
+	}
+	if phrase != seedMnemonic {
+		return false, errors.New(utils.ErrInvalid)
+	}
+	if err := wallet.saveMnemonicState(pass, phrase, true); err != nil {
+		return false, utils.TranslateError(err)
+	}
+	return true, nil
+}
+
+// Caller holds mu exclusively. Persist migration and verification together.
+func (wallet *Wallet) saveMnemonicState(pass []byte, phrase string, verified bool) error {
+	old, flag := wallet.EncryptedMnemonic, wallet.IsBackedUp
+	if !bytes.HasPrefix(old, []byte(mnemonicMagic)) {
+		upgraded, err := encryptWalletMnemonic(pass, phrase)
+		if err != nil {
+			return err
+		}
+		// Check the replacement before overwriting the only recovery copy.
+		check, err := decryptWalletMnemonic(pass, upgraded)
+		if err != nil || check != phrase {
+			return errors.New("recovery record verification failed")
+		}
+		wallet.EncryptedMnemonic = upgraded
+	} else if flag == verified {
+		return nil
+	}
+	wallet.IsBackedUp = verified
+	if err := wallet.db.Save(wallet); err != nil {
+		wallet.EncryptedMnemonic, wallet.IsBackedUp = old, flag
+		return err
+	}
+	return nil
+}
+
+// Version 1 stores magic | version | 16 random bytes | secretbox nonce and
+// ciphertext. Include the full header in the KDF salt. Unprefixed records
+// are the original nonce and ciphertext with a nil scrypt salt.
+const (
+	mnemonicMagic     = "CP-MNEMONIC\x00"
+	mnemonicVersion   = 1
+	mnemonicHeaderLen = len(mnemonicMagic) + 1 + 16
+)
+
+func mnemonicKey(pass, salt []byte) (nacl.Key, error) {
+	raw, err := scrypt.Key(pass, salt, 1<<15, 8, 1, nacl.KeySize)
+	if err != nil {
+		return nil, err
+	}
+	return (*[nacl.KeySize]byte)(raw), nil
+}
+
+func encryptWalletMnemonic(pass []byte, mnemonic string) ([]byte, error) {
+	header := make([]byte, mnemonicHeaderLen)
+	copy(header, mnemonicMagic)
+	header[len(mnemonicMagic)] = mnemonicVersion
+	rand.Read(header[len(mnemonicMagic)+1:])
+	key, err := mnemonicKey(pass, header)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(key[:])
+	plain := []byte(mnemonic)
+	defer clear(plain)
+	return append(header, secretbox.EasySeal(plain, key)...), nil
+}
+
+func decryptWalletMnemonic(pass, record []byte) (string, error) {
+	var salt []byte
+	if bytes.HasPrefix(record, []byte(mnemonicMagic)) {
+		if len(record) < mnemonicHeaderLen || record[len(mnemonicMagic)] != mnemonicVersion {
+			return "", errors.New("invalid recovery record")
+		}
+		salt, record = record[:mnemonicHeaderLen], record[mnemonicHeaderLen:]
+	}
+	if len(record) < nacl.NonceSize+secretbox.Overhead {
+		return "", errors.New(utils.ErrInvalidPassphrase)
+	}
+	key, err := mnemonicKey(pass, salt)
+	if err != nil {
+		return "", err
+	}
+	defer clear(key[:])
+	plain, err := secretbox.EasyOpen(record, key)
 	if err != nil {
 		return "", errors.New(utils.ErrInvalidPassphrase)
 	}
-
-	return string(decryptedMnemonic), nil
+	defer clear(plain)
+	return string(plain), nil
 }
 
 // For use with gomobile bind,

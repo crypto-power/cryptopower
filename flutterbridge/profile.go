@@ -27,34 +27,39 @@ func (s *Service) vault(id string) evm.Vault {
 	return evm.Vault{File: filepath.Join(dir, "account.json")}
 }
 
+type profileVault struct {
+	id         string
+	address    common.Address
+	unreadable bool
+}
+
+// Reserve unreadable entries without preventing access to other accounts.
 // Include vaults even when the last native member has been removed.
-func (s *Service) vaultIDs() ([]string, error) {
+func (s *Service) profileVaults() ([]profileVault, error) {
 	entries, err := os.ReadDir(filepath.Join(filepath.Dir(s.vault("").File), "profiles"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	var ids []string
+	var vaults []profileVault
 	for _, entry := range entries {
 		if !entry.IsDir() || !profileID.MatchString(entry.Name()) {
 			continue
 		}
 		addr, _, err := s.vault(entry.Name()).Account()
-		if err != nil {
-			return nil, err
-		}
-		if addr != (common.Address{}) {
-			ids = append(ids, entry.Name())
+		if err != nil || addr != (common.Address{}) {
+			vaults = append(vaults, profileVault{id: entry.Name(), address: addr, unreadable: err != nil})
 		}
 	}
-	return ids, nil
+	return vaults, nil
 }
 
 type profileInfo struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	WalletID int      `json:"walletId"`
-	Assets   []string `json:"assets"`
-	Verified bool     `json:"verified"`
+	EVMUnavailable bool     `json:"evmUnavailable,omitempty"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	WalletID       int      `json:"walletId"`
+	Assets         []string `json:"assets"`
+	Verified       bool     `json:"verified"`
 }
 
 func (s *Service) profiles() (object, error) {
@@ -76,12 +81,13 @@ func (s *Service) profiles() (object, error) {
 		}
 		row.Assets = append(row.Assets, w.GetAssetType().String())
 	}
-	ids, err := s.vaultIDs()
+	vaults, err := s.profileVaults()
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range ids {
-		if row := byID[id]; row != nil {
+	for _, vault := range vaults {
+		if row := byID[vault.id]; row != nil {
+			row.EVMUnavailable = vault.unreadable
 			row.Assets = append(row.Assets, "EVM")
 		}
 	}
@@ -162,17 +168,18 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 			if s.manager.NetType() == utils.Mainnet && !in.ConfirmMainnet {
 				return result, errors.New("confirm mainnet account creation")
 			}
-			ids, err := s.vaultIDs()
+			vaults, err := s.profileVaults()
 			if err != nil {
 				return result, err
 			}
-			for _, id := range append(ids, "") {
-				v := s.vault(id)
-				addr, _, err := v.Account()
-				if err != nil {
-					return result, err
+			// Duplicate checks cover all readable accounts. A broken sibling
+			// cannot claim an address, but its own path remains reserved.
+			standalone, _, _ := s.vault("").Account()
+			for _, vault := range append(vaults, profileVault{address: standalone}) {
+				if vault.id == profile.ID && vault.unreadable {
+					return result, errors.New("this profile's EVM account is unreadable and cannot be overwritten")
 				}
-				if addr != (common.Address{}) && (id == profile.ID || evm.MatchesAddress(in.Seed, addr)) {
+				if vault.id == profile.ID || (vault.address != (common.Address{}) && evm.MatchesAddress(in.Seed, vault.address)) {
 					return result, errors.New("EVM account already exists")
 				}
 			}

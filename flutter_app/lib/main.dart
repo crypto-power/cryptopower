@@ -1251,7 +1251,8 @@ class WalletSetupScreen extends StatefulWidget {
   State<WalletSetupScreen> createState() => _WalletSetupScreenState();
 }
 
-class _WalletSetupScreenState extends State<WalletSetupScreen> {
+class _WalletSetupScreenState extends State<WalletSetupScreen>
+    with WidgetsBindingObserver {
   final _nameController = TextEditingController();
   final _passphraseController = TextEditingController();
   final _confirmationController = TextEditingController();
@@ -1266,8 +1267,38 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
   Map<String, dynamic>? _createdWallet;
   String? _error;
 
+  int _restoreRevision = 0;
+  bool _restoring = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!widget.restore || state == AppLifecycleState.resumed || !_enteredSeed) {
+      return;
+    }
+    _seedController.clear();
+    _passphraseController.clear();
+    _confirmationController.clear();
+    setState(() {
+      _restoreRevision++;
+      _error = null;
+      // An already dispatched restore may still commit. Keep the form
+      // disabled until it returns, then require re-entry on failure.
+      if (!_restoring) {
+        _enteredSeed = false;
+        _submitting = false;
+      }
+    });
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _nameController.dispose();
     _passphraseController.dispose();
     _confirmationController.dispose();
@@ -1283,6 +1314,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
       _error = null;
     });
 
+    final revision = _restoreRevision;
     try {
       final params = <String, Object?>{
         'asset': _asset,
@@ -1300,20 +1332,24 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
       }
       if (widget.profile && widget.restore) {
         final info = await widget.backend.call('profiles');
-        if (!mounted) return;
+        if (!mounted || revision != _restoreRevision) return;
         if (info['mainnet'] == true) {
           if (!await confirmAction(
             context,
             'Restore on mainnet?',
             'Restore BTC, LTC, DCR and EVM accounts and start wallet discovery. Use standalone restore for older Litecoin wallets.',
           )) {
-            if (mounted) setState(() => _submitting = false);
+            if (mounted && revision == _restoreRevision) {
+              setState(() => _submitting = false);
+            }
             return;
           }
           params['confirmMainnet'] = true;
         }
         params['sync'] = true;
       }
+      if (!mounted || revision != _restoreRevision) return;
+      _restoring = widget.restore;
       final wallet = await widget.backend.call(
         widget.profile
             ? (widget.restore ? 'restoreProfile' : 'createProfile')
@@ -1328,6 +1364,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
       );
       if (!mounted) return;
 
+      _seedController.clear();
       if (wallet['syncWarning'] != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(wallet['syncWarning'] as String)),
@@ -1352,6 +1389,8 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
     } on Object catch (error) {
       if (!mounted) return;
       setState(() {
+        _restoring = false;
+        if (revision != _restoreRevision) _enteredSeed = false;
         _error = error.toString();
         _submitting = false;
       });

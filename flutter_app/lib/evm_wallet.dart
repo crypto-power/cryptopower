@@ -170,6 +170,18 @@ class _EvmEntryState extends State<EvmEntry> {
         );
       }
 
+      Widget unavailable() => ListTile(
+        leading: const Icon(Icons.warning_amber_rounded),
+        title: const Text('EVM account unavailable'),
+        subtitle: const Text(
+          'Keep the original files. If retrying fails, restore from your backup on a separate installation.',
+        ),
+        trailing: IconButton(
+          onPressed: refresh,
+          tooltip: 'Retry',
+          icon: const Icon(Icons.refresh),
+        ),
+      );
       final profiles = (info['profiles'] as List? ?? []).cast<Map>();
       final networks = (info['networks'] as List).cast<Map>();
       return Column(
@@ -188,14 +200,19 @@ class _EvmEntryState extends State<EvmEntry> {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
-            EvmEntry(
-              _ProfileBackend(widget.backend, p['id'] as String),
-              key: ValueKey(p['id']),
-              hidden: widget.hidden,
-            ),
+            if (p['unavailable'] == true)
+              unavailable()
+            else
+              EvmEntry(
+                _ProfileBackend(widget.backend, p['id'] as String),
+                key: ValueKey(p['id']),
+                hidden: widget.hidden,
+              ),
           ],
           if (profiles.isNotEmpty) const Text('Standalone EVM wallet'),
-          if (profiles.isEmpty || info['exists'] == true)
+          if (info['unavailable'] == true)
+            unavailable()
+          else if (profiles.isEmpty || info['exists'] == true)
             for (final net in networks) asset(net)
           else
             ExpansionTile(
@@ -280,7 +297,7 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
       phrase.clear();
-      epoch++;
+      setState(() => epoch++);
     }
   }
 
@@ -706,6 +723,7 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
         "English BIP39 · m/44'/60'/0'/0/0 · No additional BIP39 passphrase",
       ),
       TextField(
+        key: ValueKey(epoch),
         controller: phrase,
         obscureText: true,
         autocorrect: false,

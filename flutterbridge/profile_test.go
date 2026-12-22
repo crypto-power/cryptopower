@@ -71,12 +71,29 @@ func TestProfileRecovery(t *testing.T) {
 		}
 	}
 	check()
+	const rotated = "rotated-test-password"
+	raw, _ := json.Marshal(object{"walletId": first.ID, "oldPassphrase": in.Passphrase, "newPassphrase": rotated})
+	if err := s.changeWalletPassphrase(raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.DecryptSeed(in.Passphrase); err == nil {
+		t.Fatal("previous password still unlocks phrase")
+	}
 	s.Close()
 	s = open(root)
 	if err := s.manager.OpenWallets(""); err != nil {
 		t.Fatal(err)
 	}
 	check()
+	for _, member := range s.manager.AllWallets() {
+		pass := in.Passphrase
+		if member.GetWalletID() == first.ID {
+			pass = rotated
+		}
+		if got, err := member.DecryptSeed(pass); err != nil || got != phrase {
+			t.Fatal("incorrect phrase after password change and restart")
+		}
+	}
 	s.Close()
 	s = open(t.TempDir())
 	in.Passphrase = "different-password"

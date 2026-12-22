@@ -36,6 +36,49 @@ class _Profiles extends FakeWalletBackend {
 }
 
 void main() {
+  testWidgets('Interrupted restore clears indexed, pasted and pending words', (
+    tester,
+  ) async {
+    Future<void> interrupt() async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WalletSetupScreen(
+          backend: _Profiles(),
+          profile: true,
+          restore: true,
+        ),
+      ),
+    );
+    final word = find.byKey(const ValueKey('recovery-word-0'));
+    final paste = find.byKey(const ValueKey('wallet-seed'));
+    await tester.enterText(word, 'example');
+    await interrupt();
+    expect(find.text('example'), findsNothing);
+    await tester.tap(find.text('Paste Seed Words'));
+    await tester.pumpAndSettle();
+    final draft = List.filled(24, 'sample').join(' ');
+    await tester.enterText(paste, draft);
+    await interrupt();
+    expect(find.text(draft), findsNothing);
+    await tester.enterText(paste, draft);
+    await tester.ensureVisible(find.text('Next'));
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('wallet-name')), findsOneWidget);
+    await interrupt();
+    expect(word, findsOneWidget);
+    expect(find.text(draft), findsNothing);
+  });
+
   testWidgets('Profile creation fixes the backup length and opens backup', (
     tester,
   ) async {

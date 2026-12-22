@@ -591,6 +591,8 @@ func (wallet *Wallet) RenameWallet(newName string) error {
 		return errors.New(utils.ErrExist)
 	}
 
+	wallet.mu.Lock()
+	defer wallet.mu.Unlock()
 	wallet.Name = newName
 	return wallet.db.Save(wallet) // update WalletName field
 }
@@ -765,8 +767,12 @@ func (wallet *Wallet) ChangePrivatePassphraseForWallet(oldPrivatePassphrase, new
 		return errors.New(utils.ErrInvalid)
 	}
 
+	wallet.mu.Lock()
+	defer wallet.mu.Unlock()
 	oldPassphrase := []byte(oldPrivatePassphrase)
+	defer clear(oldPassphrase)
 	newPassphrase := []byte(newPrivatePassphrase)
+	defer clear(newPassphrase)
 	encryptedMnemonic := wallet.EncryptedMnemonic
 
 	if encryptedMnemonic != nil {
@@ -786,12 +792,14 @@ func (wallet *Wallet) ChangePrivatePassphraseForWallet(oldPrivatePassphrase, new
 		return utils.TranslateError(err)
 	}
 
+	oldRecord, oldType := wallet.EncryptedMnemonic, wallet.PrivatePassphraseType
 	wallet.EncryptedMnemonic = encryptedMnemonic
 	wallet.PrivatePassphraseType = privatePassphraseType
 	err = wallet.db.Save(wallet)
 	if err != nil {
 		log.Errorf("error saving wallet-[%d] to database after passphrase change: %v", wallet.ID, err)
 
+		wallet.EncryptedMnemonic, wallet.PrivatePassphraseType = oldRecord, oldType
 		err2 := wallet.changePrivatePassphrase(newPassphrase, oldPassphrase)
 		if err2 != nil {
 			log.Errorf("error undoing wallet passphrase change: %v", err2)
@@ -806,24 +814,19 @@ func (wallet *Wallet) ChangePrivatePassphraseForWallet(oldPrivatePassphrase, new
 }
 
 func (wallet *Wallet) changePrivatePassphrase(oldPass []byte, newPass []byte) (err error) {
-	defer func() {
-		for i := range oldPass {
-			oldPass[i] = 0
-		}
-
-		for i := range newPass {
-			newPass[i] = 0
-		}
-	}()
-
+	// Caller holds mu and keeps both passwords available until rollback completes.
+	loaded, ok := wallet.loader.GetLoadedWallet()
+	if !ok {
+		return errors.New("wallet is not open")
+	}
 	switch wallet.Type {
 	case utils.BTCWalletAsset:
-		err = wallet.Internal().BTC.ChangePrivatePassphrase(oldPass, newPass)
+		err = loaded.BTC.ChangePrivatePassphrase(oldPass, newPass)
 	case utils.DCRWalletAsset:
 		ctx, _ := wallet.ShutdownContextWithCancel()
-		err = wallet.Internal().DCR.ChangePrivatePassphrase(ctx, oldPass, newPass)
+		err = loaded.DCR.ChangePrivatePassphrase(ctx, oldPass, newPass)
 	case utils.LTCWalletAsset:
-		err = wallet.Internal().LTC.ChangePrivatePassphrase(oldPass, newPass)
+		err = loaded.LTC.ChangePrivatePassphrase(oldPass, newPass)
 	}
 	if err != nil {
 		return utils.TranslateError(err)
