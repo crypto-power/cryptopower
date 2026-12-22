@@ -31,6 +31,7 @@ type Asset interface {
 	WalletOpened() bool
 	OpenWallet() error
 	GetWalletID() int
+	WalletProfile() Profile
 	GetWalletName() string
 	IsWatchingOnlyWallet() bool
 	UnlockWallet(string) error

@@ -49,7 +49,14 @@ type InitParams struct {
 
 // AuthInfo defines the complete information required to either create a
 // new wallet or restore an old wallet.
+// Profile is stored with each member. Empty ID denotes a standalone wallet.
+type Profile struct {
+	ID   string
+	Name string
+}
+
 type AuthInfo struct {
+	Profile         Profile
 	Name            string
 	PrivatePass     string
 	PrivatePassType int32

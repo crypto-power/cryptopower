@@ -29,6 +29,10 @@ func (mgr *AssetsManager) CreateNewLTCWallet(walletName, privatePassphrase strin
 		WordSeedType:    wordSeedType,
 	}
 
+	return mgr.ltcCreateNew(pass)
+}
+
+func (mgr *AssetsManager) ltcCreateNew(pass *sharedW.AuthInfo) (sharedW.Asset, error) {
 	wallet, err := ltc.CreateNewWallet(pass, mgr.params)
 	if err != nil {
 		return nil, err
@@ -59,6 +63,10 @@ func (mgr *AssetsManager) RestoreLTCWallet(walletName, seedMnemonic, privatePass
 		PrivatePassType: privatePassphraseType,
 		WordSeedType:    wordSeedType,
 	}
+	return mgr.ltcRestore(seedMnemonic, pass)
+}
+
+func (mgr *AssetsManager) ltcRestore(seedMnemonic string, pass *sharedW.AuthInfo) (sharedW.Asset, error) {
 	wallet, err := ltc.RestoreWallet(seedMnemonic, pass, mgr.params)
 	if err != nil {
 		return nil, err
@@ -131,7 +139,7 @@ func (mgr *AssetsManager) LTCWalletWithXPub(xpub string) (int, error) {
 			if accs.AccountNumber == ltc.ImportedAccountNumber {
 				continue
 			}
-			acctXPubKey, err := wallet.Internal().LTC.AccountProperties(ltc.GetScope(), accs.AccountNumber)
+			acctXPubKey, err := wallet.Internal().LTC.AccountProperties(wallet.(*ltc.Asset).Scope(), accs.AccountNumber)
 			if err != nil {
 				return -1, err
 			}

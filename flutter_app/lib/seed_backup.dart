@@ -14,12 +14,14 @@ class SeedBackupScreen extends StatefulWidget {
     required this.backend,
     required this.walletId,
     this.evm = false,
+    this.successLabel = 'Back to Wallets',
     this.seed,
     required this.onDone,
   });
   final WalletBackend backend;
   final int walletId;
   final bool evm;
+  final String successLabel;
   // Only the create-wallet flow has already authenticated.
   final String? seed;
   final VoidCallback onDone;
@@ -270,7 +272,7 @@ class _SeedBackupState extends State<SeedBackupScreen>
         count == 0 ? null : startQuiz,
       ),
       _Step.verify => ('Verify', complete ? verify : null),
-      _Step.success => ('Back to Wallets', widget.onDone),
+      _Step.success => (widget.successLabel, widget.onDone),
     };
     return PopScope(
       canPop: false,

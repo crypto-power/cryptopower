@@ -505,7 +505,7 @@ func (asset *Asset) SetSpecificPeer(addresses string) {
 
 // GetExtendedPubKey returns the extended public key of the given account, to do
 // that it calls LTCwallet's AccountProperties method, using
-// KeyScopeBIP0084WithBitcoinCoinID and the account number. On failure it
+// the persisted wallet scope and the account number. On failure it
 // returns error.
 func (asset *Asset) GetExtendedPubKey(account int32) (string, error) {
 	loadedAsset := asset.Internal().LTC
@@ -513,7 +513,7 @@ func (asset *Asset) GetExtendedPubKey(account int32) (string, error) {
 		return "", utils.ErrLTCNotInitialized
 	}
 
-	extendedPublicKey, err := loadedAsset.AccountProperties(GetScope(), uint32(account))
+	extendedPublicKey, err := loadedAsset.AccountProperties(asset.Scope(), uint32(account))
 	if err != nil {
 		return "", err
 	}
@@ -523,7 +523,7 @@ func (asset *Asset) GetExtendedPubKey(account int32) (string, error) {
 // AccountXPubMatches checks if the xpub of the provided account matches the
 // provided xpub.
 func (asset *Asset) AccountXPubMatches(account uint32, xPub string) (bool, error) {
-	acctXPubKey, err := asset.Internal().LTC.AccountProperties(GetScope(), account)
+	acctXPubKey, err := asset.Internal().LTC.AccountProperties(asset.Scope(), account)
 	if err != nil {
 		return false, err
 	}

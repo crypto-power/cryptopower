@@ -31,6 +31,10 @@ func (mgr *AssetsManager) CreateNewDCRWallet(walletName, privatePassphrase strin
 		PrivatePassType: privatePassphraseType,
 		WordSeedType:    wordSeedType,
 	}
+	return mgr.dcrCreateNew(pass)
+}
+
+func (mgr *AssetsManager) dcrCreateNew(pass *sharedW.AuthInfo) (sharedW.Asset, error) {
 	wallet, err := dcr.CreateNewWallet(pass, mgr.params)
 	if err != nil {
 		return nil, err
@@ -67,6 +71,10 @@ func (mgr *AssetsManager) RestoreDCRWallet(walletName, seedMnemonic, privatePass
 		PrivatePassType: privatePassphraseType,
 		WordSeedType:    wordSeedType,
 	}
+	return mgr.dcrRestore(seedMnemonic, pass)
+}
+
+func (mgr *AssetsManager) dcrRestore(seedMnemonic string, pass *sharedW.AuthInfo) (sharedW.Asset, error) {
 	wallet, err := dcr.RestoreWallet(seedMnemonic, pass, mgr.params)
 	if err != nil {
 		return nil, err

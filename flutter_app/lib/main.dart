@@ -22,6 +22,7 @@ import 'gio_features.dart';
 import 'gio_settings.dart';
 
 part 'wallet_list.dart';
+part 'profiles.dart';
 part 'dashboard.dart';
 part 'live_governance.dart';
 part 'transactions.dart';
@@ -1057,7 +1058,49 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
             padding: const EdgeInsets.fromLTRB(16, 3, 34, 24),
             children: [
               const Text(
-                'Select Asset Type',
+                'Multi-asset wallet',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'One 24-word phrase protects all assets in this profile. Anyone with it can spend them all.',
+              ),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => WalletSetupScreen(
+                      backend: widget.backend,
+                      profile: true,
+                      initialAsset: asset,
+                    ),
+                  ),
+                ),
+                child: const Text('Create multi-asset wallet'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => WalletSetupScreen(
+                      backend: widget.backend,
+                      profile: true,
+                      restore: true,
+                    ),
+                  ),
+                ),
+                child: const Text('Restore multi-asset wallet'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ProfileAssets(widget.backend),
+                  ),
+                ),
+                child: const Text('Add assets to a profile'),
+              ),
+              const Divider(),
+              const Text(
+                'Standalone wallet · Select Asset Type',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 10),
@@ -1195,12 +1238,14 @@ class WalletSetupScreen extends StatefulWidget {
     this.initialAsset = 'DCR',
     this.restore = false,
     this.watchOnly = false,
+    this.profile = false,
   });
 
   final WalletBackend backend;
   final String initialAsset;
   final bool restore;
   final bool watchOnly;
+  final bool profile;
 
   @override
   State<WalletSetupScreen> createState() => _WalletSetupScreenState();
@@ -1247,12 +1292,32 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
         params['extendedPublicKey'] = _xpubController.text.trim();
       } else {
         params['passphrase'] = _passphraseController.text;
-        params['seedWordCount'] = widget.restore
+        params['seedWordCount'] = widget.profile
+            ? 24
+            : widget.restore
             ? _seedController.text.trim().split(RegExp(r'\s+')).length
             : _seedWordCount;
       }
+      if (widget.profile && widget.restore) {
+        final info = await widget.backend.call('profiles');
+        if (!mounted) return;
+        if (info['mainnet'] == true) {
+          if (!await confirmAction(
+            context,
+            'Restore on mainnet?',
+            'Restore BTC, LTC, DCR and EVM accounts and start wallet discovery. Use standalone restore for older Litecoin wallets.',
+          )) {
+            if (mounted) setState(() => _submitting = false);
+            return;
+          }
+          params['confirmMainnet'] = true;
+        }
+        params['sync'] = true;
+      }
       final wallet = await widget.backend.call(
-        widget.watchOnly
+        widget.profile
+            ? (widget.restore ? 'restoreProfile' : 'createProfile')
+            : widget.watchOnly
             ? 'importWatchOnly'
             : widget.restore
             ? 'restoreWallet'
@@ -1263,6 +1328,11 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
       );
       if (!mounted) return;
 
+      if (wallet['syncWarning'] != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(wallet['syncWarning'] as String)),
+        );
+      }
       if (widget.restore || widget.watchOnly) {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute<void>(
@@ -1320,8 +1390,13 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
             backend: home.backend,
             walletId: home.walletId,
             seed: seed,
+            successLabel: widget.profile ? 'Choose assets' : 'Back to Wallets',
             onDone: () => navigator.pushReplacement(
-              MaterialPageRoute<void>(builder: (_) => home),
+              MaterialPageRoute<void>(
+                builder: (_) => widget.profile
+                    ? ProfileAssets(home.backend, home: home)
+                    : home,
+              ),
             ),
           ),
         ),
@@ -1339,6 +1414,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
   Widget build(BuildContext context) {
     if (widget.restore && !_enteredSeed) {
       return RecoveryEntry(
+        profile: widget.profile,
         asset: _asset,
         onContinue: (phrase) {
           _seedController.text = phrase;
@@ -1370,34 +1446,43 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
                     child: ListView(
                       padding: const EdgeInsets.all(24),
                       children: [
-                        DropdownButtonFormField<String>(
-                          key: const ValueKey('wallet-asset'),
-                          initialValue: _asset,
-                          decoration: const InputDecoration(
-                            labelText: 'Select Asset Type',
+                        if (widget.profile) ...[
+                          Text(
+                            widget.restore
+                                ? 'Restore BTC, LTC, DCR and EVM accounts and start discovery. For wallets created separately, use standalone restore to keep the original addresses.'
+                                : 'Choose a first asset. After verifying your 24-word phrase, you can add the others.',
                           ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'DCR',
-                              child: Text('Decred (DCR)'),
+                          const SizedBox(height: 16),
+                        ],
+                        if (!widget.profile || !widget.restore)
+                          DropdownButtonFormField<String>(
+                            key: const ValueKey('wallet-asset'),
+                            initialValue: _asset,
+                            decoration: const InputDecoration(
+                              labelText: 'Select Asset Type',
                             ),
-                            DropdownMenuItem(
-                              value: 'BTC',
-                              child: Text('Bitcoin (BTC)'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'LTC',
-                              child: Text('Litecoin (LTC)'),
-                            ),
-                          ],
-                          onChanged: _submitting || widget.restore
-                              ? null
-                              : (value) {
-                                  if (value != null) {
-                                    setState(() => _asset = value);
-                                  }
-                                },
-                        ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'DCR',
+                                child: Text('Decred (DCR)'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'BTC',
+                                child: Text('Bitcoin (BTC)'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'LTC',
+                                child: Text('Litecoin (LTC)'),
+                              ),
+                            ],
+                            onChanged: _submitting || widget.restore
+                                ? null
+                                : (value) {
+                                    if (value != null) {
+                                      setState(() => _asset = value);
+                                    }
+                                  },
+                          ),
                         const SizedBox(height: 16),
                         TextFormField(
                           key: const ValueKey('wallet-name'),
@@ -1437,7 +1522,9 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
                                 : null,
                           ),
                         ],
-                        if (!widget.restore && !widget.watchOnly) ...[
+                        if (!widget.profile &&
+                            !widget.restore &&
+                            !widget.watchOnly) ...[
                           const SizedBox(height: 16),
                           DropdownButtonFormField<int>(
                             key: const ValueKey('wallet-seed-length'),
@@ -1481,6 +1568,9 @@ class _WalletSetupScreenState extends State<WalletSetupScreen> {
                             ),
                             validator: (value) => value == null || value.isEmpty
                                 ? 'Enter a spending passphrase.'
+                                : widget.profile &&
+                                      value.trim().runes.length < 10
+                                ? 'Use at least 10 characters.'
                                 : null,
                           ),
                         ],

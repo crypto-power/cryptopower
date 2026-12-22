@@ -58,6 +58,7 @@ const (
 
 // DEXWallet wraps *wallet.Wallet and implements dexbtc.BTCWallet.
 type DEXWallet struct {
+	scope             ltcwaddrmgr.KeyScope
 	w                 *wallet.Wallet
 	acctNum           int32
 	cl                *ChainService
@@ -125,8 +126,8 @@ var _ dexbtc.CustomWallet = (*DEXWallet)(nil)
 var _ dexbtc.BlockInfoReader = (*DEXWallet)(nil)
 
 // NewDEXWallet returns a new *DEXWallet.
-func NewDEXWallet(w *wallet.Wallet, acctNum int32, cl *ChainService, btcParams *chaincfg.Params, syncStatusChecker SyncStatusChecker) *DEXWallet {
-	dw := &DEXWallet{
+func NewDEXWallet(w *wallet.Wallet, acctNum int32, cl *ChainService, btcParams *chaincfg.Params, syncStatusChecker SyncStatusChecker, scope ltcwaddrmgr.KeyScope) *DEXWallet {
+	dw := &DEXWallet{scope: scope,
 		w:                 w,
 		acctNum:           acctNum,
 		cl:                cl,
@@ -436,7 +437,7 @@ func (dw *DEXWallet) ListLockUnspent() ([]*dexbtc.RPCOutpoint, error) {
 
 // Part of dexbtc.Wallet interface.
 func (dw *DEXWallet) ChangeAddress() (btcutil.Address, error) {
-	ltcAddr, err := dw.w.NewChangeAddress(uint32(dw.acctNum), ltcwaddrmgr.KeyScopeBIP0084WithBitcoinCoinID)
+	ltcAddr, err := dw.w.NewChangeAddress(uint32(dw.acctNum), dw.scope)
 	if err != nil {
 		return nil, err
 	}
@@ -445,7 +446,7 @@ func (dw *DEXWallet) ChangeAddress() (btcutil.Address, error) {
 
 // Part of dexbtc.Wallet interface.
 func (dw *DEXWallet) ExternalAddress() (btcutil.Address, error) {
-	ltcAddr, err := dw.w.NewAddress(uint32(dw.acctNum), ltcwaddrmgr.KeyScopeBIP0084WithBitcoinCoinID)
+	ltcAddr, err := dw.w.NewAddress(uint32(dw.acctNum), dw.scope)
 	if err != nil {
 		return nil, err
 	}
@@ -1058,7 +1059,7 @@ func confirms(txHeight, curHeight int32) int32 {
 
 // accountName returns the account name of the wallet.
 func (dw *DEXWallet) accountName() string {
-	accountName, err := dw.w.AccountName(GetScope(), uint32(dw.acctNum))
+	accountName, err := dw.w.AccountName(dw.scope, uint32(dw.acctNum))
 	if err == nil {
 		return accountName
 	}

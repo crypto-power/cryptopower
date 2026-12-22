@@ -8,15 +8,21 @@ class RecoveryEntry extends StatefulWidget {
     super.key,
     required this.onContinue,
     required this.asset,
+    this.profile = false,
   });
   final ValueChanged<String> onContinue;
   final String asset;
+  final bool profile;
   @override
   State<RecoveryEntry> createState() => _RecoveryEntryState();
 }
 
 class _RecoveryEntryState extends State<RecoveryEntry> {
-  late int length = widget.asset == 'DCR' ? 33 : 12;
+  late int length = widget.profile
+      ? 24
+      : widget.asset == 'DCR'
+      ? 33
+      : 12;
   bool paste = false, hex = false;
   final words = List.generate(33, (_) => TextEditingController());
   final scroll = ScrollController();
@@ -107,49 +113,50 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
                           ),
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.all(5),
-                        decoration: BoxDecoration(
-                          color: colors.outlineVariant,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          children: [
-                            for (final (v, label) in const [
-                              (false, 'Seed Words'),
-                              (true, 'Hex'),
-                            ])
-                              TextButton(
-                                style: TextButton.styleFrom(
-                                  backgroundColor: hex == v
-                                      ? colors.surface
-                                      : null,
-                                  foregroundColor: colors.onSurface,
-                                  minimumSize: const Size(54, 37),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                  textStyle: const TextStyle(
-                                    fontFamily: 'Source Sans 3',
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing: 0,
+                      if (!widget.profile)
+                        Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: colors.outlineVariant,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            children: [
+                              for (final (v, label) in const [
+                                (false, 'Seed Words'),
+                                (true, 'Hex'),
+                              ])
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: hex == v
+                                        ? colors.surface
+                                        : null,
+                                    foregroundColor: colors.onSurface,
+                                    minimumSize: const Size(54, 37),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    textStyle: const TextStyle(
+                                      fontFamily: 'Source Sans 3',
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: 0,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
                                   ),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
+                                  onPressed: () => setState(() {
+                                    hex = v;
+                                    error = null;
+                                  }),
+                                  child: Text(label),
                                 ),
-                                onPressed: () => setState(() {
-                                  hex = v;
-                                  error = null;
-                                }),
-                                child: Text(label),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
                     ],
                   ),
                   if (!hex) ...[
@@ -200,9 +207,10 @@ class _RecoveryEntryState extends State<RecoveryEntry> {
                               iconSize: 20,
                               items: [
                                 for (final n in [
-                                  12,
+                                  if (!widget.profile) 12,
                                   24,
-                                  if (widget.asset == 'DCR') 33,
+                                  if (!widget.profile && widget.asset == 'DCR')
+                                    33,
                                 ])
                                   DropdownMenuItem(
                                     value: n,

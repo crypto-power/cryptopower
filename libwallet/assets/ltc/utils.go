@@ -44,6 +44,14 @@ func GetScope() waddrmgr.KeyScope {
 	return waddrmgr.KeyScopeBIP0084WithBitcoinCoinID
 }
 
+// Scope preserves the original coin-0 path for standalone wallets.
+func (asset *Asset) Scope() waddrmgr.KeyScope {
+	if asset.Wallet != nil && asset.Profile.ID != "" {
+		return waddrmgr.KeyScopeBIP0084
+	}
+	return GetScope()
+}
+
 // AmountLTC converts a litoshi amount to a LTC amount.
 func AmountLTC(amount int64) float64 {
 	return ltcutil.Amount(amount).ToBTC()
@@ -83,7 +91,7 @@ func (asset *Asset) DeriveAccountXpub(seedMnemonic string, wordSeedType sharedW.
 	}
 	defer masterNode.Zero()
 
-	path := []uint32{hardenedKey(GetScope().Purpose), hardenedKey(GetScope().Coin)}
+	path := []uint32{hardenedKey(asset.Scope().Purpose), hardenedKey(asset.Scope().Coin)}
 	path = append(path, hardenedKey(account))
 
 	currentKey := masterNode
