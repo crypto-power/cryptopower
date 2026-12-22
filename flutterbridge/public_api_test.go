@@ -119,8 +119,11 @@ func TestPublicServices(t *testing.T) {
 	t.Run("market", func(t *testing.T) {
 		invoke(t, "setPreference", object{"name": "exchange", "value": "binance"})
 		invoke(t, "refreshMarket", object{})
-		if len(invoke(t, "dashboard", p)["quotes"].(map[string]any)) != 3 {
-			t.Fatal("missing prices")
+		quotes := invoke(t, "dashboard", p)["quotes"].(map[string]any)
+		for _, asset := range []string{"BTC", "DCR", "LTC", "ETH", "BNB", "USDC", "USDT", "POL", "AVAX"} {
+			if quotes[asset] == nil {
+				t.Errorf("missing %s price", asset)
+			}
 		}
 		invoke(t, "setPreference", object{"name": "privacy", "enabled": true})
 		if s.manager.IsHTTPAPIPrivacyModeOff(utils.GovernanceHTTPAPI) || len(invoke(t, "dashboard", p)["quotes"].(map[string]any)) != 0 {

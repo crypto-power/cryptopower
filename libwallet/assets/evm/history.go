@@ -17,6 +17,7 @@ import (
 // Transfer contains only public metadata. Each ERC-20 log and internal
 // transfer has a distinct event ID within its parent transaction.
 type Transfer struct {
+	Replaces  string      `json:"replaces,omitempty"`
 	ChainID   int64       `json:"chainId"`
 	Hash      common.Hash `json:"hash"`
 	Label     string      `json:"label"`
@@ -54,6 +55,13 @@ func (v Vault) Remember(tx Transfer) error {
 	for i, row := range rows {
 		if tx.ChainID == row.ChainID && tx.Hash == row.Hash && row.Event == "" {
 			rows[i].State = tx.State
+			if tx.State == "Mined" || tx.State == "Failed" {
+				for j, prior := range rows {
+					if prior.ChainID == row.ChainID && row.Replaces == prior.Hash.Hex() {
+						rows[j].State = "Replaced"
+					}
+				}
+			}
 			found = true
 		}
 	}
@@ -71,17 +79,23 @@ type Cursor struct {
 	Pages  map[string]string `json:"pages,omitempty"`
 }
 type HistoryPage struct {
-	Rows   []Transfer `json:"rows"`
-	Next   *Cursor    `json:"next"`
-	Oldest *uint64    `json:"oldest,omitempty"`
+	Newest     *uint64    `json:"newest,omitempty"`
+	ListedOnly bool       `json:"listedOnly,omitempty"`
+	Rows       []Transfer `json:"rows"`
+	Next       *Cursor    `json:"next"`
+	Oldest     *uint64    `json:"oldest,omitempty"`
 }
 
 func (n Network) Activity(ctx context.Context, addr common.Address, cursor *Cursor) (HistoryPage, error) {
 	if err := n.check(ctx); err != nil {
 		return HistoryPage{}, err
 	}
-	if n.Explorer != "" {
-		return n.indexed(ctx, addr, cursor)
+	if n.Explorer != "" && (cursor == nil || cursor.Before == nil) {
+		page, err := n.indexed(ctx, addr, cursor)
+		// Never discard an indexer's pagination cursor on an older-page error.
+		if err == nil || cursor != nil || ctx.Err() != nil {
+			return page, err
+		}
 	}
 	return n.blocks(ctx, addr, cursor)
 }
@@ -125,7 +139,19 @@ func (v Vault) MergeHistory(page []Transfer) ([]Transfer, error) {
 	entries := make(map[key]Transfer)
 	for _, row := range append(rows, page...) {
 		k := key{row.ChainID, row.Hash, row.Event}
+		if previous, found := entries[k]; found && row.Replaces == "" {
+			row.Replaces = previous.Replaces
+		}
 		entries[k] = row
+	}
+	for k, row := range entries {
+		if row.Replaces != "" && (row.State == "Mined" || row.State == "Failed") {
+			id := key{k.chain, common.HexToHash(row.Replaces), ""}
+			if old, ok := entries[id]; ok {
+				old.State = "Replaced"
+				entries[id] = old
+			}
+		}
 	}
 	// A token send may be represented by a local pending row, an outer
 	// contract invocation and several Transfer events. Keep each log once.

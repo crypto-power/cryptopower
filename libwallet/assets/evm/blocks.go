@@ -22,14 +22,16 @@ type rpcBlock struct {
 	}
 }
 
-func (n Network) nativeRows(ctx context.Context, addr common.Address, height uint64) ([]Transfer, int64, error) {
+func (n Network) nativeRows(ctx context.Context, addr common.Address, height uint64) ([]Transfer, int64, []common.Hash, error) {
 	var block rpcBlock
 	if n.call(ctx, "eth_getBlockByNumber", []any{hexutil.EncodeUint64(height), true}, &block) != nil || block.Number == nil || uint64(*block.Number) != height || block.Transactions == nil {
-		return nil, 0, errRPC
+		return nil, 0, nil, errRPC
 	}
 	var rows []Transfer
 	when := int64(block.Timestamp)
+	hashes := make([]common.Hash, 0, len(block.Transactions))
 	for _, tx := range block.Transactions {
+		hashes = append(hashes, tx.Hash)
 		var to common.Address
 		if tx.To != nil {
 			to = *tx.To
@@ -48,7 +50,7 @@ func (n Network) nativeRows(ctx context.Context, addr common.Address, height uin
 			EffectiveGasPrice *hexutil.Big
 		}
 		if n.call(ctx, "eth_getTransactionReceipt", []any{tx.Hash.Hex()}, &receipt) != nil || receipt == nil || receipt.TransactionHash != tx.Hash || receipt.Status == nil || *receipt.Status > 1 {
-			return nil, 0, errRPC
+			return nil, 0, nil, errRPC
 		}
 		if *receipt.Status == 0 {
 			row.State = "Failed"
@@ -59,7 +61,7 @@ func (n Network) nativeRows(ctx context.Context, addr common.Address, height uin
 		}
 		rows = append(rows, row)
 	}
-	return rows, when, nil
+	return rows, when, hashes, nil
 }
 
 // Plain RPC nodes have no by-address native transaction index. Bound each
@@ -76,44 +78,82 @@ func (n Network) blocks(ctx context.Context, addr common.Address, cursor *Cursor
 		}
 		end = *cursor.Before - 1
 	}
+	if end == ^uint64(0) {
+		return HistoryPage{}, errRPC
+	}
 	count := min(uint64(16), end+1)
 	start := end - count + 1
-	page := HistoryPage{Oldest: &start}
+	page := HistoryPage{Oldest: &start, Newest: &end}
 	if start > 0 {
 		page.Next = &Cursor{Before: &start}
 	}
-	native := make([][]Transfer, count)
+	direct := make([][]Transfer, count)
+	native := make([][]common.Hash, count)
 	times := make([]int64, count)
-	group, ctx := errgroup.WithContext(ctx)
+	group, worker := errgroup.WithContext(ctx)
 	group.SetLimit(4)
 	for i := range count {
 		group.Go(func() error {
 			var err error
-			native[i], times[i], err = n.nativeRows(ctx, addr, start+i)
+			direct[i], times[i], native[i], err = n.nativeRows(worker, addr, start+i)
 			return err
-		})
-	}
-	var logs [2][]types.Log
-	sig := crypto.Keccak256Hash([]byte("Transfer(address,address,uint256)"))
-	account := common.BytesToHash(addr.Bytes())
-	contracts := make([]string, 0, len(n.Tokens))
-	for _, t := range n.Tokens {
-		contracts = append(contracts, t.Contract)
-	}
-	for i, topics := range [][]any{{sig, account}, {sig, nil, account}} {
-		group.Go(func() error {
-			if len(contracts) == 0 {
-				return nil
-			}
-			filter := map[string]any{"address": contracts, "topics": topics, "fromBlock": hexutil.EncodeUint64(start), "toBlock": hexutil.EncodeUint64(end)}
-			return n.call(ctx, "eth_getLogs", []any{filter}, &logs[i])
 		})
 	}
 	if err := group.Wait(); err != nil {
 		return HistoryPage{}, err
 	}
-	for _, rows := range native {
+	for _, rows := range direct {
 		page.Rows = append(page.Rows, rows...)
+	}
+	sig := crypto.Keccak256Hash([]byte("Transfer(address,address,uint256)"))
+	// Where supported, read all block receipts to discover incoming tokens
+	// even before import, without sending an address filter to the node.
+	logs := make([][]types.Log, count)
+	fetch := func(ctx context.Context, i uint64) error {
+		if len(native[i]) == 0 {
+			return nil
+		}
+		var receipts []struct {
+			BlockNumber     *hexutil.Uint64
+			TransactionHash common.Hash
+			Logs            []types.Log
+		}
+		if err := n.call(ctx, "eth_getBlockReceipts", []any{hexutil.EncodeUint64(start + i)}, &receipts); err != nil {
+			return err
+		}
+		if len(receipts) != len(native[i]) {
+			return errRPC
+		}
+		for j, r := range receipts {
+			if r.BlockNumber == nil || uint64(*r.BlockNumber) != start+i || r.TransactionHash != native[i][j] || r.Logs == nil {
+				return errRPC
+			}
+			logs[i] = append(logs[i], r.Logs...)
+		}
+		return nil
+	}
+	group, worker = errgroup.WithContext(ctx)
+	group.SetLimit(3)
+	for i := range count {
+		group.Go(func() error { return fetch(worker, i) })
+	}
+	if err := group.Wait(); err != nil {
+		page.ListedOnly = true
+		contracts := make([]string, 0, len(n.Tokens))
+		for _, t := range n.Tokens {
+			contracts = append(contracts, t.Contract)
+		}
+		if len(contracts) == 0 {
+			return page, nil
+		}
+		logs = make([][]types.Log, 2)
+		account := common.BytesToHash(addr.Bytes())
+		for i, topics := range [][]any{{sig, account}, {sig, nil, account}} {
+			filter := map[string]any{"address": contracts, "topics": topics, "fromBlock": hexutil.EncodeUint64(start), "toBlock": hexutil.EncodeUint64(end)}
+			if err := n.call(ctx, "eth_getLogs", []any{filter}, &logs[i]); err != nil {
+				return HistoryPage{}, err
+			}
+		}
 	}
 	for i, list := range logs {
 		for _, log := range list {
@@ -121,7 +161,7 @@ func (n Network) blocks(ctx context.Context, addr common.Address, cursor *Cursor
 				continue
 			}
 			from, to := common.BytesToAddress(log.Topics[1][:]), common.BytesToAddress(log.Topics[2][:])
-			if (i == 0 && from != addr) || (i == 1 && (to != addr || from == addr)) {
+			if (from != addr && to != addr) || (page.ListedOnly && i == 1 && from == addr) {
 				continue
 			}
 			page.Rows = append(page.Rows, n.transfer(addr, from, to, log.TxHash, log.BlockNumber, times[log.BlockNumber-start], new(big.Int).SetBytes(log.Data), log.Address.Hex(), logID(uint64(log.Index))))

@@ -30,6 +30,11 @@ func (s *Service) dashboard() object {
 				quotes[asset.String()] = object{"price": t.LastTradePrice, "change": t.PriceChangePercent}
 			}
 		}
+		for _, market := range values.EVMQuoteMarkets {
+			if t := m.RateSource.GetTicker(market, true); t != nil && t.LastTradePrice > 0 {
+				quotes[market.AssetString()] = object{"price": t.LastTradePrice, "change": t.PriceChangePercent}
+			}
+		}
 		if updated := m.RateSource.LastUpdate(); !updated.IsZero() {
 			out["updated"] = updated.Unix()
 		}

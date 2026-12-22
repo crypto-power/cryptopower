@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 )
 
 type evmRequest struct {
+	Speed                                                string
 	Cursor                                               *evm.Cursor
 	Token                                                evm.Token
 	ChainID                                              int64
@@ -54,8 +56,16 @@ func (s *Service) evmCall(req request) (any, error) {
 		}
 	}
 	switch req.Method {
-	case "evmCreate", "evmRestore", "evmStatus":
+	case "evmCreate", "evmRestore", "evmStatus", "evmWallets":
 		info := object{"networks": networks, "exists": from != (common.Address{}), "verified": verified, "privacy": s.manager.IsPrivacyModeOn()}
+		if req.Method == "evmWallets" {
+			balances := object{}
+			if verified {
+				s.evmBalances.Range(func(k, v any) bool { balances[k.(string)] = v; return true })
+			}
+			info["balances"] = balances
+			return info, nil
+		}
 		if verified {
 			info["address"] = from.Hex()
 			rows, err := v.History()
@@ -113,10 +123,21 @@ func (s *Service) evmCall(req request) (any, error) {
 			return page, err
 		case "evmBalance":
 			amount, err := n.Balance(ctx, from, p.Asset)
+			if err == nil {
+				s.evmBalances.Store(fmt.Sprintf("%d/%s", n.ID, p.Asset), amount)
+			}
 			return object{"amount": amount}, err
+		case "evmSpeedUp":
+			s.evmReview = nil
+			r, err := n.SpeedUp(ctx, from, p.Hash)
+			if err != nil {
+				return nil, err
+			}
+			s.evmReview = r
+			return r, nil
 		case "evmReview":
 			s.evmReview = nil
-			r, err := n.Review(ctx, from, p.Recipient, p.Amount, p.Asset)
+			r, err := n.ReviewWithSpeed(ctx, from, p.Recipient, p.Amount, p.Asset, p.Speed)
 			if err != nil {
 				return nil, err
 			}
@@ -132,11 +153,12 @@ func (s *Service) evmCall(req request) (any, error) {
 			if hash == (common.Hash{}) {
 				return nil, err
 			}
+			s.evmBalances.Clear()
 			state := "Submitted"
 			if err != nil {
 				state = "Broadcast uncertain. Check the hash before retrying"
 			}
-			row := evm.Transfer{ChainID: n.ID, Hash: hash, Label: r.Amount + " " + r.Asset, State: state,
+			row := evm.Transfer{Replaces: r.Replaces, ChainID: n.ID, Hash: hash, Label: r.Amount + " " + r.Asset, State: state,
 				From: from.Hex(), To: r.Recipient.Hex(), Contract: r.Contract, Direction: "Sent", Time: time.Now().Unix()}
 			if err := v.Remember(row); err != nil {
 				row.State += ". History unavailable. Save the transaction hash"
