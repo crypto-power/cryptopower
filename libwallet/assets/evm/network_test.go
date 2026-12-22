@@ -3,6 +3,7 @@ package evm
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"math/big"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
 )
 
 // Public Hardhat development mnemonic. Never use on public chains.
@@ -231,4 +233,81 @@ func TestPublicNetworks(t *testing.T) {
 		}
 	}
 
+}
+
+// Exercise every mainnet signing domain against a loopback mock. No public
+// endpoint receives a transaction or any account information.
+func TestOfflineMainnetReviewAndSend(t *testing.T) {
+	vault := Vault{filepath.Join(t.TempDir(), "account")}
+	if err := vault.Create(password, "", false); err != nil {
+		t.Fatal(err)
+	}
+	words, err := vault.Seed(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := vault.Verify(password, words); !ok || err != nil {
+		t.Fatal("verify", err)
+	}
+	from, _, err := vault.Account()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range Networks("mainnet") {
+		t.Run(n.Name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var q struct {
+					Method string
+					Params []json.RawMessage
+				}
+				if json.NewDecoder(r.Body).Decode(&q) != nil {
+					http.Error(w, "bad request", 400)
+					return
+				}
+				var result any
+				switch q.Method {
+				case "eth_chainId":
+					result = hexutil.EncodeUint64(uint64(n.ID))
+				case "eth_getBalance":
+					result = "0xde0b6b3a7640000"
+				case "eth_getTransactionCount":
+					result = "0x7"
+				case "eth_estimateGas":
+					result = "0x5208"
+				case "eth_gasPrice":
+					result = "0x3b9aca00"
+				case "eth_call":
+					result = "0x" + strings.Repeat("0", 63) + "1"
+				case "eth_sendRawTransaction":
+					var raw hexutil.Bytes
+					var tx types.Transaction
+					if len(q.Params) != 1 || json.Unmarshal(q.Params[0], &raw) != nil || tx.UnmarshalBinary(raw) != nil {
+						http.Error(w, "invalid transaction", 400)
+						return
+					}
+					sender, err := types.Sender(types.NewEIP155Signer(big.NewInt(n.ID)), &tx)
+					if err != nil || sender != from || tx.To() == nil || *tx.To() != common.HexToAddress(recipient) || tx.Nonce() != 7 || tx.Value().Cmp(big.NewInt(1e16)) != 0 || tx.Gas() != 21000 || tx.GasPrice().Cmp(big.NewInt(1e9)) != 0 {
+						t.Error("transaction did not match review or signing domain")
+					}
+					result = tx.Hash()
+				default:
+					http.Error(w, "unknown method", 400)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "jsonrpc": "2.0", "result": result})
+			}))
+			defer srv.Close()
+			n.URL = srv.URL
+			review, err := n.Review(t.Context(), from, recipient, "0.01", n.Symbol)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n.opStack() && review.Extra != "0.000000000000000002" {
+				t.Fatal("rollup fee not included")
+			}
+			if _, err := vault.Send(t.Context(), review, password); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
