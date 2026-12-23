@@ -23,6 +23,7 @@ class _Backend extends FakeWalletBackend {
       case 'profiles':
         return {
           'mainnet': network == 'mainnet',
+          'network': network,
           'profiles': [
             {
               'walletId': 7,
@@ -126,19 +127,16 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Wallets'));
       await t.pumpAndSettle();
-      if (network != 'mainnet') {
-        expect(find.text('Enable'), findsNothing);
-        expect(find.text('Solana'), findsNothing);
-        expect(find.text('TRON'), findsNothing);
-        return;
-      }
+      final labels = network == 'testnet'
+          ? ['Solana Devnet', 'TRON Nile']
+          : ['Solana', 'TRON'];
       expect(find.text('Enable'), findsNWidgets(2));
-      for (final name in ['Solana', 'TRON']) {
+      for (final name in labels) {
         await t.ensureVisible(find.text(name));
         await t.pumpAndSettle();
         await t.tap(find.text(name));
         await t.pumpAndSettle();
-        for (final label in ['Solana', 'TRON']) {
+        for (final label in labels) {
           await t.dragUntilVisible(
             find.text(label),
             find.byType(ListView),

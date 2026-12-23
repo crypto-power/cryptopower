@@ -302,9 +302,12 @@ class _WalletListState extends State<_WalletList> {
             group('DCR', 'Decred'),
             group('BTC', 'Bitcoin'),
             group('LTC', 'Litecoin'),
-            if (snapshot.data!['network'] == 'mainnet')
-              for (final coin in const {'SOL': 'Solana', 'TRX': 'TRON'}.entries)
-                if (!chains.any((row) => row['chain'] == coin.key))
+            if (const {
+              'mainnet',
+              'testnet',
+            }.contains(snapshot.data!['network']))
+              for (final coin in const ['SOL', 'TRX'])
+                if (!chains.any((row) => row['chain'] == coin))
                   Card(
                     margin: const EdgeInsets.only(bottom: 6),
                     clipBehavior: Clip.antiAlias,
@@ -314,15 +317,18 @@ class _WalletListState extends State<_WalletList> {
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 12,
                       ),
-                      leading: AssetBadge(coin.key),
+                      leading: AssetBadge(coin),
                       title: Text(
-                        coin.value,
+                        chainName(
+                          coin,
+                          testnet: snapshot.data!['network'] == 'testnet',
+                        ),
                         style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 16,
                         ),
                       ),
-                      subtitle: Text(coin.key),
+                      subtitle: Text(coin),
                       trailing: Text(
                         'Enable',
                         style: TextStyle(color: colors.primary),
@@ -330,7 +336,7 @@ class _WalletListState extends State<_WalletList> {
                       onTap: () async {
                         await openPage(
                           context,
-                          ProfileAssets(home.backend, initialAsset: coin.key),
+                          ProfileAssets(home.backend, initialAsset: coin),
                         );
                         await reload();
                       },

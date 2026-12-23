@@ -1584,7 +1584,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
                         if (widget.profile) ...[
                           Text(
                             widget.restore
-                                ? 'Restore native and EVM accounts. Mainnet also includes Solana and TRON. For wallets created separately, use standalone restore to keep the original addresses.'
+                                ? 'Restore native and EVM accounts, including Solana and TRON on supported networks. For wallets created separately, use standalone restore to keep the original addresses.'
                                 : 'Choose a first asset. After verifying your 24-word phrase, you can add the others.',
                           ),
                           const SizedBox(height: 16),

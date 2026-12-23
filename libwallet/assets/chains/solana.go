@@ -14,6 +14,16 @@ import (
 	"github.com/gagliardetto/solana-go/programs/token"
 )
 
+// Tidepool's six-decimal Devnet fixture is separate from mainnet USDT.
+var devnetMint = sol.MustPublicKeyFromBase58("H9ERDhrU8KDeXkMna2Lw6hYJT3LSyhvypiktDc6zmoeJ")
+
+func (c Client) solMint() sol.PublicKey {
+	if c.testnet {
+		return devnetMint
+	}
+	return mint
+}
+
 var mint = sol.MustPublicKeyFromBase58("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB")
 
 func (c Client) rpc(ctx context.Context, method string, args []any, result any) error {
@@ -49,7 +59,7 @@ func (c Client) solBalance(ctx context.Context, address string) (Balance, error)
 	if c.rpc(ctx, "getBalance", []any{address, params{"commitment": "confirmed"}}, &balance) != nil || balance.Value == nil {
 		return Balance{}, unavailable
 	}
-	account, _, err := sol.FindAssociatedTokenAddress(from, mint)
+	account, _, err := sol.FindAssociatedTokenAddress(from, c.solMint())
 	if err != nil {
 		return Balance{}, err
 	}
@@ -88,7 +98,7 @@ func (c Client) usdtAmount(ctx context.Context, account sol.PublicKey, address s
 		if info.Owner != address {
 			return 0, errors.New("USDT token account owner mismatch. Do not transfer USDT to this address")
 		}
-		if data.Owner != sol.TokenProgramID.String() || info.Mint != mint.String() || info.TokenAmount.Decimals != 6 {
+		if data.Owner != sol.TokenProgramID.String() || info.Mint != c.solMint().String() || info.TokenAmount.Decimals != 6 {
 			return 0, unavailable
 		}
 		parsed, err := strconv.ParseUint(info.TokenAmount.Amount, 10, 64)
@@ -126,22 +136,22 @@ func (c Client) solPrepare(ctx context.Context, r *Review, n uint64) error {
 	if r.Asset == SOL {
 		instructions = []sol.Instruction{system.NewTransferInstruction(n, from, to).Build()}
 	} else {
-		src, _, err := sol.FindAssociatedTokenAddress(from, mint)
+		src, _, err := sol.FindAssociatedTokenAddress(from, c.solMint())
 		if err != nil {
 			return err
 		}
-		dst, _, err := sol.FindAssociatedTokenAddress(to, mint)
+		dst, _, err := sol.FindAssociatedTokenAddress(to, c.solMint())
 		if err != nil {
 			return err
 		}
 		if _, err := c.usdtAmount(ctx, dst, r.To); err != nil {
 			return err
 		}
-		create, err := ata.NewCreateIdempotentInstruction(from, to, mint).ValidateAndBuild()
+		create, err := ata.NewCreateIdempotentInstruction(from, to, c.solMint()).ValidateAndBuild()
 		if err != nil {
 			return err
 		}
-		instructions = []sol.Instruction{create, token.NewTransferCheckedInstruction(n, 6, src, mint, dst, from, nil).Build()}
+		instructions = []sol.Instruction{create, token.NewTransferCheckedInstruction(n, 6, src, c.solMint(), dst, from, nil).Build()}
 	}
 	var latest struct{ Value struct{ Blockhash string } }
 	if c.rpc(ctx, "getLatestBlockhash", []any{params{"commitment": "confirmed"}}, &latest) != nil {

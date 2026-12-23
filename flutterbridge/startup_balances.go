@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/crypto-power/cryptopower/libwallet/assets/chains"
 	"github.com/crypto-power/cryptopower/libwallet/assets/evm"
 	"golang.org/x/sync/errgroup"
 )
@@ -58,6 +57,7 @@ func (s *Service) refreshMissingBalances() (any, error) {
 			})
 		}
 	}
+	client, _ := s.chainClient()
 	seen := map[string]bool{}
 	for _, w := range s.manager.AllWallets() {
 		id := w.WalletProfile().ID
@@ -72,7 +72,7 @@ func (s *Service) refreshMissingBalances() (any, error) {
 				continue
 			}
 			reads = append(reads, func(ctx context.Context) {
-				if b, err := chains.Mainnet().Balances(ctx, chain, addr); err == nil && ctx.Err() == nil {
+				if b, err := client.Balances(ctx, chain, addr); err == nil && ctx.Err() == nil {
 					if _, loaded := s.chainBalances.LoadOrStore(key, b); !loaded {
 						s.balanceRevision.Add(1)
 					}

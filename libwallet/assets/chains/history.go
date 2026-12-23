@@ -29,7 +29,7 @@ func (c Client) History(ctx context.Context, chain, address string) ([]Activity,
 		if err != nil {
 			return nil, err
 		}
-		account, _, err := sol.FindAssociatedTokenAddress(owner, mint)
+		account, _, err := sol.FindAssociatedTokenAddress(owner, c.solMint())
 		if err != nil {
 			return nil, err
 		}
@@ -75,7 +75,7 @@ func (c Client) tronHistory(ctx context.Context, address string) ([]Activity, er
 	}
 	owner := hex.EncodeToString(raw)
 	var result []Activity
-	for _, path := range []string{"?", "/trc20?contract_address=" + tronUSDT + "&"} {
+	for _, path := range []string{"?", "/trc20?contract_address=" + c.tronToken() + "&"} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.TRXURL+"/v1/accounts/"+address+"/transactions"+path+"only_confirmed=true&limit=100", nil)
 		if err != nil {
 			return nil, err
@@ -127,7 +127,7 @@ func (c Client) tronHistory(ctx context.Context, address string) ([]Activity, er
 					}
 				}
 			} else {
-				if r.Token.Address != tronUSDT || !strings.EqualFold(r.Type, "transfer") {
+				if r.Token.Address != c.tronToken() || !strings.EqualFold(r.Type, "transfer") {
 					continue
 				}
 				a.Hash = r.ID

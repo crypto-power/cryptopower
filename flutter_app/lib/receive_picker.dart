@@ -93,13 +93,15 @@ Future<({List<_NetworkDestination> rows, bool partial})> _networkCatalog(
     final chain = item['chain'];
     if (chain != 'SOL' && chain != 'TRX') continue;
     for (final symbol in [chain, if (item['usdtEnabled'] != false) 'USDT']) {
-      final network = chain == 'SOL' ? 'Solana' : 'TRON';
+      final testnet = status['network'] == 'testnet';
+      final network = chainName(chain, testnet: testnet);
       final standard = chain == 'SOL' ? 'SPL' : 'TRC-20';
       rows.add(
         _NetworkDestination(
           profile: item['name'],
           walletId: item['walletId'],
           chain: chain,
+          mainnet: !testnet,
           usdtEnabled: item['usdtEnabled'] != false,
           symbol: symbol,
           network: symbol == 'USDT' ? '$network ($standard)' : network,

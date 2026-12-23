@@ -20,7 +20,7 @@ func TestHistoryEndpoints(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	c := Client{server.URL, server.URL}
+	c := Client{SOLURL: server.URL, TRXURL: server.URL}
 	owner, _ := Address(example, SOL)
 	solRows, err := c.History(t.Context(), SOL, owner)
 	if err != nil || len(solRows) != 1 || solRows[0].Time != 123 {

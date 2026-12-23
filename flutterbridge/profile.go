@@ -102,7 +102,7 @@ func (s *Service) profiles() (object, error) {
 			row.Assets = append(row.Assets, "EVM")
 		}
 	}
-	return object{"profiles": rows, "networks": evm.Networks(string(s.manager.NetType())), "mainnet": s.manager.NetType() == utils.Mainnet, "evm": len(evm.Networks(string(s.manager.NetType()))) > 0}, nil
+	return object{"profiles": rows, "network": s.manager.NetType(), "networks": evm.Networks(string(s.manager.NetType())), "mainnet": s.manager.NetType() == utils.Mainnet, "evm": len(evm.Networks(string(s.manager.NetType()))) > 0}, nil
 }
 
 type profileParams struct {
@@ -136,7 +136,7 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 			return result, errors.New("enter a valid 24-word BIP39 recovery phrase")
 		}
 		in.Assets = []string{"BTC", "LTC", "DCR"}
-		if s.manager.NetType() == utils.Mainnet {
+		if _, ok := s.chainClient(); ok {
 			in.Assets = append(in.Assets, "SOL", "TRX")
 		}
 		if len(evm.Networks(string(s.manager.NetType()))) > 0 {
@@ -182,7 +182,10 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 		}
 		existing[symbol] = true
 		if symbol == "SOL" || symbol == "TRX" {
-			if s.manager.NetType() != utils.Mainnet || in.Seed == "" || !in.ConfirmMainnet {
+			if _, ok := s.chainClient(); !ok || in.Seed == "" {
+				return result, errors.New("network unavailable")
+			}
+			if s.manager.NetType() == utils.Mainnet && !in.ConfirmMainnet {
 				return result, errors.New("confirm mainnet profile account creation")
 			}
 			address, err := chains.Address(in.Seed, symbol)
