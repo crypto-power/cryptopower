@@ -288,10 +288,13 @@ CP_STORE_PASSWORD and CP_KEY_PASSWORD in the local build environment. Use
 the registered upload key and verify the signing certificate against the
 shipping app. Debug builds retain the separate application ID suffix.
 
-For iOS release builds, supply CP_RELEASE_BUNDLE_ID and DEVELOPMENT_TEAM
-in the ignored ios/Flutter/Signing.xcconfig or via Xcode build settings.
-Use the original App Store identifier and matching provisioning profile.
-The debug identifier is for local tests only. Before submission verify both
+Open `flutter_app/ios/Runner.xcworkspace` from the repository root for
+the wallet. The top-level `ios` project runs the Flutter demo. All wallet
+iOS configurations default to `com.dreacotdigital.cryptopower`. For a
+separate test installation, override `CP_RELEASE_BUNDLE_ID` in the ignored
+`ios/Flutter/Signing.xcconfig` under `flutter_app`. This applies to all
+configurations, so remove the override before archiving for distribution.
+Before submission verify both
 the entitlements and the identifier on the signed archive. Test a clean
 install and an upgrade, plus interruption during sync, app resume, offline
 startup, recovery after network loss and an interrupted provider request.
