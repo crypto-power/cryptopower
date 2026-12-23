@@ -5,6 +5,7 @@ import 'fake_wallet_backend.dart';
 
 class _Profiles extends FakeWalletBackend {
   Map<String, Object?>? submitted;
+  bool standaloneOnly = false;
   @override
   Future<Map<String, dynamic>> call(
     String method, [
@@ -15,6 +16,7 @@ class _Profiles extends FakeWalletBackend {
         return {'wallets': existingWallets};
       case 'profiles':
         return {
+          'network': 'testnet',
           'evm': true,
           'networks': [
             {
@@ -27,14 +29,16 @@ class _Profiles extends FakeWalletBackend {
             },
             {'chainId': 8453, 'name': 'Base', 'symbol': 'ETH'},
           ],
-          'profiles': [
-            {
-              'walletId': 42,
-              'name': 'Everyday',
-              'assets': ['BTC'],
-              'verified': verified,
-            },
-          ],
+          'profiles': standaloneOnly
+              ? []
+              : [
+                  {
+                    'walletId': 42,
+                    'name': 'Everyday',
+                    'assets': ['BTC'],
+                    'verified': verified,
+                  },
+                ],
         };
       case 'addProfileAssets':
         submitted = params;
@@ -49,6 +53,68 @@ class _Profiles extends FakeWalletBackend {
 }
 
 void main() {
+  testWidgets(
+    'Standalone wallet can start TRON setup without changing existing wallets',
+    (tester) async {
+      final backend = _Profiles()
+        ..standaloneOnly = true
+        ..existingWallets = [
+          {'name': 'wallet-1'},
+        ];
+      await tester.pumpWidget(
+        MaterialApp(home: ProfileAssets(backend, initialAsset: 'TRX')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Enable TRON Nile'), findsOneWidget);
+      await tester.tap(find.text('Create multi-asset wallet'));
+      await tester.pumpAndSettle();
+      final setup = tester.widget<WalletSetupScreen>(
+        find.byType(WalletSetupScreen),
+      );
+      expect(setup.profile, isTrue);
+      expect(setup.requestedProfileAsset, 'TRX');
+      expect(find.text('wallet-2'), findsOneWidget);
+      expect(backend.submitted, isNull);
+    },
+  );
+
+  testWidgets('No profile offers dedicated multi-asset restore', (
+    tester,
+  ) async {
+    final backend = _Profiles()..standaloneOnly = true;
+    await tester.pumpWidget(MaterialApp(home: ProfileAssets(backend)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Restore multi-asset wallet'));
+    await tester.pumpAndSettle();
+    expect(find.text('24-word seed'), findsOneWidget);
+    expect(backend.submitted, isNull);
+  });
+
+  testWidgets(
+    'After backup only the requested network is selected for review',
+    (tester) async {
+      final backend = _Profiles()..verified = true;
+      final home = WalletHomeScreen(
+        backend: backend,
+        walletId: 42,
+        name: 'Everyday',
+        asset: 'BTC',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileAssets(backend, home: home, initialAsset: 'SOL'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final key in ['SOL', 'SOL/USDT', 'TRX']) {
+        final tile = find.byKey(ValueKey(key));
+        await tester.scrollUntilVisible(tile, 80);
+        expect(tester.widget<SwitchListTile>(tile).value, key == 'SOL');
+      }
+      expect(backend.submitted, isNull);
+    },
+  );
+
   testWidgets('Create suggests the first unused name and accepts edits', (
     tester,
   ) async {

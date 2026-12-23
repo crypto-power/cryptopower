@@ -1249,8 +1249,10 @@ class WalletSetupScreen extends StatefulWidget {
     this.restore = false,
     this.watchOnly = false,
     this.profile = false,
+    this.requestedProfileAsset,
   });
 
+  final String? requestedProfileAsset;
   final WalletBackend backend;
   final String initialAsset;
   final bool restore;
@@ -1519,17 +1521,23 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
         asset: wallet['asset'] as String? ?? _asset,
       );
       final navigator = Navigator.of(context);
+      final profile = widget.profile;
+      final requestedAsset = widget.requestedProfileAsset;
       navigator.pushReplacement(
         MaterialPageRoute<void>(
           builder: (_) => SeedBackupScreen(
             backend: home.backend,
             walletId: home.walletId,
             seed: seed,
-            successLabel: widget.profile ? 'Choose assets' : 'Back to Wallets',
+            successLabel: profile ? 'Choose assets' : 'Back to Wallets',
             onDone: () => navigator.pushReplacement(
               MaterialPageRoute<void>(
-                builder: (_) => widget.profile
-                    ? ProfileAssets(home.backend, home: home)
+                builder: (_) => profile
+                    ? ProfileAssets(
+                        home.backend,
+                        home: home,
+                        initialAsset: requestedAsset,
+                      )
                     : home,
               ),
             ),
