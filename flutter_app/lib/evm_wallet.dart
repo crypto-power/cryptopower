@@ -338,14 +338,14 @@ class _EvmEntryState extends State<EvmEntry> {
         final coin = chain['chain'] as String;
         final multiple =
             widget.chains.where((c) => c['chain'] == coin).length > 1;
-        for (final isToken in [
-          false,
-          if (chain["usdtEnabled"] != false) true,
-        ]) {
+        for (final isToken in [false, true]) {
           final ticker = isToken ? 'USDT' : coin;
-          (amounts[ticker] ??= []).add(
-            chain['balances']?[isToken ? 'usdt' : 'native'],
-          );
+          // Disabled token routes remain discoverable without changing totals.
+          if (!isToken || chain['usdtEnabled'] != false) {
+            (amounts[ticker] ??= []).add(
+              chain['balances']?[isToken ? 'usdt' : 'native'],
+            );
+          }
           final target = isToken ? groups : nativeGroups;
           (target[ticker] ??= []).add(
             ChainEntry(

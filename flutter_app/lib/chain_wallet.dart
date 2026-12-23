@@ -134,6 +134,7 @@ class ChainEntry extends StatelessWidget {
   String get chain => profile['chain'] as String;
   bool get testnet => profile['network'] == 'testnet';
   String get network => chainName(chain, testnet: testnet);
+  bool get needsEnable => usdt && profile['usdtEnabled'] == false;
   String get standard => chain == 'SOL' ? 'SPL' : 'TRC-20';
 
   @override
@@ -150,17 +151,50 @@ class ChainEntry extends StatelessWidget {
         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
       ),
       subtitle: Text(usdt ? 'USDT ($standard)' : chain),
-      trailing: AssetAmounts(
-        usdt ? 'USDT' : chain,
-        profile['balances']?[usdt ? 'usdt' : 'native'],
-        quotes[usdt ? 'USDT' : chain]?.price,
-        hidden,
-      ),
+      trailing: needsEnable
+          ? Text(
+              'Enable',
+              style: TextStyle(color: Theme.of(context).colorScheme.primary),
+            )
+          : AssetAmounts(
+              usdt ? 'USDT' : chain,
+              profile['balances']?[usdt ? 'usdt' : 'native'],
+              quotes[usdt ? 'USDT' : chain]?.price,
+              hidden,
+            ),
       onTap: () => open(context),
     ),
   );
   Future<void> open(BuildContext context, {bool send = false}) async {
     try {
+      if (needsEnable) {
+        final id = profile['walletId'] as int;
+        final title = 'Enable USDT ($standard) on $network?';
+        if (!testnet &&
+            !await confirmAction(
+              context,
+              title,
+              'This adds USDT to ${profile["name"]} on mainnet. Mainnet transfers use real funds.',
+            )) {
+          return;
+        }
+        if (!context.mounted) return;
+        final access = await unlockChain(context, backend, id, chain, title);
+        if (access == null || !context.mounted) return;
+        await backend.call('addProfileAssets', {
+          'walletId': id,
+          'usdt': {chain: true},
+          'confirmMainnet': !testnet,
+          'passphrase': access.pass,
+        });
+        refreshWallets?.call();
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('USDT ($standard) enabled on $network')),
+          );
+        }
+        return;
+      }
       final address = await chainPublicAddress(
         context,
         backend,
