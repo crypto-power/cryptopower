@@ -14,6 +14,7 @@ const wallets = <Map<String, dynamic>>[
 class _Backend extends FakeWalletBackend {
   List<String> chains = ['SOL', 'TRX'];
   String network = 'mainnet';
+  bool tronUsdt = true;
   @override
   Future<Map<String, dynamic>> call(
     String method, [
@@ -42,12 +43,21 @@ class _Backend extends FakeWalletBackend {
             for (final coin in chains)
               {
                 'chain': coin,
+                'network': network,
+                'usdtEnabled': coin != 'TRX' || tronUsdt,
                 'walletId': 7,
                 'name': 'Test',
                 'balances': {'native': '0', 'usdt': '0'},
               },
           ],
         };
+      case 'addProfileAssets':
+        expect(params['walletId'], 7);
+        expect(params['usdt'], {'TRX': true});
+        expect(params['confirmMainnet'], false);
+        expect(params['passphrase'], 'fixture-password');
+        tronUsdt = true;
+        return {};
       case 'chainAddress':
         return {'address': 'example'};
       case 'chainLocal':
@@ -106,6 +116,49 @@ class _Backend extends FakeWalletBackend {
 }
 
 void main() {
+  testWidgets('Enable a hidden TRC-20 route from USDT alongside SPL', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(430, 1600);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final backend = _Backend()
+      ..network = 'testnet'
+      ..tronUsdt = false;
+    await t.pumpWidget(
+      app.CryptopowerApp(
+        backend: backend,
+        home: app.WalletHomeScreen(
+          backend: backend,
+          walletId: 7,
+          name: 'Test',
+          asset: 'BTC',
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await t.tap(find.text(label).last);
+      await t.pumpAndSettle();
+    }
+
+    await tap('Wallets');
+    await tap('USDT');
+    expect(find.text('USDT (SPL)'), findsOneWidget);
+    expect(find.text('USDT (TRC-20)'), findsOneWidget);
+    await tap('Enable');
+    await tap('Cancel');
+    expect(backend.tronUsdt, isFalse);
+    await tap('Enable');
+    await t.enterText(find.byType(TextField).last, 'fixture-password');
+    await tap('Confirm');
+    expect(backend.tronUsdt, isTrue);
+    if (find.text('USDT (SPL)').evaluate().isEmpty) await tap('USDT');
+    expect(find.text('USDT (TRC-20)'), findsOneWidget);
+    expect(find.text('Enable'), findsNothing);
+  });
+
   for (final network in ['mainnet', 'testnet']) {
     testWidgets('Existing profiles discover supported chains on $network', (
       t,
