@@ -890,7 +890,7 @@ func (s *Service) status() (map[string]any, error) {
 			seen[p.ID] = true
 			for _, chain := range s.profileChains(p.ID) {
 				balances, _ := s.chainBalances.Load("profile/" + p.ID + "/" + chain)
-				networks = append(networks, object{"walletId": w.GetWalletID(), "name": p.Name, "chain": chain, "usdtEnabled": s.usdtEnabled(p.ID, chain), "balances": balances})
+				networks = append(networks, object{"walletId": w.GetWalletID(), "name": p.Name, "chain": chain, "network": s.manager.NetType(), "usdtEnabled": s.usdtEnabled(p.ID, chain), "balances": balances})
 			}
 		}
 		infos = append(infos, walletInfo{

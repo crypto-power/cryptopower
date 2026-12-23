@@ -11,10 +11,13 @@ import (
 
 // Optional read-only probe using public fixtures. Never signs or broadcasts.
 func TestPublicRead(t *testing.T) {
-	if os.Getenv("CP_CHAIN_READS") != "1" {
+	if os.Getenv("CP_CHAIN_READS") != "1" && os.Getenv("CP_CHAIN_READS") != "testnet" {
 		t.Skip("set CP_CHAIN_READS=1 for mainnet reads")
 	}
 	client := Mainnet()
+	if os.Getenv("CP_CHAIN_READS") == "testnet" {
+		client = Testnet()
+	}
 	other, _ := bip39.NewMnemonic(bytes.Repeat([]byte{7}, 32))
 	for _, chain := range []string{SOL, TRX} {
 		t.Run(chain, func(t *testing.T) {
@@ -23,6 +26,11 @@ func TestPublicRead(t *testing.T) {
 			to, _ := Address(other, chain)
 			if _, err := client.Balances(t.Context(), chain, from); err != nil {
 				t.Error("balance", err)
+			}
+			if client.testnet {
+				if _, err := client.History(t.Context(), chain, from); err != nil {
+					t.Error("history", err)
+				}
 			}
 			for _, asset := range []string{chain, USDT} {
 				time.Sleep(2 * time.Second)

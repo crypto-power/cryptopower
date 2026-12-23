@@ -6,6 +6,7 @@ import 'fake_wallet_backend.dart';
 
 class _Backend extends FakeWalletBackend {
   bool valid = true;
+  String network = 'mainnet';
   String? profile;
   @override
   Future<Map<String, dynamic>> call(
@@ -14,6 +15,7 @@ class _Backend extends FakeWalletBackend {
   ]) async {
     if (method == 'status') {
       return {
+        'network': network,
         'evmAvailable': true,
         'profileNetworks': [
           for (final chain in ['SOL', 'TRX'])
@@ -192,21 +194,30 @@ void main() {
     expect(find.textContaining('unavailable'), findsOneWidget);
   });
   for (final chain in ['SOL', 'TRX']) {
-    testWidgets('Receive routes USDT through the selected $chain profile', (
-      t,
-    ) async {
-      await open(t, _Backend());
-      await filter(t, chain == 'SOL' ? 'usdt spl' : 'usdt trc20');
-      await t.tap(find.text('USDT'));
-      await t.pumpAndSettle();
-      await choose(
-        t,
-        'Select network',
-        chain == 'SOL' ? 'Solana (SPL)' : 'TRON (TRC-20)',
+    for (final network in ['mainnet', 'testnet']) {
+      testWidgets(
+        '$network Receive routes USDT through the selected $chain profile',
+        (t) async {
+          await open(t, _Backend()..network = network);
+          await filter(t, chain == 'SOL' ? 'usdt spl' : 'usdt trc20');
+          await t.tap(find.text('USDT'));
+          await t.pumpAndSettle();
+          await choose(
+            t,
+            'Select network',
+            network == 'testnet'
+                ? (chain == 'SOL'
+                      ? 'Solana Devnet (SPL) · Test network'
+                      : 'TRON Nile (TRC-20) · Test network')
+                : chain == 'SOL'
+                ? 'Solana (SPL)'
+                : 'TRON (TRC-20)',
+          );
+          expect(find.byType(QrImageView), findsOneWidget);
+          expect(find.text('$chain-address'), findsOneWidget);
+          expect(find.text('Next Address'), findsNothing);
+        },
       );
-      expect(find.byType(QrImageView), findsOneWidget);
-      expect(find.text('$chain-address'), findsOneWidget);
-      expect(find.text('Next Address'), findsNothing);
-    });
+    }
   }
 }

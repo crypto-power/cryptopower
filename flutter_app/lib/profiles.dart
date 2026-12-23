@@ -15,7 +15,8 @@ class _ProfileAssetsState extends State<ProfileAssets> {
   Future<Map<String, dynamic>> loadProfiles() async {
     final info = await widget.backend.call('profiles');
     final asset = widget.initialAsset;
-    if (asset != null && info['mainnet'] == true) {
+    if (asset != null &&
+        (info['mainnet'] == true || info['network'] == 'testnet')) {
       final profiles = (info['profiles'] as List).cast<Map>();
       final eligible = profiles
           .where(
@@ -254,30 +255,33 @@ class _ProfileAssetsState extends State<ProfileAssets> {
                               : 'Back up this profile in Wallets before adding more assets.',
                         ),
                         const SizedBox(height: 12),
-                        for (final coin in const {
+                        for (final coin in {
                           'BTC': 'Bitcoin',
                           'LTC': 'Litecoin',
                           'DCR': 'Decred',
-                          'SOL': 'Solana',
-                          'TRX': 'TRON',
-                        }.entries)
-                          if (info['mainnet'] == true ||
-                              !const {'SOL', 'TRX'}.contains(coin.key)) ...[
-                            tile(
-                              coin.key,
-                              coin.value,
-                              coin.key,
-                              coin.key,
-                              locked: enabled.contains(coin.key),
-                            ),
-                            if (coin.key == 'SOL' || coin.key == 'TRX')
-                              tile(
-                                '${coin.key}/USDT',
-                                'USDT',
-                                '${coin.value} · ${coin.key == "SOL" ? "SPL" : "TRC-20"}',
-                                'USDT',
+                          for (final id in ['SOL', 'TRX'])
+                            if (info['mainnet'] == true ||
+                                info['network'] == 'testnet')
+                              id: chainName(
+                                id,
+                                testnet: info['network'] == 'testnet',
                               ),
-                          ],
+                        }.entries) ...[
+                          tile(
+                            coin.key,
+                            coin.value,
+                            coin.key,
+                            coin.key,
+                            locked: enabled.contains(coin.key),
+                          ),
+                          if (coin.key == 'SOL' || coin.key == 'TRX')
+                            tile(
+                              '${coin.key}/USDT',
+                              'USDT',
+                              '${coin.value} · ${coin.key == "SOL" ? "SPL" : "TRC-20"}',
+                              'USDT',
+                            ),
+                        ],
                         if (profile['evmUnavailable'] == true)
                           const Text(
                             'EVM account unavailable. Keep the original files and check your backup.',

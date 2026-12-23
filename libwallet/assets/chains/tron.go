@@ -19,6 +19,15 @@ import (
 )
 
 const tronUSDT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+const nileUSDT = "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"
+
+func (c Client) tronToken() string {
+	if c.testnet {
+		return nileUSDT
+	}
+	return tronUSDT
+}
+
 const energyLimitSun = 40_000_000
 
 func tronAddress(s string) ([]byte, error) {
@@ -63,7 +72,7 @@ func (c Client) tronBalance(ctx context.Context, address string) (Balance, error
 		Result struct{ Result bool }
 		Values []string `json:"constant_result"`
 	}
-	in := params{"owner_address": address, "contract_address": tronUSDT, "function_selector": "balanceOf(address)", "parameter": fmt.Sprintf("%064x", a[1:]), "visible": true}
+	in := params{"owner_address": address, "contract_address": c.tronToken(), "function_selector": "balanceOf(address)", "parameter": fmt.Sprintf("%064x", a[1:]), "visible": true}
 	if c.tronRead(ctx, "/wallet/triggerconstantcontract", in, &token) != nil || !token.Result.Result || len(token.Values) != 1 || len(token.Values[0]) != 64 {
 		return Balance{}, unavailable
 	}
@@ -80,7 +89,7 @@ func (c Client) tronPrepare(ctx context.Context, r *Review, n uint64) error {
 		return err
 	}
 	to, err := tronAddress(r.To)
-	if err != nil || r.To == tronUSDT {
+	if err != nil || r.To == tronUSDT || r.To == nileUSDT {
 		return invalid
 	}
 	var block struct {
@@ -107,7 +116,7 @@ func (c Client) tronPrepare(ctx context.Context, r *Review, n uint64) error {
 		contract.Parameter, err = anypb.New(&core.TransferContract{OwnerAddress: from, ToAddress: to, Amount: int64(n)})
 		r.Fee = "TRX bandwidth charges may apply. Sending to an inactive address also incurs account activation fees."
 	} else {
-		target, e := tronAddress(tronUSDT)
+		target, e := tronAddress(c.tronToken())
 		if e != nil {
 			return e
 		}

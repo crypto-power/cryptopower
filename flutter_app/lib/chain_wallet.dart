@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'asset_badge.dart';
 import 'passcode.dart';
@@ -8,6 +9,11 @@ import 'seed_backup.dart' show BackupPassword;
 import 'backend/operations.dart';
 import 'backend/wallet_backend.dart';
 import 'wallet_services.dart' show confirmAction, passwordFor;
+
+String chainName(String chain, {required bool testnet}) {
+  if (chain == 'SOL') return testnet ? 'Solana Devnet' : 'Solana';
+  return testnet ? 'TRON Nile' : 'TRON';
+}
 
 // Resolve the credential before submitting a review. Never retry a transfer.
 Future<({String pass, String address})?> unlockChain(
@@ -126,7 +132,8 @@ class ChainEntry extends StatelessWidget {
   final AssetQuotes quotes;
   final VoidCallback? refreshWallets;
   String get chain => profile['chain'] as String;
-  String get network => chain == 'SOL' ? 'Solana' : 'TRON';
+  bool get testnet => profile['network'] == 'testnet';
+  String get network => chainName(chain, testnet: testnet);
   String get standard => chain == 'SOL' ? 'SPL' : 'TRC-20';
 
   @override
@@ -235,6 +242,20 @@ class _ChainWalletState extends State<_ChainWallet> {
     }
   }
 
+  Future<void> openFaucet(String url) async {
+    try {
+      if (await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } catch (_) {
+      // Keep a copyable fallback for devices without a browser.
+    }
+    if (mounted) setState(() => error = 'Open $url in your browser.');
+  }
+
   Future<void> refresh() => run(() async {
     balances = null;
     balances = await entry.backend.perform('chainBalance', account);
@@ -248,9 +269,16 @@ class _ChainWalletState extends State<_ChainWallet> {
       'amount': amount.text.trim(),
     });
     if (!mounted) return;
+    if ((review['testnet'] == true) != entry.testnet) {
+      throw const WalletBackendException(
+        'Network changed. Reopen this wallet.',
+      );
+    }
     final confirmed = await confirmAction(
       context,
-      'Send on ${entry.network} mainnet?',
+      entry.testnet
+          ? 'Send on ${entry.network} (test only)?'
+          : 'Send on ${entry.network} mainnet?',
       '${review["amount"]} ${review["asset"]}\n\nFrom\n${review["from"]}\n\nTo\n${review["to"]}\n\n${review["fee"]}\n\nCheck the address and network. Transfers cannot be reversed.',
     );
     if (!confirmed || !mounted) return;
@@ -278,7 +306,7 @@ class _ChainWalletState extends State<_ChainWallet> {
     receipt = await entry.backend.perform('chainSend', {
       ...account,
       'reviewId': review['id'],
-      'confirmMainnet': true,
+      'confirmMainnet': !entry.testnet,
       'passphrase': pass,
     });
     if (!mounted) return;
@@ -295,7 +323,9 @@ class _ChainWalletState extends State<_ChainWallet> {
     return PopScope(
       canPop: !busy,
       child: Scaffold(
-        appBar: AppBar(title: Text('$network · Mainnet')),
+        appBar: AppBar(
+          title: Text(entry.testnet ? network : '$network · Mainnet'),
+        ),
         body: SafeArea(
           child: ListView(
             padding: const EdgeInsets.all(20),
@@ -414,6 +444,29 @@ class _ChainWalletState extends State<_ChainWallet> {
                     }
                   },
                 ),
+                if (entry.testnet) ...[
+                  const Text(
+                    'Test tokens have no value. Use only your public address at the faucet.',
+                  ),
+                  if (native == 'SOL') ...[
+                    TextButton(
+                      onPressed: () => openFaucet('https://faucet.solana.com/'),
+                      child: const Text('Get Devnet SOL'),
+                    ),
+                    if (entry.profile['usdtEnabled'] != false)
+                      TextButton(
+                        onPressed: () => openFaucet(
+                          'https://www.usetidepool.tech/docs/guides/faucet',
+                        ),
+                        child: const Text('Tidepool test USDT faucet guide'),
+                      ),
+                  ] else
+                    TextButton(
+                      onPressed: () =>
+                          openFaucet('https://nileex.io/join/getJoinPage'),
+                      child: const Text('Get Nile TRX and test USDT'),
+                    ),
+                ],
               ] else if (sending) ...[
                 DropdownButtonFormField<String>(
                   initialValue: asset,
