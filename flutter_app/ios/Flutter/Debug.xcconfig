@@ -1,2 +1,5 @@
 #include "Generated.xcconfig"
 OTHER_LDFLAGS = $(inherited) -lresolv
+CP_RELEASE_BUNDLE_ID = com.dreacotdigital.cryptopower
+DEVELOPMENT_TEAM = W2V87U5H3F
+#include? "Signing.xcconfig"
