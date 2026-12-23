@@ -3,10 +3,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app="$PWD"
+cd "$app/backend"
 mkdir -p "$app/build/tools"
 export PATH="$app/build/tools:$PATH"
 if [[ ! -f libwallet/instantswap/instant.json ]]; then
-  echo "Supply libwallet/instantswap/instant.json (use instant_example.json for local testing)" >&2
+  echo "Supply backend/libwallet/instantswap/instant.json (use instant_example.json for local testing)" >&2
   exit 1
 fi
 case "${1:-}" in

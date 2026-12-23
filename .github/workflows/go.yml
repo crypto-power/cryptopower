@@ -8,6 +8,9 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@v7
         with:
@@ -15,7 +18,8 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
 
       - name: Prepare example exchange settings
         run: cp libwallet/instantswap/instant_example.json libwallet/instantswap/instant.json
@@ -29,6 +33,7 @@ jobs:
       - name: Lint changed Go code
         uses: golangci/golangci-lint-action@v10.0.0
         with:
+          working-directory: backend
           version: v2.16.0
           args: >-
             --timeout=10m

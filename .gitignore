@@ -11,7 +11,8 @@ makefile
 
 vendor
 bin
-libwallet/instantswap/instant.json
+/libwallet/instantswap/instant.json
+/backend/libwallet/instantswap/instant.json
 
 # Miscellaneous
 *.class

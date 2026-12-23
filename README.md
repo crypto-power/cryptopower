@@ -75,15 +75,18 @@ accessible in the network wallet list.
 
 ## Build and test
 
-Use the Go version in go.mod, Flutter, and the target platform toolchain.
+Run Flutter commands at the repository root. The Go module lives in
+`backend/`. The commands below use `go -C backend` to run Go from there.
+
+Use the Go version in backend/go.mod, Flutter, and the target platform toolchain.
 From the repository root, prepare a development checkout and run the wallet tests.
 
 ```sh
 flutter pub get
-test -f libwallet/instantswap/instant.json || cp libwallet/instantswap/instant_example.json libwallet/instantswap/instant.json
+test -f backend/libwallet/instantswap/instant.json || cp backend/libwallet/instantswap/instant_example.json backend/libwallet/instantswap/instant.json
 bash tool/build_bridge.sh desktop
 export CRYPTOPOWER_GO_BRIDGE="$PWD/build/tools/cryptopower-flutter-bridge"
-go test ./flutterbridge ./libwallet/instantswap
+go -C backend test ./flutterbridge ./libwallet/instantswap
 flutter analyze
 flutter test
 ```
@@ -164,15 +167,15 @@ installations. Never open a desktop wallet directory in two apps at once.
 ## Isolated payments and public market data
 
 After preparing the development checkout, run these commands at the repository
-root with the Go toolchain. The local nodes use the module versions in go.mod.
+root with the Go toolchain. The local nodes use the module versions in backend/go.mod.
 
 ```sh
 nodes=$(mktemp -d)
 for coin in github.com/btcsuite/btcd github.com/ltcsuite/ltcd; do
-  src=$(go list -m -f '{{.Dir}}' "$coin")
+  src=$(go -C backend list -m -f '{{.Dir}}' "$coin")
   (cd "$src" && GOWORK=off go build -mod=readonly -o "$nodes/${coin##*/}" .) || exit 1
 done
-CP_SIMNET_BTCD="$nodes/btcd" CP_SIMNET_LTCD="$nodes/ltcd" go test -count=1 -tags=simnet -run 'TestFunded|TestLocalDEXMatch' -v ./flutterbridge
+CP_SIMNET_BTCD="$nodes/btcd" CP_SIMNET_LTCD="$nodes/ltcd" go -C backend test -count=1 -tags=simnet -run 'TestFunded|TestLocalDEXMatch' -v ./flutterbridge
 ```
 
 The payment tests mine disposable simnet coins, spend two outputs and check
@@ -186,9 +189,9 @@ simnet node. Allow two ten-minute epoch boundaries plus signing time.
 
 ```sh
 nodes=$(mktemp -d)
-GOBIN="$nodes" go install github.com/decred/dcrd@v1.10.9
-go build -o "$nodes/csppsolver" decred.org/cspp/v2/cmd/csppsolver
-PATH="$nodes:$PATH" CP_SIMNET_DCRD="$nodes/dcrd" go test -timeout 30m -count=1 -tags=simnet -run '^TestFundedDecredSimnet$' -v ./flutterbridge
+GOBIN="$nodes" go -C backend install github.com/decred/dcrd@v1.10.9
+go -C backend build -o "$nodes/csppsolver" decred.org/cspp/v2/cmd/csppsolver
+PATH="$nodes:$PATH" CP_SIMNET_DCRD="$nodes/dcrd" go -C backend test -timeout 30m -count=1 -tags=simnet -run '^TestFundedDecredSimnet$' -v ./flutterbridge
 ```
 
 The test funds four unmixed accounts, checks mixer visibility on Overview,
@@ -202,7 +205,7 @@ responses with a temporary key. The four app wallets buy tickets with a
 mixed split, then check the staking summary before and after maturity.
 
 ```sh
-PATH="$nodes:$PATH" CP_SIMNET_DCRD="$nodes/dcrd" go test -timeout 30m -count=1 -tags=simnet -run '^TestFundedStakingSimnet$' -v ./flutterbridge
+PATH="$nodes:$PATH" CP_SIMNET_DCRD="$nodes/dcrd" go -C backend test -timeout 30m -count=1 -tags=simnet -run '^TestFundedStakingSimnet$' -v ./flutterbridge
 ```
 
 For funded trading tests, put both `btcd` and `dcrd` from the commands
@@ -210,7 +213,7 @@ above in the same directory. These tests use fresh private chains and
 temporary wallets. They can run without a mixing solver.
 
 ```sh
-CP_SIMNET_DCRD="$nodes/dcrd" CP_SIMNET_BTCD="$nodes/btcd" go test -count=1 -tags=simnet -run '^TestFunded(DEX|Exchange)Simnet$' -v ./flutterbridge
+CP_SIMNET_DCRD="$nodes/dcrd" CP_SIMNET_BTCD="$nodes/btcd" go -C backend test -count=1 -tags=simnet -run '^TestFunded(DEX|Exchange)Simnet$' -v ./flutterbridge
 ```
 
 - The DCRDEX test takes a local order book match, funds both swap contracts
@@ -227,7 +230,7 @@ Testnet voting providers, exchange rates and release metadata. They do not
 spend funds or cast votes.
 
 ```sh
-CP_CHECK_PUBLIC=1 go test -count=1 -run '^TestPublic(Services|Proposals)$' -v ./flutterbridge
+CP_CHECK_PUBLIC=1 go -C backend test -count=1 -run '^TestPublic(Services|Proposals)$' -v ./flutterbridge
 ```
 
 Market Overview uses the source selected in **Fetch Exchange Rate**.
@@ -243,7 +246,7 @@ To check the public book, use the following opt-in test with `testnet` or
 bond, account registration or order submission. It needs a reachable server.
 
 ```sh
-CP_PUBLIC_DEX=mainnet go test -count=1 -tags=integration -run '^TestPublicDEX$' -v ./flutterbridge
+CP_PUBLIC_DEX=mainnet go -C backend test -count=1 -tags=integration -run '^TestPublicDEX$' -v ./flutterbridge
 ```
 
 ## Release checks
@@ -273,7 +276,7 @@ Peer counts are snapshots. Wait for chain synchronization and verify a funded
 round trip separately. The widget tests exercise pause and resume, retry
 preferences, rate updates, timer limits and cancellation with test doubles.
 
-`go test ./flutterbridge -run TestGioWalletUpgrade` creates testnet wallets
+`go -C backend test ./flutterbridge -run TestGioWalletUpgrade` creates testnet wallets
 using the same AssetsManager entry point as Gio, shuts down, copies the data
 into both desktop layouts and checks protected reopen through the bridge.
 This covers the database contract. A signed in-place upgrade over a shipping
@@ -336,9 +339,9 @@ epoch boundaries and signing time for the joint transaction.
 ```sh
 lab=$(mktemp -d)
 python3 tool/btc_mixing.py "$lab"
-go build -modfile="$lab/mix.mod" -o "$lab/btcd" github.com/btcsuite/btcd
-go build -o "$lab/csppsolver" decred.org/cspp/v2/cmd/csppsolver
-PATH="$lab:$PATH" CP_MIX_BTCD="$lab/btcd" go test -modfile="$lab/mix.mod" \
+go -C backend build -modfile="$lab/mix.mod" -o "$lab/btcd" github.com/btcsuite/btcd
+go -C backend build -o "$lab/csppsolver" decred.org/cspp/v2/cmd/csppsolver
+PATH="$lab:$PATH" CP_MIX_BTCD="$lab/btcd" go -C backend test -modfile="$lab/mix.mod" \
   -tags=btcmixing,simnet -timeout=30m -count=1 -run '^TestBitcoinMix(Cancel)?Simnet$' -v ./flutterbridge
 GOFLAGS="-modfile=$lab/mix.mod -tags=btcmixing" bash tool/build_bridge.sh desktop
 ```
@@ -394,7 +397,7 @@ Privacy mode disables network calls. Review expires after 45 seconds.
 Signing is local. Save the returned transaction ID and verify settlement
 in a block explorer before retrying an uncertain submission. Refresh history to update cached transactions.
 
-Run `go test ./libwallet/assets/chains ./flutterbridge` for offline transfer
+Run `go -C backend test ./libwallet/assets/chains ./flutterbridge` for offline transfer
 fixtures and profile tests. Set `CP_CHAIN_READS=testnet` for read-only Devnet and Nile probes or `CP_CHAIN_READS=1` for mainnet probes with public fixtures.
 
 ## Ethereum, BNB Smart Chain and other EVM wallets
@@ -510,13 +513,13 @@ replaces a pending transaction and verifies a single payment.
 ```sh
 # From the repository root
 export CP_ANVIL="$(command -v anvil)"
-go test -count=1 ./libwallet/assets/evm ./flutterbridge
+go -C backend test -count=1 ./libwallet/assets/evm ./flutterbridge
 bash tool/build_bridge.sh desktop
 CRYPTOPOWER_GO_BRIDGE="$PWD/build/tools/cryptopower-flutter-bridge" flutter test test/evm_wallet_test.dart
 ```
 
 To check public RPCs separately, run
-`CP_EVM_READS=1 go test -count=1 -run TestPublic ./libwallet/assets/evm`
+`CP_EVM_READS=1 go -C backend test -count=1 -run TestPublic ./libwallet/assets/evm`
 from the repository root. It uses only public dummy addresses for balance and history checks.
 
 For interactive local testing, run these two nodes in separate terminals.

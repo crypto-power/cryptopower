@@ -79,9 +79,9 @@ are not reference goldens from Gio.
 
 The desktop integration test uses a temporary wallet directory and needs
 `CRYPTOPOWER_GO_BRIDGE` set to the absolute path of the compiled
-`cmd/cryptopower-flutter-bridge` executable. For a test checkout without
-`libwallet/instantswap/instant.json`, use the repository's CI example file.
-Run `go test ./flutterbridge` from the repository root.
+`backend/cmd/cryptopower-flutter-bridge` executable. For a test checkout without
+`backend/libwallet/instantswap/instant.json`, use the repository's CI example file.
+Run `go -C backend test ./flutterbridge` from the repository root.
 
 ## Connected features and remaining work
 

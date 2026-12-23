@@ -22,7 +22,7 @@ if (-not $go126) {
     throw 'Install the Go 1.26.0 selector (go1.26.0) before building the Android Go binding.'
 }
 
-Push-Location $appDir
+Push-Location (Join-Path $appDir 'backend')
 try {
     $tools = Join-Path $appDir 'build\tools'
     New-Item -ItemType Directory -Force $tools | Out-Null
@@ -33,7 +33,12 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw 'gomobile Android binding build failed.'
     }
+} finally {
+    Pop-Location
+}
 
+Push-Location $appDir
+try {
     flutter build apk --debug
     if ($LASTEXITCODE -ne 0) {
         throw 'Flutter Android APK build failed.'
