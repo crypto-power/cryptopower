@@ -52,6 +52,20 @@ func testProfileChains(t *testing.T, network string) {
 	p["confirmMainnet"] = network == "mainnet"
 	call("addProfileAssets", p, false)
 	call("addProfileAssets", p, true)
+	// A profile may enable native TRX without TRC-20 USDT. Updating only
+	// the token from Wallets must leave SPL and both addresses unchanged.
+	for _, on := range []bool{false, true} {
+		call("addProfileAssets", object{
+			"walletId": id, "usdt": object{"TRX": on},
+			"passphrase": pass, "confirmMainnet": network == "mainnet",
+		}, false)
+		for _, item := range call("status", object{}, false)["profileNetworks"].([]any) {
+			row := item.(object)
+			if row["usdtEnabled"] != (row["chain"] == "SOL" || on) {
+				t.Fatal("incorrect USDT visibility", row["chain"])
+			}
+		}
+	}
 	saved := map[string]string{}
 	check := func() {
 		t.Helper()
@@ -61,6 +75,9 @@ func testProfileChains(t *testing.T, network string) {
 		}
 		for _, v := range rows {
 			row := v.(object)
+			if row["usdtEnabled"] != true {
+				t.Fatal("lost USDT selection")
+			}
 			if row["network"] != network {
 				t.Fatal("wrong network")
 			}
