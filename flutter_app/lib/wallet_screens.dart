@@ -1,6 +1,10 @@
+import 'asset_badge.dart';
+import 'chain_wallet.dart';
+import 'evm_wallet.dart';
+import 'passcode.dart';
 import 'backend/operations.dart';
 import 'dart:async';
-import 'seed_backup.dart' show BackupPassword;
+import 'seed_backup.dart' show BackupPassword, spendingPrompt;
 import 'ui_session.dart';
 import 'gio_preferences.dart';
 import 'gio_features.dart';
@@ -14,6 +18,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 part 'wallet_settings.dart';
 part 'transfers.dart';
+part 'receive_picker.dart';
 
 // Normal sync needs only an open wallet. A partially restored DCR wallet
 // needs its private keys once to look for additional accounts. Only a user
@@ -35,13 +40,11 @@ Future<Map<String, dynamic>?> setWalletSync(
     if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) {
       return null;
     }
-    final password = await showDialog<String>(
-      context: context,
-      builder: (_) => BackupPassword(
-        title: name == null
-            ? 'Resume Decred account discovery'
-            : 'Resume account discovery for $name',
-      ),
+    final password = await spendingPrompt(
+      context,
+      name == null
+          ? 'Resume Decred account discovery'
+          : 'Resume account discovery for $name',
     );
     if (!context.mounted || password == null) return null;
     return backend.call('setWalletAutoSync', {
@@ -345,24 +348,25 @@ class _NewAccountDialogState extends State<_NewAccountDialog> {
             ),
           ),
           const SizedBox(height: 12),
-          TextField(
-            key: const ValueKey('account-passphrase'),
-            controller: _passphraseController,
-            onChanged: (_) => setState(() {}),
-            obscureText: !_visible,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: InputDecoration(
-              labelText: 'Wallet passphrase',
-              errorText: _invalid && _passphraseController.text.isEmpty
-                  ? 'Enter the wallet passphrase'
-                  : null,
-              suffixIcon: _PasswordToggle(
-                visible: _visible,
-                toggle: () => setState(() => _visible = !_visible),
+          if (!usesWalletPasscode)
+            TextField(
+              key: const ValueKey('account-passphrase'),
+              controller: _passphraseController,
+              onChanged: (_) => setState(() {}),
+              obscureText: !_visible,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                labelText: 'Wallet passphrase',
+                errorText: _invalid && _passphraseController.text.isEmpty
+                    ? 'Enter the wallet passphrase'
+                    : null,
+                suffixIcon: _PasswordToggle(
+                  visible: _visible,
+                  toggle: () => setState(() => _visible = !_visible),
+                ),
               ),
             ),
-          ),
         ],
       ),
       actions: [
@@ -371,9 +375,12 @@ class _NewAccountDialogState extends State<_NewAccountDialog> {
           child: const GioLabel('Cancel'),
         ),
         FilledButton(
-          onPressed: () {
+          onPressed: () async {
             final name = _nameController.text.trim();
-            final passphrase = _passphraseController.text;
+            final passphrase = usesWalletPasscode
+                ? await spendingPrompt(context, 'Create account')
+                : _passphraseController.text;
+            if (!context.mounted || passphrase == null) return;
             if (name.isEmpty || passphrase.isEmpty) {
               setState(() => _invalid = true);
               return;

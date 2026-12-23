@@ -509,7 +509,7 @@ func (asset *Asset) waitForSyncCompletion() {
 			asset.updateSyncProgress(block.Height)
 			asset.updateRescanProgress(block.Height)
 
-			if asset.chainClient.IsCurrent() {
+			if asset.chainClient.IsCurrent() && asset.Internal().BTC.ChainSynced() {
 				asset.rescanFinished(block.Height)
 
 				asset.syncData.mu.Lock()

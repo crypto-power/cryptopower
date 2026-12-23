@@ -7,6 +7,8 @@ import (
 
 	"decred.org/dcrwallet/v5/errors"
 	"github.com/btcsuite/btcd/btcutil"
+	"github.com/btcsuite/btcd/txscript"
+	"github.com/btcsuite/btcd/wire"
 	"github.com/btcsuite/btcwallet/waddrmgr"
 	w "github.com/btcsuite/btcwallet/wallet"
 	"github.com/btcsuite/btcwallet/walletdb"
@@ -27,10 +29,7 @@ func (asset *Asset) RescanBlocks() error {
 // RescanBlocksFromHeight rescans the blockchain for all addresses in the wallet
 // starting from the provided block height.
 func (asset *Asset) RescanBlocksFromHeight(startHeight int32) error {
-	return asset.rescanBlocks(startHeight, nil)
-}
 
-func (asset *Asset) rescanBlocks(startHeight int32, addrs []btcutil.Address) error {
 	if !asset.IsConnectedToBitcoinNetwork() {
 		return errors.E(utils.ErrNotConnected)
 	}
@@ -52,37 +51,79 @@ func (asset *Asset) rescanBlocks(startHeight int32, addrs []btcutil.Address) err
 		return err
 	}
 
-	if addrs == nil {
-		addrs = []btcutil.Address{}
+	// Neutrino replaces its filter when a rescan starts. Restore the same
+	// active addresses and unspent inputs that btcwallet uses at startup.
+	wallet := asset.Internal().BTC
+	job := &w.RescanJob{BlockStamp: *bs, OutPoints: make(map[wire.OutPoint]btcutil.Address)}
+	err = walletdb.View(wallet.Database(), func(tx walletdb.ReadTx) error {
+		err := wallet.Manager.ForEachRelevantActiveAddress(tx.ReadBucket(wAddrMgrBkt), func(addr btcutil.Address) error {
+			job.Addrs = append(job.Addrs, addr)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		credits, err := wallet.TxStore.UnspentOutputs(tx.ReadBucket([]byte("wtxmgr")))
+		if err != nil {
+			return err
+		}
+		for _, credit := range credits {
+			_, addresses, _, err := txscript.ExtractPkScriptAddrs(credit.PkScript, asset.chainParams)
+			if err != nil {
+				return err
+			}
+			if len(addresses) == 0 {
+				return errors.New("cannot watch unspent output without an address")
+			}
+			job.OutPoints[credit.OutPoint] = addresses[0]
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("prepare bitcoin rescan: %w", err)
 	}
 
 	asset.syncData.mu.Lock()
 	asset.syncData.isRescan = true
 	asset.syncData.rescanStartTime = time.Now()
 	asset.syncData.mu.Unlock()
-
-	job := &w.RescanJob{
-		Addrs:      addrs,
-		OutPoints:  nil,
-		BlockStamp: *bs,
+	listener := asset.blocksRescanProgressListener
+	if listener != nil && listener.OnBlocksRescanStarted != nil {
+		listener.OnBlocksRescanStarted(asset.ID)
 	}
 
-	// It submits a rescan job without blocking on finishing the rescan.
-	// The rescan success or failure is logged elsewhere, and the channel
-	// is not required to be read, so discard the return value.
-	errChan := asset.Internal().BTC.SubmitRescan(job)
-
-	// Listen for the rescan finish event and update it.
+	// SubmitRescan sends one result without closing the channel. Success
+	// means scanning started. ChainSynced is set on RescanFinished.
+	wallet.SetChainSynced(false)
+	result := wallet.SubmitRescan(job)
+	done := asset.syncCtx.Done()
 	go func() {
-		for err := range errChan {
-			if err != nil {
-				log.Errorf("rescan job failed: %v", err)
-			}
+		var scanErr error
+		select {
+		case <-done:
+			return
+		case scanErr = <-result:
 		}
-
+		if scanErr == nil {
+			tick := time.NewTicker(time.Second)
+			defer tick.Stop()
+			for !wallet.ChainSynced() {
+				select {
+				case <-done:
+					return
+				case <-tick.C:
+				}
+			}
+		} else {
+			log.Errorf("rescan job failed: %v", scanErr)
+		}
 		asset.syncData.mu.Lock()
+		active := asset.syncData.isRescan
 		asset.syncData.isRescan = false
 		asset.syncData.mu.Unlock()
+		if active && listener != nil && listener.OnBlocksRescanEnded != nil {
+			listener.OnBlocksRescanEnded(asset.ID, scanErr)
+		}
 	}()
 
 	// Attempt to start up the notifications handler.
@@ -328,7 +369,7 @@ func (asset *Asset) getblockStamp(height int32) (*waddrmgr.BlockStamp, error) {
 		return nil, fmt.Errorf("invalid block height provided: Error: %v", err)
 	}
 
-	block, err := asset.chainClient.GetBlock(startHash)
+	block, err := asset.chainClient.GetBlockHeader(startHash)
 	if err != nil {
 		return nil, fmt.Errorf("invalid block hash provided: Error: %v", err)
 	}
@@ -336,6 +377,6 @@ func (asset *Asset) getblockStamp(height int32) (*waddrmgr.BlockStamp, error) {
 	return &waddrmgr.BlockStamp{
 		Hash:      block.BlockHash(),
 		Height:    height,
-		Timestamp: block.Header.Timestamp,
+		Timestamp: block.Timestamp,
 	}, nil
 }

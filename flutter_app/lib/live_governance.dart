@@ -15,7 +15,76 @@ class _LiveGovernanceState extends State<_LiveGovernance> {
   bool? enabled;
   String? error;
   List<Params> rows = [];
-  int get walletId => widget.wallets.first['id'];
+  int? selectedWallet;
+  int get walletId =>
+      widget.wallets
+          .where((w) => w['id'] == selectedWallet)
+          .firstOrNull?['id'] ??
+      widget.wallets.first['id'];
+  Widget segments() {
+    final colors = Theme.of(context).colorScheme;
+    final dark = colors.brightness == Brightness.dark;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 15, 16, 14),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: dark ? colors.surfaceContainerHigh : const Color(0xffe6eaed),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.all(5),
+        child: Row(
+          spacing: 10,
+          children: [
+            for (final (index, label) in const [
+              'Proposals',
+              'Consensus Changes',
+              'Treasury Spending',
+            ].indexed)
+              Semantics(
+                selected: tab == index,
+                button: true,
+                child: Material(
+                  color: tab == index ? colors.surface : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                  clipBehavior: Clip.antiAlias,
+                  child: Builder(
+                    builder: (tabContext) => InkWell(
+                      onTap: () {
+                        setState(() => tab = index);
+                        Scrollable.ensureVisible(
+                          tabContext,
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.easeOut,
+                        );
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 9,
+                        ),
+                        child: Text(
+                          translate(context, label),
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            height: 1.2,
+                            fontWeight: FontWeight.bold,
+                            color: tab == index
+                                ? colors.onSurface
+                                : colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -87,18 +156,17 @@ class _LiveGovernanceState extends State<_LiveGovernance> {
         .toList();
     return Column(
       children: [
-        GioSegments(
-          const ['Proposals', 'Consensus Changes', 'Treasury Spending'],
-          tab,
-          (v) => setState(() => tab = v),
-        ),
+        segments(),
         Expanded(
           child: tab != 0 && enabled == true
               ? DecredServicePage(
                   widget.backend,
                   walletId,
                   'governance',
+                  key: ValueKey(walletId),
                   governanceTab: tab,
+                  wallets: widget.wallets,
+                  onWalletChanged: (id) => setState(() => selectedWallet = id),
                   history: TransactionHistoryScreen(
                     backend: widget.backend,
                     walletId: walletId,

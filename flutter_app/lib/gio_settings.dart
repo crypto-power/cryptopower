@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'diagnostic_log.dart';
+import 'passcode.dart';
 import 'seed_backup.dart';
 import 'backend/wallet_backend.dart';
 import 'backend/operations.dart';
@@ -7,6 +8,7 @@ import 'ui_session.dart';
 import 'gio_preferences.dart';
 import 'gio_details.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'gio_shell.dart';
 
@@ -187,6 +189,26 @@ class AppSettings extends StatefulWidget {
 
 class _AppSettingsState extends State<AppSettings> {
   late final status = widget.backend?.call('status');
+  late Future<bool?> _backgroundSync = backgroundSyncEnabled();
+
+  Future<void> _changeBackgroundSync(bool enabled) async {
+    if (saving) return;
+    setState(() => saving = true);
+    try {
+      final value = await backgroundSyncEnabled(enabled);
+      if (value != enabled) throw StateError('Preference not saved');
+      if (mounted) setState(() => _backgroundSync = Future.value(value));
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not change background sync.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
   late Future<bool>? _alerts = widget.backend?.systemAlerts();
   Map? updated;
   bool saving = false;
@@ -585,6 +607,26 @@ class _AppSettingsState extends State<AppSettings> {
             ),
             trailing: const SizedBox(width: 90, child: LanguageMenu()),
           ),
+          if (usesWalletPasscode &&
+              session == null &&
+              onContinue == null &&
+              widget.backend != null)
+            const WalletProtectionSettings(),
+          if (defaultTargetPlatform == TargetPlatform.iOS &&
+              session == null &&
+              onContinue == null &&
+              widget.backend != null)
+            FutureBuilder<bool?>(
+              future: _backgroundSync,
+              builder: (context, snapshot) => snapshot.data == null
+                  ? const SizedBox.shrink()
+                  : GioSwitchTile(
+                      key: const ValueKey('background-sync'),
+                      title: Text(translate(context, 'Background Sync')),
+                      value: snapshot.data!,
+                      onChanged: saving ? null : _changeBackgroundSync,
+                    ),
+            ),
           if (prefs == null)
             toggle('Transaction Notification')
           else
@@ -841,7 +883,7 @@ class HelpPage extends StatelessWidget {
     ('Matrix', 'ic_matrix', 'https://matrix.to/#/#cryptopower:decred.org'),
     ('Twitter', 'logo_twitter', 'https://twitter.com/cryptopowerwlt'),
     ('Telegram', 'ic_telegram', 'https://t.me/cryptopowerwallet'),
-    ('Website', 'ic_www', 'https://cryptopower.dev'),
+    ('Dreacot Wallet', 'ic_www', 'https://www.dreacotwallet.com/'),
   ];
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -867,7 +909,7 @@ class HelpPage extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          'For more information, click and please visit the Decred documentation.',
+                          'Find documentation, community channels and the Dreacot Wallet website.',
                           style: TextStyle(
                             fontSize: 14,
                             height: 1.2,
@@ -948,6 +990,8 @@ class HelpPage extends StatelessWidget {
   );
 }
 
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '2.1.4');
+
 class AboutPage extends StatefulWidget {
   const AboutPage({super.key, this.network = 'Mainnet'});
   final String network;
@@ -998,10 +1042,7 @@ class _AboutPageState extends State<AboutPage> {
       child: Group('', [
         InkWell(
           onTap: _tapVersion,
-          child: valueRow(
-            'Version',
-            const String.fromEnvironment('APP_VERSION', defaultValue: '1.0.0'),
-          ),
+          child: valueRow('Version', appVersion),
         ),
         valueRow(
           'Build date',

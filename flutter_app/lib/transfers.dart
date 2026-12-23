@@ -8,10 +8,15 @@ bool walletReady(Map<String, dynamic> wallet) =>
 String _syncCounter(_WalletData wallet) {
   final height = wallet['syncHeight'] ?? wallet['blockHeight'] ?? 0;
   final target = wallet['syncTarget'] as int? ?? 0;
-  final stage = wallet['rescanning'] == true ? 'rescan' : wallet['syncStage'];
+  final stage = wallet['syncStage'] == 'recovery'
+      ? 'recovery'
+      : wallet['rescanning'] == true
+      ? 'rescan'
+      : wallet['syncStage'];
   final current = wallet['syncCurrent'] ?? 0;
   final suffix = target > 0 ? ' of $target' : '';
   return switch (stage) {
+    'recovery' => 'Blocks scanned $current$suffix',
     'filters' => 'Filters fetched $current$suffix',
     'rescan' => 'Blocks rescanned $current$suffix',
     'discovery' => 'Discovering addresses',
@@ -129,9 +134,13 @@ class SendScreen extends _TransferScreen {
     super.embedded,
     super.wallets,
     this.onBroadcasting,
+    this.hidden = false,
+    this.quotes = const {},
   });
 
   final ValueChanged<bool>? onBroadcasting;
+  final bool hidden;
+  final AssetQuotes quotes;
 
   @override
   State<SendScreen> createState() => _SendScreenState();
@@ -145,7 +154,9 @@ class ReceiveScreen extends _TransferScreen {
     required super.asset,
     super.embedded,
     super.wallets,
+    this.addAssets,
   });
+  final VoidCallback? addAssets;
 
   @override
   State<ReceiveScreen> createState() => _ReceiveScreenState();
@@ -342,6 +353,10 @@ abstract class _TransferState<T extends _TransferScreen> extends State<T> {
     }
   }
 
+  Widget? _walletPicker() => _wallets.length > 1 ? _picker(wallet: true) : null;
+  bool get _choosing => false;
+  bool get _networkSelected => false;
+
   Widget _picker({required bool wallet}) {
     final label = wallet
         ? (_sending ? 'Source Wallet' : 'Destination Wallet')
@@ -529,7 +544,7 @@ abstract class _TransferState<T extends _TransferScreen> extends State<T> {
                           content: Text(
                             _sending
                                 ? 'Choose the account to spend from. Check the recipient, amount and network fee before you confirm.'
-                                : 'Share the address or QR code with the sender. Use a new address for each payment to improve privacy.',
+                                : 'Check the asset and network before sharing the address or QR code. Some wallets provide a new address for each payment.',
                           ),
                           actions: [
                             TextButton(
@@ -541,12 +556,17 @@ abstract class _TransferState<T extends _TransferScreen> extends State<T> {
                       ),
                     ),
                     const Spacer(),
-                    if (_synced) ?_advanced(context),
+                    if (_synced && !_networkSelected && !_choosing)
+                      ?_advanced(context),
                   ],
                 ),
                 const SizedBox(height: 8),
-                if (_modal && _wallets.length > 1) _picker(wallet: true),
-                if (_loading)
+                if (_modal) ?_walletPicker(),
+                if (_choosing)
+                  const SizedBox.shrink()
+                else if (_networkSelected)
+                  ..._fields(context)
+                else if (_loading)
                   const Center(child: CircularProgressIndicator())
                 else if (_accounts.isEmpty)
                   _ScreenError(
@@ -562,7 +582,9 @@ abstract class _TransferState<T extends _TransferScreen> extends State<T> {
                     ),
                   ..._fields(context),
                 ],
-                if (_modal && (!_sending || _accounts.isEmpty))
+                if (_modal &&
+                    !_choosing &&
+                    (!_sending || _accounts.isEmpty || _networkSelected))
                   OutlinedButton(
                     onPressed: _busy ? null : () => Navigator.maybePop(context),
                     child: const GioLabel('Cancel'),
@@ -612,7 +634,7 @@ extension on _Destination {
   String get label => '$wallet · $name${watchOnly ? " · Watch-only" : ""}';
 }
 
-class _SendScreenState extends _TransferState<SendScreen>
+class _SendScreenState extends _AssetTransferState<SendScreen>
     with WidgetsBindingObserver {
   String? _network;
   int _session = 0;
@@ -856,6 +878,8 @@ class _SendScreenState extends _TransferState<SendScreen>
   bool _isSubmitting = false;
   String? _estimatedFee;
   String? _estimatedAmount;
+  String? _serviceFee;
+  String? _serviceFeeAddress;
   bool _showPassword = false;
 
   @override
@@ -1122,6 +1146,8 @@ class _SendScreenState extends _TransferState<SendScreen>
             ? result['estimatedSize'] as int?
             : null;
         draft = result['draft'] as int?;
+        _serviceFee = result['serviceFee'] as String?;
+        _serviceFeeAddress = result['serviceFeeAddress'] as String?;
         _estimatedFee = result['fee'] as String?;
         _estimatedAmount = result['amount'] as String?;
         if (_sendMax) {
@@ -1143,7 +1169,7 @@ class _SendScreenState extends _TransferState<SendScreen>
       await _prepare();
       if (!mounted || _estimatedFee == null) return;
     }
-    if (_passphraseController.text.isEmpty) {
+    if (!usesWalletPasscode && _passphraseController.text.isEmpty) {
       setState(() => _error = 'Wallet passphrase is required.');
       return;
     }
@@ -1154,7 +1180,16 @@ class _SendScreenState extends _TransferState<SendScreen>
       return;
     }
     final reviewedFee = _estimatedFee!;
+    final processing = _serviceFee;
+    final payee = _serviceFeeAddress;
     final (cost, after) = _totals;
+    if ((processing == null) != (payee == null) ||
+        (processing != null && (payee!.trim().isEmpty || cost == '—'))) {
+      setState(
+        () => _error = 'Unable to verify the processing fee. Review again.',
+      );
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1193,10 +1228,16 @@ class _SendScreenState extends _TransferState<SendScreen>
               'Amount: ${formatWalletAmount(_amountController.text.trim(), _asset)}',
             ),
             Text(
-              'Estimated fee: '
+              'Estimated network fee: '
               '${formatWalletAmount(reviewedFee, _asset)}',
             ),
             if (_rateSummary case final rate?) Text('Fee rate: $rate'),
+            if (processing != null) ...[
+              Text('Processing fee: ${formatWalletAmount(processing, _asset)}'),
+              const GioLabel('Processing fee recipient'),
+              SelectableText(payee!),
+              const SizedBox(height: 12),
+            ],
             Text('Total cost: $cost'),
             Text('Balance after send: $after'),
           ],
@@ -1226,7 +1267,12 @@ class _SendScreenState extends _TransferState<SendScreen>
       }
       return;
     }
-    final passphrase = _passphraseController.text;
+    final passphrase = usesWalletPasscode
+        ? await spendingPrompt(context, 'Confirm and send')
+        : _passphraseController.text;
+    if (!mounted || passphrase == null || session != _session || !_synced) {
+      return;
+    }
     _passphraseController.clear();
 
     setState(() {
@@ -1241,6 +1287,10 @@ class _SendScreenState extends _TransferState<SendScreen>
       final result = await widget.backend.call('sendBroadcast', {
         ...extras,
         if (reviewedSend) 'draft': draft,
+        if (processing != null) ...{
+          'serviceFee': processing,
+          'serviceFeeAddress': payee,
+        },
         'walletId': _walletId,
         'accountNumber': _accountNumber,
         'address': _addressController.text.trim(),
@@ -1337,7 +1387,9 @@ class _SendScreenState extends _TransferState<SendScreen>
     final amount = atoms(_estimatedAmount);
     final fee = atoms(_estimatedFee);
     if (amount == null || fee == null) return ('—', '—');
-    final cost = amount + fee;
+    final processing = atoms(_serviceFee ?? '0');
+    if (processing == null) return ('—', '—');
+    final cost = amount + fee + processing;
     return (show(cost), balance == null ? '—' : show(balance - cost));
   }
 
@@ -1381,7 +1433,66 @@ class _SendScreenState extends _TransferState<SendScreen>
   );
 
   @override
+  Future<void> _select(_NetworkDestination destination) async {
+    _clearDestination(destination);
+  }
+
+  Future<void> _openSend(_NetworkDestination d) async {
+    setState(() => _choosingDestination = true);
+    try {
+      if (d.chain != null) {
+        await ChainEntry(
+          backend: widget.backend,
+          hidden: widget.hidden,
+          quotes: widget.quotes,
+          profile: {
+            'walletId': d.walletId,
+            'chain': d.chain,
+            'usdtEnabled': d.usdtEnabled,
+            'name': d.profile,
+          },
+          usdt: d.symbol == 'USDT',
+        ).open(context, send: true);
+      } else {
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => EvmWallet(
+              evmProfile(widget.backend, d.profileId),
+              hidden: widget.hidden,
+              quotes: widget.quotes,
+              initialChainId: d.chainId,
+              initialContract: d.contract,
+              initialSend: true,
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _choosingDestination = false);
+    }
+  }
+
+  @override
   List<Widget> _fields(BuildContext context) {
+    if (_networkSelected) {
+      final selected = _destination;
+      return [
+        if (selected != null) ...[
+          Text(
+            '${selected.profile} · ${selected.route}',
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: _busy ? null : () => _openSend(selected),
+            child: Text('Send ${selected.label}'),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ];
+    }
+
     final enabled =
         _synced &&
         !_busy &&
@@ -1536,21 +1647,22 @@ class _SendScreenState extends _TransferState<SendScreen>
                 ),
               ),
               const SizedBox(height: 16),
-              TextField(
-                key: const ValueKey('send-passphrase'),
-                controller: _passphraseController,
-                autocorrect: false,
-                enableSuggestions: false,
-                obscureText: !_showPassword,
-                decoration: InputDecoration(
-                  labelText: 'Wallet passphrase',
-                  suffixIcon: _PasswordToggle(
-                    visible: _showPassword,
-                    toggle: () =>
-                        setState(() => _showPassword = !_showPassword),
+              if (!usesWalletPasscode)
+                TextField(
+                  key: const ValueKey('send-passphrase'),
+                  controller: _passphraseController,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  obscureText: !_showPassword,
+                  decoration: InputDecoration(
+                    labelText: 'Wallet passphrase',
+                    suffixIcon: _PasswordToggle(
+                      visible: _showPassword,
+                      toggle: () =>
+                          setState(() => _showPassword = !_showPassword),
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
@@ -1560,6 +1672,11 @@ class _SendScreenState extends _TransferState<SendScreen>
           _DetailBalanceRow(
             label: 'Estimated network fee',
             amount: formatWalletAmount(_estimatedFee!, _asset),
+          ),
+        if (_estimatedFee != null && _serviceFee != null)
+          _DetailBalanceRow(
+            label: 'Processing fee',
+            amount: formatWalletAmount(_serviceFee!, _asset),
           ),
         if (_error != null)
           Padding(
@@ -1624,7 +1741,226 @@ class _PasswordToggle extends StatelessWidget {
   );
 }
 
-class _ReceiveScreenState extends _TransferState<ReceiveScreen> {
+abstract class _AssetTransferState<T extends _TransferScreen>
+    extends _TransferState<T> {
+  List<_ReceiveAsset> _networks = [];
+  _ReceiveAsset? _selectedAsset;
+  _RouteId? _route;
+  _NetworkDestination? _destination;
+  bool _partial = false, _fetching = false;
+  int _catalog = 0;
+  @override
+  bool _choosing = false;
+  @override
+  bool get _networkSelected => _selectedAsset != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_modal) _refreshDestinations();
+  }
+
+  @override
+  void didUpdateWidget(T oldWidget) {
+    if (oldWidget.backend != widget.backend ||
+        oldWidget.walletId != widget.walletId) {
+      _catalog++;
+      _destination = null;
+      _selectedAsset = null;
+      _route = null;
+      _networks = [];
+      _choosing = false;
+      if (_modal) _refreshDestinations();
+    }
+    super.didUpdateWidget(oldWidget);
+  }
+
+  Future<void> _refreshDestinations() async {
+    final revision = ++_catalog;
+    setState(() {
+      _fetching = true;
+      _partial = false;
+    });
+    try {
+      final result = await _networkCatalog(widget.backend, sending: _sending);
+      if (!mounted || revision != _catalog) return;
+      _networks = _receiveAssets(result.rows);
+      _partial = result.partial;
+    } on WalletBackendException {
+      if (mounted && revision == _catalog) _partial = true;
+    } finally {
+      if (mounted && revision == _catalog) setState(() => _fetching = false);
+    }
+  }
+
+  void _native(int id) {
+    setState(() => _choosing = false);
+    if (!_networkSelected && id == _walletId) return;
+    _selectedAsset = null;
+    _route = null;
+    _destination = null;
+    _resetForm();
+    _walletId = id;
+    _initWallet();
+  }
+
+  void _chooseAsset(_ReceiveAsset asset) {
+    _selectedAsset = asset;
+    _chooseRoute(asset.routes.length == 1 ? asset.routes.keys.single : null);
+  }
+
+  void _chooseRoute(_RouteId? route) {
+    _route = route;
+    final options = _selectedAsset!.routes[route];
+    if (options != null && options.length == 1) {
+      _select(options.single);
+    } else {
+      _clearDestination();
+    }
+  }
+
+  void _clearDestination([_NetworkDestination? destination]) {
+    // Invalidate native polling and any delayed address from a prior route.
+    _timer?.cancel();
+    _generation++;
+    _resetForm();
+    setState(() {
+      _choosing = false;
+      _loading = false;
+      _destination = destination;
+    });
+  }
+
+  Future<void> _select(_NetworkDestination destination);
+  Widget _dropdown<Option>(
+    String label,
+    Option? value,
+    Map<Option, String> options,
+    ValueChanged<Option> select,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: DropdownButtonFormField<Option>(
+        key: ValueKey((label, _selectedAsset, value)),
+        initialValue: value,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: label,
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          border: const OutlineInputBorder(),
+        ),
+        hint: Text('Select ${label.toLowerCase()}'),
+        items: [
+          for (final item in options.entries)
+            DropdownMenuItem(
+              value: item.key,
+              child: Text(item.value, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: _sending && _busy
+            ? null
+            : (next) {
+                if (next != null) select(next);
+              },
+      ),
+    );
+  }
+
+  @override
+  Widget? _walletPicker() {
+    if (_sending && _networks.isEmpty && !_partial && !_choosing) {
+      return super._walletPicker();
+    }
+    if (_wallets.length <= 1 && _networks.isEmpty && !_partial && !_choosing) {
+      return null;
+    }
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Asset',
+            style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 6),
+          if (_choosing)
+            _ReceiveMenu(
+              wallets: _wallets,
+              networks: _networks,
+              current: _selectedAsset,
+              active: _walletId,
+              partial: _partial,
+              loading: _fetching,
+              retry: _refreshDestinations,
+              addAssets: widget is ReceiveScreen
+                  ? (widget as ReceiveScreen).addAssets
+                  : null,
+              chooseNative: _native,
+              chooseAsset: _chooseAsset,
+              close: () => setState(() => _choosing = false),
+            )
+          else
+            InkWell(
+              key: ValueKey(_sending ? 'send-wallet' : 'receive-wallet'),
+              onTap: _starting || (_sending && _busy)
+                  ? null
+                  : () => setState(() => _choosing = true),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: colors.outlineVariant, width: 1.5),
+                ),
+                child: _ReceiveRow(
+                  wallet: {'asset': widget.asset, ..._wallet},
+                  network: _selectedAsset,
+                ),
+              ),
+            ),
+          if (_selectedAsset case final asset? when !_choosing) ...[
+            if (asset.routes.length > 1)
+              _dropdown<_RouteId>('Network', _route, {
+                for (final entry in asset.routes.entries)
+                  entry.key: entry.value.first.route,
+              }, _chooseRoute),
+            if (asset.routes[_route] case final options?
+                when options.length > 1)
+              _dropdown<_NetworkDestination>('Wallet', _destination, {
+                for (final option in options) option: option.profile,
+              }, _select),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ReceiveScreenState extends _AssetTransferState<ReceiveScreen> {
+  @override
+  Future<void> _select(_NetworkDestination destination) async {
+    _clearDestination(destination);
+    _requesting = true;
+    final request = _request;
+    try {
+      final address = await destination.address(context, widget.backend);
+      if (!mounted || request != _request) return;
+      if (address == null || address.trim().isEmpty) {
+        _error = 'Unlock this wallet to view its address.';
+      } else {
+        _address = address;
+      }
+    } on Object catch (e) {
+      if (mounted && request == _request) _error = e.toString();
+    } finally {
+      if (mounted && request == _request) setState(() => _requesting = false);
+    }
+  }
+
   String? _address;
   bool _requesting = false;
   int _request = 0;
@@ -1671,7 +2007,7 @@ class _ReceiveScreenState extends _TransferState<ReceiveScreen> {
 
   Future<void> _copyAddress() async {
     final address = _address;
-    if (!_synced || address == null) return;
+    if ((!_networkSelected && !_synced) || address == null) return;
     await Clipboard.setData(ClipboardData(text: address));
     if (mounted) {
       ScaffoldMessenger.of(
@@ -1682,7 +2018,9 @@ class _ReceiveScreenState extends _TransferState<ReceiveScreen> {
 
   @override
   List<Widget> _fields(BuildContext context) {
-    if (!_synced && !widget.embedded) return const [];
+    final destination = _destination;
+    if (_networkSelected && destination == null) return const [];
+    if (destination == null && !_synced && !widget.embedded) return const [];
     final colors = Theme.of(context).colorScheme;
     Widget action(IconData icon, String label, VoidCallback run) => Expanded(
       flex: 2,
@@ -1716,7 +2054,12 @@ class _ReceiveScreenState extends _TransferState<ReceiveScreen> {
       ),
       const SizedBox(height: 10),
       if (_error != null)
-        _ScreenError(message: _error!, onRetry: _loadAddress)
+        _ScreenError(
+          message: _error!,
+          onRetry: destination == null
+              ? _loadAddress
+              : () => _select(destination),
+        )
       else ...[
         Center(
           child: _address == null
@@ -1759,19 +2102,22 @@ class _ReceiveScreenState extends _TransferState<ReceiveScreen> {
               widget.embedded ? 'Copy' : 'Copy address',
               _copyAddress,
             ),
-            action(
-              Icons.refresh,
-              !widget.embedded && widget.wallets.isEmpty
-                  ? 'Generate new address'
-                  : 'Next Address',
-              () => _loadAddress(next: true),
-            ),
+            if (destination == null)
+              action(
+                Icons.refresh,
+                !widget.embedded && widget.wallets.isEmpty
+                    ? 'Generate new address'
+                    : 'Next Address',
+                () => _loadAddress(next: true),
+              ),
             if (widget.embedded) const Spacer(),
           ],
         ),
         const SizedBox(height: 16),
         Text(
-          'Only send $_asset to this address.',
+          destination == null
+              ? 'Only send $_asset to this address.'
+              : 'Only send ${destination.label} on ${destination.network} to this address.\n${destination.mainnet ? "" : "Test network · "}${destination.profile}',
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodySmall,
         ),

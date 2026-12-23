@@ -12,14 +12,14 @@ import android.os.Bundle
 import android.view.WindowManager
 import flutterbridge.Flutterbridge
 import flutterbridge.Service
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Protect wallet secrets in screenshots, screen recordings and Recents.
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -145,6 +145,7 @@ class MainActivity : FlutterActivity() {
     // Flutter polls while visible. Continue on the existing serial Go worker
     // when the route is suspended, without opening another wallet database.
     private val worker = Executors.newSingleThreadScheduledExecutor()
+    private val access by lazy { WalletPasscode(this, worker) }
     private val sync = SyncTracker()
     private var backgroundPoll: ScheduledFuture<*>? = null
 
@@ -181,6 +182,10 @@ class MainActivity : FlutterActivity() {
         channel = MethodChannel(engine.dartExecutor.binaryMessenger,
             "com.dreacotdigital.cryptopower_flutter/wallet").also { ch ->
             ch.setMethodCallHandler { call, result ->
+                if (call.method.startsWith("passcode.")) {
+                    access.handle(call, result)
+                    return@setMethodCallHandler
+                }
                 when (call.method) {
                     "requestTransactionAlerts" -> {
                         requestAlerts(result)
@@ -225,6 +230,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {
+        access.cancel()
         detached = true
         WalletSyncService.publish(applicationContext, null, false)
         alertPermission?.success(false)

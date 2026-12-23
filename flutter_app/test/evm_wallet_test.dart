@@ -13,6 +13,7 @@ class _Backend implements WalletBackend {
   bool exists = true;
   bool privacy = false;
   bool imported = false;
+  bool multiple = false;
   final sample = {
     'symbol': 'DEMO',
     'custom': true,
@@ -51,14 +52,29 @@ class _Backend implements WalletBackend {
                 {'contract': '0x22', 'symbol': 'USDT'},
               ],
             },
+            if (multiple)
+              {
+                'chainId': 84532,
+                'name': 'Base Sepolia',
+                'symbol': 'ETH',
+                'endpoint': 'https://example.invalid',
+              },
             {
               'chainId': 97,
               'name': 'BNB Smart Chain Testnet',
               'symbol': 'tBNB',
+              if (multiple)
+                'tokens': [
+                  {'contract': '0x33', 'symbol': 'USDT'},
+                  {'contract': '0x44', 'symbol': 'USDC'},
+                  {...sample, 'symbol': 'USDT'},
+                ],
               'endpoint': 'https://example.invalid',
             },
           ],
         };
+      case 'evmRefreshAssets':
+        return {};
       case 'evmInspectToken':
         return sample;
       case 'evmImportToken':
@@ -100,6 +116,119 @@ class _Backend implements WalletBackend {
 }
 
 void main() {
+  testWidgets('EVM refresh follows exchange rate and privacy settings', (
+    tester,
+  ) async {
+    final backend = _Backend();
+    Future<void> show(bool ratesEnabled) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              children: [
+                EvmEntry(
+                  backend,
+                  key: ValueKey(backend.privacy),
+                  ratesEnabled: ratesEnabled,
+                  refreshWallets: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final refresh = find.text('Refresh EVM balances and history');
+    final prompt = find.text('Refresh network wallets?');
+    await show(false);
+    await tester.ensureVisible(refresh);
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    expect(prompt, findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(backend.calls, isNot(contains('evmRefreshAssets')));
+
+    await show(true);
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    expect(prompt, findsNothing);
+    expect(backend.calls.where((c) => c == 'evmRefreshAssets'), hasLength(1));
+
+    backend.privacy = true;
+    await show(true);
+    expect(refresh, findsNothing);
+  });
+
+  testWidgets('ETH opens the selected network from a single card', (
+    tester,
+  ) async {
+    final backend = _Backend()..multiple = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: ListView(children: [EvmEntry(backend)])),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('ETH'), findsOneWidget);
+    expect(find.text('Base Sepolia'), findsNothing);
+    await tester.tap(find.text('ETH'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Base Sepolia'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EvmWallet>(find.byType(EvmWallet)).initialChainId,
+      84532,
+    );
+  });
+
+  testWidgets(
+    'Stablecoins expand to network-specific contracts and exclude custom lookalikes',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 660);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final backend = _Backend()..multiple = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              children: [
+                EvmEntry(
+                  backend,
+                  chains: const [
+                    {'walletId': 7, 'name': 'Savings', 'chain': 'SOL'},
+                    {'walletId': 7, 'name': 'Savings', 'chain': 'TRX'},
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('USDC'), findsOneWidget);
+      expect(find.text('USDT'), findsOneWidget);
+      expect(find.text('USDT · Custom'), findsOneWidget);
+      final choice = find.byKey(const ValueKey('wallet-97/0x33'));
+      expect(choice, findsNothing);
+      await tester.tap(find.text('USDT'));
+      await tester.pumpAndSettle();
+      expect(find.text('USDT (SPL)'), findsOneWidget);
+      expect(find.text('USDT (TRC-20)'), findsOneWidget);
+      await tester.ensureVisible(choice);
+      await tester.pumpAndSettle();
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      final wallet = tester.widget<EvmWallet>(find.byType(EvmWallet));
+      expect(wallet.initialChainId, 97);
+      expect(wallet.initialContract, '0x33');
+    },
+  );
+
   testWidgets(
     'Mainnet setup requires explicit approval and cancel makes no changes',
     (tester) async {
@@ -109,7 +238,7 @@ void main() {
         ..verified = false;
       await tester.pumpWidget(MaterialApp(home: EvmWallet(backend)));
       await tester.pumpAndSettle();
-      expect(find.text('Mainnet · Real funds'), findsOneWidget);
+      expect(find.text('Mainnet · Real funds'), findsNothing);
       expect(find.text('Create test account'), findsNothing);
       await tester.tap(find.text('Create mainnet account'));
       await tester.pump();

@@ -76,8 +76,8 @@ func (s *Service) evmCall(req request) (any, error) {
 	unavailable := err != nil
 	switch req.Method {
 	case "evmCreate", "evmRestore", "evmStatus", "evmWallets":
-		info := object{"mainnet": mainnet, "networks": networks, "exists": from != (common.Address{}), "verified": verified, "privacy": s.manager.IsPrivacyModeOn()}
-		if req.Method == "evmWallets" {
+		info := object{"mainnet": mainnet, "networks": selectedNetworks(networks, s.evmSelection(p.ProfileID)), "exists": from != (common.Address{}), "verified": verified, "privacy": s.manager.IsPrivacyModeOn()}
+		if req.Method == "evmWallets" || req.Method == "evmStatus" {
 			balances := object{}
 			if verified {
 				s.evmBalances.Range(func(k, v any) bool {
@@ -88,6 +88,8 @@ func (s *Service) evmCall(req request) (any, error) {
 				})
 			}
 			info["balances"] = balances
+		}
+		if req.Method == "evmWallets" {
 			if state, ok := s.evmDiscovery.Load(p.ProfileID); ok {
 				info["discovery"] = state
 			}
@@ -135,6 +137,12 @@ func (s *Service) evmCall(req request) (any, error) {
 	if state, _ := s.evmDiscovery.Load(p.ProfileID); state == "running" {
 		return nil, errors.New("account discovery in progress, try again shortly")
 	}
+	if req.Method == "evmRefreshAssets" {
+		if err := s.discoverEVM(p.ProfileID); err != nil {
+			return nil, err
+		}
+		return object{}, nil
+	}
 	var n evm.Network
 	for _, net := range networks {
 		if net.ID == p.ChainID {
@@ -177,6 +185,7 @@ func (s *Service) evmCall(req request) (any, error) {
 			amount, err := n.Balance(ctx, from, p.Asset)
 			if err == nil {
 				s.evmBalances.Store(prefix+fmt.Sprintf("%d/%s", n.ID, p.Asset), amount)
+				s.balanceRevision.Add(1)
 			}
 			return object{"amount": amount}, err
 		case "evmSpeedUp":
@@ -206,6 +215,7 @@ func (s *Service) evmCall(req request) (any, error) {
 				return nil, err
 			}
 			s.evmBalances.Clear()
+			s.balanceRevision.Add(1)
 			state := "Submitted"
 			if err != nil {
 				state = "Broadcast uncertain. Check the hash before retrying"
@@ -242,6 +252,7 @@ func (s *Service) discoverEVM(id string) error {
 		return errors.New("profile vault unavailable")
 	}
 	networks := evm.Networks(string(s.manager.NetType()))
+	networks = selectedNetworks(networks, s.evmSelection(id))
 	s.evmDiscovery.Store(id, "running")
 	_, err = s.launch("evm-discovery-"+id, func(parent context.Context) (any, error) {
 		ctx, cancel := context.WithTimeout(parent, 25*time.Second)
@@ -264,6 +275,7 @@ func (s *Service) discoverEVM(id string) error {
 						continue
 					}
 					s.evmBalances.Store(fmt.Sprintf("%s/%d/%s", id, n.ID, asset), amount)
+					s.balanceRevision.Add(1)
 				}
 				page, err := n.Activity(ctx, from, nil)
 				mu.Lock()

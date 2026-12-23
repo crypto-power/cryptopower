@@ -38,6 +38,27 @@ class _LaunchBackend extends FakeWalletBackend {
         calls.add(method);
         return {
           'browseOnly': browseOnly,
+          'agendas': [
+            for (final id in [
+              'maxtreasuryspend',
+              'blake3pow',
+              'changesubsidysplitr2',
+              'changesubsidysplit',
+            ])
+              {
+                'agenda_id': id,
+                'description':
+                    'Change maximum treasury expenditure policy as defined in DCP0013',
+                'status': 'finished',
+              },
+          ],
+          'keys': [
+            {
+              'key':
+                  '03f6e7041f1cf51ee10e0a01cd2b0385ce3cd9debaabb2296f7e9dee9329da946c',
+              'policy': 'abstain',
+            },
+          ],
           'proposals': <Map<String, dynamic>>[
             if (!browseOnly || fetched)
               {
@@ -156,6 +177,15 @@ void main() {
       expect(find.text('Multi-wallet support'), findsNothing);
       expect(find.text('Overview'), findsOneWidget);
       expect(backend.calls, isNot(contains('unlockWallet')));
+      final settings = tester.getRect(find.byTooltip('Settings'));
+      expect(
+        settings.right,
+        tester.view.physicalSize.width / tester.view.devicePixelRatio - 16,
+      );
+      expect(
+        settings.center.dy,
+        tester.getCenter(find.byTooltip('About Total USD Value')).dy,
+      );
       await tester.tap(find.byTooltip('About Total USD Value'));
       await tester.pumpAndSettle();
       expect(
@@ -163,19 +193,32 @@ void main() {
         findsOneWidget,
       );
       await tap(tester, 'OK');
+      backend.existingWallets.addAll([
+        for (final id in [43, 44])
+          {
+            'id': id,
+            'asset': 'BTC',
+            'name': 'Bitcoin $id',
+            'opened': false,
+            'locked': true,
+          },
+      ]);
       await tap(tester, 'Wallets');
       // A single wallet is already visible, with no expansion step.
-      expect(find.text('Primary'), findsOneWidget);
-      expect(find.text('Add wallet'), findsOneWidget);
-      await tap(tester, 'Primary');
+      expect(find.text('Primary'), findsNothing);
+      expect(find.byTooltip('Add DCR wallet'), findsOneWidget);
+      expect(find.text('Bitcoin 43'), findsNothing);
+      await tap(tester, 'Decred');
       expect(find.byTooltip('Switch wallet'), findsNothing);
       expect(find.text('Unlock wallet'), findsNothing);
       expect(backend.calls, isNot(contains('unlockWallet')));
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       await tap(tester, 'Bitcoin');
-      expect(find.text('Primary'), findsOneWidget);
-      expect(find.text('Add wallet'), findsNWidgets(2));
+      expect(find.text('Primary'), findsNothing);
+      expect(find.text('Bitcoin 43'), findsOneWidget);
+      expect(find.text('Bitcoin 44'), findsOneWidget);
+      expect(find.text('Add wallet'), findsOneWidget);
       expect(find.text('Total USD Value'), findsOneWidget);
     },
   );
@@ -276,6 +319,48 @@ void main() {
     expect(find.text('Total votes'), findsOneWidget);
     expect(find.text('View on Politeia'), findsOneWidget);
   });
+
+  for (final width in [430.0, 320.0]) {
+    testWidgets(
+      'Governance displays agenda details and stages treasury changes at $width',
+      (tester) async {
+        phone(tester, width: width);
+        final backend = _LaunchBackend();
+        await tester.pumpWidget(
+          CryptopowerApp(
+            backend: backend,
+            home: WalletHomeScreen(
+              backend: backend,
+              walletId: 42,
+              name: 'test',
+              asset: 'DCR',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tap(tester, 'Governance');
+        await tester.ensureVisible(find.text('Consensus Changes'));
+        await tap(tester, 'Consensus Changes');
+        expect(find.text('maxtreasuryspend'), findsOneWidget);
+        expect(find.text('finished'), findsWidgets);
+        await tester.ensureVisible(find.text('Treasury Spending'));
+        await tap(tester, 'Treasury Spending');
+        expect(find.text('Pi key'), findsOneWidget);
+        final button = find.widgetWithText(FilledButton, 'Set Choice');
+        expect(tester.widget<FilledButton>(button).onPressed, isNull);
+        await tester.ensureVisible(find.text('yes'));
+        await tap(tester, 'yes');
+        expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tap(tester, 'Cancel');
+        expect(backend.calls, isNot(contains('treasuryVote')));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   for (final blocked in [true, false]) {
     testWidgets(

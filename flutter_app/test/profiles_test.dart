@@ -11,9 +11,22 @@ class _Profiles extends FakeWalletBackend {
     Map<String, Object?> params = const {},
   ]) async {
     switch (method) {
+      case 'status':
+        return {'wallets': existingWallets};
       case 'profiles':
         return {
           'evm': true,
+          'networks': [
+            {
+              'chainId': 1,
+              'name': 'Ethereum',
+              'symbol': 'ETH',
+              'tokens': [
+                {'symbol': 'USDC', 'contract': 'abc'},
+              ],
+            },
+            {'chainId': 8453, 'name': 'Base', 'symbol': 'ETH'},
+          ],
           'profiles': [
             {
               'walletId': 42,
@@ -36,6 +49,27 @@ class _Profiles extends FakeWalletBackend {
 }
 
 void main() {
+  testWidgets('Create suggests the first unused name and accepts edits', (
+    tester,
+  ) async {
+    final backend = _Profiles()
+      ..existingWallets = [
+        {'name': 'Wallet-1 · DCR'},
+        {'name': 'wallet-2'},
+      ];
+    await tester.pumpWidget(
+      MaterialApp(home: WalletSetupScreen(backend: backend, profile: true)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('wallet-3'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('wallet-name')),
+      'Savings',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Savings'), findsOneWidget);
+  });
+
   testWidgets('Interrupted restore clears indexed, pasted and pending words', (
     tester,
   ) async {
@@ -89,6 +123,7 @@ void main() {
     await tester.tap(find.text('Create multi-asset wallet'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('wallet-seed-length')), findsNothing);
+    expect(find.text('wallet-1'), findsOneWidget);
     for (final field in [
       'wallet-name',
       'wallet-passphrase',
@@ -129,7 +164,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester
-            .widget<CheckboxListTile>(find.byType(CheckboxListTile).first)
+            .widget<SwitchListTile>(find.byType(SwitchListTile).first)
             .onChanged,
         isNull,
       );
@@ -146,4 +181,34 @@ void main() {
       expect(backend.submitted?.containsKey('seed'), false);
     },
   );
+
+  testWidgets('A token adds only its own network and contract', (tester) async {
+    final backend = _Profiles()..verified = true;
+    await tester.pumpWidget(MaterialApp(home: ProfileAssets(backend)));
+    await tester.pumpAndSettle();
+    final token = find.byKey(const ValueKey('1/abc'));
+    await tester.dragUntilVisible(
+      token,
+      find.byType(ListView),
+      const Offset(0, -120),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(token);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<SwitchListTile>(find.byKey(const ValueKey('1'))).value,
+      isTrue,
+    );
+    expect(
+      tester.widget<SwitchListTile>(find.byKey(const ValueKey('8453'))).value,
+      isFalse,
+    );
+    await tester.tap(find.text('Add selected assets'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'test passphrase');
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(backend.submitted?['assets'], ['EVM']);
+    expect(backend.submitted?['evmAssets'], ['1', '1/abc']);
+  });
 }

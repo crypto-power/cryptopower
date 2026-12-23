@@ -132,12 +132,17 @@ func (n Network) blocks(ctx context.Context, addr common.Address, cursor *Cursor
 		}
 		return nil
 	}
-	group, worker = errgroup.WithContext(ctx)
-	group.SetLimit(3)
-	for i := range count {
-		group.Go(func() error { return fetch(worker, i) })
+	// Fuji rate-limits bursts of per-block receipts. Use the two bounded
+	// Transfer filters directly on that network.
+	byTopic := n.ID == 43113
+	if !byTopic {
+		group, worker = errgroup.WithContext(ctx)
+		group.SetLimit(3)
+		for i := range count {
+			group.Go(func() error { return fetch(worker, i) })
+		}
+		byTopic = group.Wait() != nil
 	}
-	byTopic := group.Wait() != nil
 	if byTopic {
 		// Some nodes lack block receipts but allow Transfer queries across
 		// all contracts. Restrict by contract only if the provider requires it.

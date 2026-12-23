@@ -59,11 +59,20 @@ class WalletSyncProgress extends StatelessWidget {
             .clamp(0, 99999);
     final percent = units ~/ 1000;
     final seconds = activity['syncRemainingSeconds'] as int? ?? 0;
-    final stage = activity['rescanning'] == true
+    final recovering = activity['syncStage'] == 'recovery';
+    final stage = !recovering && activity['rescanning'] == true
         ? 'rescan'
         : activity['syncStage'];
+    final backgroundMessage = switch (activity['backgroundSync']) {
+      'active' => 'Background sync active',
+      'pending' => 'Waiting for iOS to start background sync',
+      'failed' =>
+        'Couldn’t start background sync. Keep the app open to finish.',
+      _ => null,
+    };
     final steps = asset == 'DCR' ? 3 : 2;
     final (step, phase, counter) = switch (stage) {
+      'recovery' => (steps, 'Scanning wallet addresses', 'Blocks scanned'),
       'discovery' => (2, 'Discovering addresses', ''),
       'rescan' => (steps, 'Rescanning blocks', 'Blocks rescanned'),
       'filters' => (1, 'Fetching compact filters', 'Filters fetched'),
@@ -72,7 +81,13 @@ class WalletSyncProgress extends StatelessWidget {
     final height =
         activity['syncHeight'] as int? ?? activity['blockHeight'] as int? ?? 0;
     final target = activity['syncTarget'] as int? ?? 0;
-    final current = stage == 'filters' || stage == 'rescan'
+    final checking =
+        asset == 'BTC' &&
+        (stage == 'headers' || stage == null || stage == '') &&
+        target > 0 &&
+        height >= target &&
+        units == 0;
+    final current = recovering || stage == 'filters' || stage == 'rescan'
         ? activity['syncCurrent'] ?? 0
         : height;
     final timestamp = activity['blockTimestamp'] as int? ?? 0;
@@ -89,20 +104,21 @@ class WalletSyncProgress extends StatelessWidget {
                 alignment: Alignment.center,
                 children: [
                   LinearProgressIndicator(
-                    value: units / 100000,
+                    value: checking ? null : units / 100000,
                     minHeight: 16,
                     borderRadius: BorderRadius.circular(4),
                     color: const Color(0xff63bd59),
                     backgroundColor: colors.outlineVariant,
                     semanticsLabel: 'Wallet sync',
-                    semanticsValue: '$percent%',
+                    semanticsValue: checking ? 'Checking wallet' : '$percent%',
                   ),
-                  ExcludeSemantics(
-                    child: Text(
-                      '$percent%',
-                      style: const TextStyle(fontSize: 14, height: 1),
+                  if (!checking)
+                    ExcludeSemantics(
+                      child: Text(
+                        '$percent%',
+                        style: const TextStyle(fontSize: 14, height: 1),
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -111,7 +127,11 @@ class WalletSyncProgress extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 22),
-        line('Step $step/$steps', phase, heading: true),
+        line(
+          'Step $step/$steps',
+          checking ? 'Checking wallet' : phase,
+          heading: true,
+        ),
         line(
           'Latest block',
           timestamp > 0 ? '$height (${_age(elapsed)} ago)' : '$height',
@@ -119,15 +139,31 @@ class WalletSyncProgress extends StatelessWidget {
         if (counter.isNotEmpty)
           line(counter, target > 0 ? '$current of $target' : 'Loading...'),
         line(
-          'Syncing progress',
-          timestamp > 0 ? '${_age(elapsed, short: true)} behind' : 'Loading...',
+          recovering ? 'Blocks remaining' : 'Syncing progress',
+          recovering
+              ? '${target - (current as int)}'
+              : checking
+              ? 'Headers up to date'
+              : timestamp > 0
+              ? '${_age(elapsed, short: true)} behind'
+              : 'Loading...',
         ),
         line(
           'Est. sync completion time',
           seconds > 0 && activity['peers'] != 0
               ? '${_age(seconds, short: true)} left'
+              : recovering
+              ? 'Estimating…'
               : 'Loading...',
         ),
+        if (backgroundMessage != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              backgroundMessage,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
       ],
     );
   }
@@ -368,6 +404,7 @@ class _Portfolio {
   _Portfolio(
     List<Map<String, dynamic>> wallets,
     Map<String, ({String price, String change})> quotes,
+    Map<String, List<String>> networks,
   ) {
     for (final w in wallets) {
       if (w['opened'] != true) continue;
@@ -378,9 +415,25 @@ class _Portfolio {
       if (balance == null) continue;
       amounts[symbol] = (amounts[symbol] ?? 0) + balance;
     }
-    for (final e in amounts.entries) {
+    // Keep the native wallet carousel separate from network holdings.
+    final holdings = {...amounts};
+    for (final entry in networks.entries) {
+      final known = entry.value.where((amount) => amount.isNotEmpty).toList();
+      if (known.length != entry.value.length) partial = true;
+      final amount = double.tryParse(combinedBalance(known) ?? '');
+      if (amount == null || !amount.isFinite) {
+        partial = true;
+        continue;
+      }
+      holdings[entry.key] = (holdings[entry.key] ?? 0) + amount;
+    }
+    for (final e in holdings.entries) {
       final price = double.tryParse(
-        quotes[e.key]?.price.replaceAll(RegExp(r'[^0-9.]'), '') ?? '',
+        quotes[e.key == 'tBNB' ? 'BNB' : e.key]?.price.replaceAll(
+              RegExp(r'[^0-9.]'),
+              '',
+            ) ??
+            '',
       );
       values[e.key] = e.value == 0
           ? 0
@@ -389,9 +442,12 @@ class _Portfolio {
           : price * e.value;
     }
   }
+  bool partial = false;
   final amounts = <String, double>{};
   final values = <String, double?>{};
   String get total => values.isEmpty || values.containsValue(null)
+      ? r'$ --'
+      : partial && values.values.every((value) => value == 0)
       ? r'$ --'
       : _usd(values.values.fold<double>(0, (a, b) => a + b!));
   String amount(String symbol) {

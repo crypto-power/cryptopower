@@ -1,3 +1,4 @@
+import 'passcode.dart';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -89,15 +90,8 @@ class _SeedBackupState extends State<SeedBackupScreen>
     });
   }
 
-  Future<String?> password(String title) => showDialog<String>(
-    context: context,
-    barrierDismissible: false,
-    builder: (_) => BackupPassword(
-      title: title,
-      label: 'Spending passphrase',
-      seedPrompt: true,
-    ),
-  );
+  Future<String?> password(String title) =>
+      spendingPrompt(context, title, seedPrompt: true);
 
   Future<void> reveal() async {
     final current = generation;
@@ -428,7 +422,7 @@ class _SeedBackupState extends State<SeedBackupScreen>
       _Step.write when locked => ListView(
         children: const [
           Text('Recovery phrase locked'),
-          Text('Enter the wallet passphrase to continue your backup.'),
+          Text('Unlock your wallet to continue your backup.'),
         ],
       ),
       _Step.write => ListView(
@@ -689,14 +683,37 @@ class _WordCard extends StatelessWidget {
   }
 }
 
+Future<String?> spendingPrompt(
+  BuildContext context,
+  String title, {
+  bool seedPrompt = false,
+}) async {
+  Future<String?> legacy() => showDialog<String>(
+    context: context,
+    barrierDismissible: !seedPrompt,
+    builder: (_) => BackupPassword(
+      title: title,
+      label: seedPrompt ? 'Spending passphrase' : 'Spending password',
+      seedPrompt: seedPrompt,
+    ),
+  );
+  if (!usesWalletPasscode) return legacy();
+  final access = await WalletAccess.request(context, title, legacy: legacy);
+  return access?.credential;
+}
+
 class BackupPassword extends StatefulWidget {
   const BackupPassword({
     super.key,
     this.label = 'Spending password',
     this.title = 'Confirm to verify seed',
+    this.switchWallet,
+    this.onSwitch,
     this.seedPrompt = false,
   });
   final String title, label;
+  final String? switchWallet;
+  final ValueChanged<bool>? onSwitch;
   final bool seedPrompt;
   @override
   State<BackupPassword> createState() => _BackupPasswordState();
@@ -724,6 +741,7 @@ class _BackupPasswordState extends State<BackupPassword>
 
   final controller = TextEditingController();
   bool visible = false;
+  bool switchToPasscode = false;
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -744,23 +762,48 @@ class _BackupPasswordState extends State<BackupPassword>
           ? const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)
           : null,
     ),
-    content: TextField(
-      controller: controller,
-      autocorrect: false,
-      enableSuggestions: false,
-      autofocus: widget.seedPrompt,
-      enableIMEPersonalizedLearning: false,
-      obscureText: !visible,
-      decoration: InputDecoration(
-        labelText: translate(context, widget.label),
-        suffixIcon: !widget.seedPrompt
-            ? null
-            : IconButton(
-                tooltip: visible ? 'Hide passphrase' : 'Show passphrase',
-                onPressed: () => setState(() => visible = !visible),
-                icon: Icon(visible ? Icons.visibility_off : Icons.visibility),
-              ),
-      ),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.switchWallet != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Text(
+              'Your device authenticated you, but ${widget.switchWallet} still uses its original spending password. Enter that password below.',
+            ),
+          ),
+        TextField(
+          controller: controller,
+          autocorrect: false,
+          enableSuggestions: false,
+          autofocus: widget.seedPrompt,
+          enableIMEPersonalizedLearning: false,
+          obscureText: !visible,
+          decoration: InputDecoration(
+            labelText: translate(context, widget.label),
+            suffixIcon: !widget.seedPrompt
+                ? null
+                : IconButton(
+                    tooltip: visible ? 'Hide passphrase' : 'Show passphrase',
+                    onPressed: () => setState(() => visible = !visible),
+                    icon: Icon(
+                      visible ? Icons.visibility_off : Icons.visibility,
+                    ),
+                  ),
+          ),
+        ),
+        if (widget.switchWallet != null)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: Text('Switch ${widget.switchWallet} to my wallet passcode'),
+            subtitle: const Text(
+              'This replaces its spending password and enables biometric approval when turned on.',
+            ),
+            value: switchToPasscode,
+            onChanged: (v) => setState(() => switchToPasscode = v == true),
+          ),
+      ],
     ),
     actions: [
       TextButton(
@@ -770,6 +813,7 @@ class _BackupPasswordState extends State<BackupPassword>
       FilledButton(
         onPressed: () {
           if (controller.text.isNotEmpty) {
+            widget.onSwitch?.call(switchToPasscode);
             Navigator.pop(context, controller.text);
           }
         },

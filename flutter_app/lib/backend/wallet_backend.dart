@@ -51,6 +51,23 @@ extension TransactionAlerts on WalletBackend {
   }
 }
 
+Future<bool?> backgroundSyncEnabled([bool? enabled]) => _MobileWalletBackend
+    ._channel
+    .invokeMethod<bool>('backgroundSyncEnabled', enabled);
+
+Future<String?> backgroundSyncStatus(int id) async {
+  try {
+    return await _MobileWalletBackend._channel.invokeMethod<String>(
+      'backgroundSyncStatus',
+      id,
+    );
+  } on PlatformException {
+    return null;
+  } on MissingPluginException {
+    return null;
+  }
+}
+
 class _MobileWalletBackend implements WalletBackend {
   static const _channel = MethodChannel(
     'com.dreacotdigital.cryptopower_flutter/wallet',
@@ -87,7 +104,17 @@ class _MobileWalletBackend implements WalletBackend {
         'Wallet backend returned no response.',
       );
     }
-    return _decodeResponse(response);
+    final data = _decodeResponse(response);
+    if (Platform.isIOS &&
+        (method == 'walletActivity' || method == 'resumeSync') &&
+        (data['syncing'] == true || data['rescanning'] == true) &&
+        params['walletId'] is int) {
+      return {
+        ...data,
+        'backgroundSync': await backgroundSyncStatus(params['walletId'] as int),
+      };
+    }
+    return data;
   }
 
   @override

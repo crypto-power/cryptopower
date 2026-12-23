@@ -82,9 +82,167 @@ int _compareTransactions(_Transaction a, _Transaction b) {
   );
 }
 
+// Read only cached transactions here. Remote refresh stays in the individual
+// wallet, where the user can see which provider receives the public address.
+Future<List<_Transaction>> _networkHistory(
+  WalletBackend backend, {
+  List<String>? failures,
+}) async {
+  final rows = <_Transaction>[];
+  void add(Map row, String source, String name, String network, String symbol) {
+    final label = row['label'] ?? symbol;
+    rows.add({
+      ...row,
+      'source': source,
+      'walletName': '$network · $name',
+      'asset': symbol,
+      'network': network,
+      'type': network,
+      'timestamp': row['time'] ?? 0,
+      'amount': label,
+      'flow': row['direction'],
+      'direction': switch (row['direction']) {
+        'Sent' => 0,
+        'Received' => 1,
+        'Self' => 2,
+        _ => null,
+      },
+    });
+  }
+
+  final status = await backend.call('status');
+  for (final chain in status['profileNetworks'] as List? ?? []) {
+    final coin = chain['chain'];
+    try {
+      final info = await backend.call('chainLocal', {
+        'walletId': chain['walletId'],
+        'chain': coin,
+      });
+      for (final row in info['transfers'] as List? ?? []) {
+        add(
+          row,
+          '$coin/${chain["walletId"]}',
+          chain['name'],
+          coin == 'SOL' ? 'Solana' : 'TRON',
+          coin,
+        );
+      }
+    } on WalletBackendException {
+      failures?.add('$coin history unavailable');
+    }
+  }
+  if (status['evmAvailable'] != true) return rows;
+  try {
+    final root = await backend.call('evmWallets');
+    for (final p in [
+      if (root['exists'] == true) {'name': 'Standalone EVM'},
+      ...(root['profiles'] as List? ?? []).cast<Map>(),
+    ]) {
+      if (p['unavailable'] == true) {
+        failures?.add('${p["name"]} unavailable');
+        continue;
+      }
+      try {
+        final info = await evmProfile(backend, p['id']).call('evmStatus');
+        if (info['verified'] != true || info['exists'] != true) continue;
+        if (info['historyError'] == true) {
+          failures?.add('${p["name"]} history unavailable');
+        }
+        final nets = {
+          for (final n in info['networks'] as List) n['chainId']: n,
+        };
+        for (final row in info['transfers'] as List? ?? []) {
+          final id = row['chainId'];
+          final n = nets[id];
+          final contract = row['contract'] as String?;
+          final token = (n?['tokens'] as List? ?? [])
+              .cast<Map>()
+              .where(
+                (t) =>
+                    t['custom'] != true &&
+                    contract != null &&
+                    contract.isNotEmpty &&
+                    t['contract']?.toString().toLowerCase() ==
+                        contract.toLowerCase(),
+              )
+              .firstOrNull;
+          add(
+            row,
+            'evm/${p["id"]}/$id',
+            p['name'],
+            n?['name'] ?? 'Chain $id',
+            token?['symbol'] ?? n?['symbol'] ?? 'EVM',
+          );
+        }
+      } on WalletBackendException {
+        failures?.add('${p["name"]} history unavailable');
+      }
+    }
+  } on WalletBackendException {
+    failures?.add('EVM history unavailable');
+  }
+  return rows;
+}
+
+class _NetworkTransactionTile extends StatelessWidget {
+  const _NetworkTransactionTile(this.tx);
+  final _Transaction tx;
+  @override
+  Widget build(BuildContext context) {
+    final label = [if (tx['flow'] != null) tx['flow'], tx['label']].join(' ');
+    final date = tx['timestamp'] == 0 ? '' : transactionDate(tx['timestamp']);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: AssetBadge(
+        tx['asset'],
+        chainId: tx['contract'] == null ? tx['chainId'] : null,
+      ),
+      title: Text(label),
+      subtitle: Text(
+        [tx['walletName'], tx['state'], if (date.isNotEmpty) date].join(' · '),
+      ),
+      onTap: () => showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: Text(label),
+          content: SelectableText(
+            [
+              tx['walletName'],
+              tx['state'],
+              date,
+              for (final field in ['from', 'to', 'contract', 'fee', 'hash'])
+                if ((tx[field] ?? '').toString().isNotEmpty)
+                  '${field[0].toUpperCase()}${field.substring(1)}\n${tx[field]}',
+            ].join('\n\n'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   static const _limit = 50;
   final _rows = <_Transaction>[];
+  // Negative IDs are UI-only filters and never reach a native wallet call.
+  final _sources = <String, int>{};
+  List<_Transaction> get _networkWallets => {
+    for (final row in _rows)
+      if (row['source'] != null)
+        row['source']: {
+          'id': row['walletId'],
+          'name': row['walletName'],
+          'asset': row['asset'],
+          'network': true,
+        },
+  }.values.cast<_Transaction>().toList();
   final _nextOffset = <int, int>{};
   String _search = '';
   bool get _startsOnStaking => widget.activity == null
@@ -204,6 +362,22 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
         failures.add('${wallet["name"] ?? wallet["asset"]}: $error');
       }
     }
+    if (refresh && _global && !_staking) {
+      try {
+        final extra = await _networkHistory(widget.backend, failures: failures);
+        if (!mounted || revision != _revision) return;
+        for (final tx in extra) {
+          tx['walletId'] = _sources.putIfAbsent(
+            tx['source'],
+            () => -2 - _sources.length,
+          );
+          _rows.add(tx);
+        }
+      } on WalletBackendException {
+        if (!mounted || revision != _revision) return;
+        failures.add('Network history unavailable');
+      }
+    }
     setState(() {
       _loading = false;
       _error = failures.isEmpty ? null : failures.join('\n');
@@ -243,8 +417,17 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     final wallets = _categoryWallets
         .where((wallet) => _walletId == null || wallet['id'] == _walletId)
         .toList();
-    if (wallets.isEmpty) return;
-    final scope = wallets.length == 1
+    final extra = _rows
+        .where(
+          (tx) =>
+              tx['source'] != null &&
+              (_walletId == null || tx['walletId'] == _walletId),
+        )
+        .toList();
+    if (wallets.isEmpty && extra.isEmpty) return;
+    final scope = extra.isNotEmpty
+        ? 'the selected wallets, including locally available network activity'
+        : wallets.length == 1
         ? wallets.first['name'] ?? wallets.first['asset']
         : 'all ${wallets.length} open ${_staking ? 'DCR ' : ''}wallets';
     final confirmed = await showDialog<bool>(
@@ -280,6 +463,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
     try {
       final csv = TransactionCsv();
+      for (final tx in extra) {
+        csv.add(tx);
+      }
       for (final wallet in wallets) {
         final regular = <String>{};
         for (final staking in [false, if (wallet['asset'] == 'DCR') true]) {
@@ -326,12 +512,15 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   Widget _walletPicker(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final all = {'id': -1, 'name': 'All Wallets'};
-    final wallets = [all, ..._categoryWallets];
+    final wallets = [all, ..._categoryWallets, ..._networkWallets];
     final selected = _walletId ?? -1;
     Widget label(Map<String, dynamic> wallet, {bool menu = false}) => Row(
       children: [
         if (wallet['asset'] case final String asset) ...[
-          Image.asset(_assetLogo(asset), width: 23, height: 23),
+          if (wallet['network'] == true)
+            AssetBadge(asset, size: 23)
+          else
+            Image.asset(_assetLogo(asset), width: 23, height: 23),
           const SizedBox(width: 9),
         ] else ...[
           gioImage('ic_wallet', 22),
@@ -358,7 +547,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
         position: PopupMenuPosition.under,
         constraints: BoxConstraints.tightFor(width: constraints.maxWidth),
         onSelected: (id) => setState(() {
-          _walletId = id < 0 ? null : id;
+          _walletId = id == -1 ? null : id;
         }),
         itemBuilder: (context) => [
           for (final wallet in wallets)
@@ -467,7 +656,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             padding: const EdgeInsets.only(left: 8, bottom: 6),
             child: Row(
               children: [
-                if (_global && _categoryWallets.length > 1) ...[
+                if (_global &&
+                    (_categoryWallets.length > 1 ||
+                        _networkWallets.isNotEmpty)) ...[
                   Flexible(flex: 3, child: _walletPicker(context)),
                   const Spacer(flex: 2),
                 ] else
@@ -629,11 +820,18 @@ class _RecentTransactionsCardState extends State<RecentTransactionsCard> {
       }
     }
 
-    final pages = await Future.wait([
+    final pages = (await Future.wait([
       for (final wallet in widget.wallets)
         if (wallet['opened'] != false && (!staking || wallet['asset'] == 'DCR'))
           read(wallet),
-    ]);
+    ])).toList();
+    if (!staking) {
+      try {
+        pages.add(await _networkHistory(backend));
+      } on WalletBackendException {
+        // Recent native activity remains usable while the catalog is unavailable.
+      }
+    }
     final rows = pages.expand((page) => page).where((tx) {
       if (!staking) return !_isStakingTransaction(tx);
       // Gio samples the latest six staking transactions, then omits votes
@@ -694,12 +892,15 @@ List<Widget> _transactionTiles(
 ) => [
   for (final tx in rows) ...[
     if (tx != rows.first) const Divider(height: 1),
-    _TransactionTile(
-      backend: backend,
-      transaction: tx,
-      walletId: tx['walletId'],
-      asset: tx['asset'],
-    ),
+    if (tx['source'] != null)
+      _NetworkTransactionTile(tx)
+    else
+      _TransactionTile(
+        backend: backend,
+        transaction: tx,
+        walletId: tx['walletId'],
+        asset: tx['asset'],
+      ),
   ],
 ];
 

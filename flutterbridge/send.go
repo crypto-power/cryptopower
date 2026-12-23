@@ -26,7 +26,15 @@ type plan struct {
 	Inputs          []string
 	FeeRate         *int64 // Sat/kvB (BTC) or Lit/kvB (LTC). Omit for wallet default.
 }
+
+const processingOutputID = -1
+
+type processingReview struct {
+	ServiceFee        string `json:"serviceFee"`
+	ServiceFeeAddress string `json:"serviceFeeAddress"`
+}
 type sendDraft struct {
+	processingReview
 	plan    plan
 	id      uint64
 	expires time.Time
@@ -109,6 +117,17 @@ func (s *Service) sendPrepare(raw json.RawMessage) (object, error) {
 			return nil, fmt.Errorf("destination %d: %w", i+1, e)
 		}
 	}
+	var processing processingReview
+	if address, amount := sendServiceFee(a); amount > 0 {
+		if total+amount < total {
+			return nil, errors.New("total including processing fee too large")
+		}
+		// Reserve a separate output before coin selection, including for Send Max.
+		if e = a.AddSendDestination(processingOutputID, address, amount, false); e != nil {
+			return nil, fmt.Errorf("processing fee: %w", e)
+		}
+		processing = processingReview{a.ToAmount(amount).String(), address}
+	}
 	fee, e := a.EstimateFeeAndSize()
 	if e != nil {
 		// The transaction author also reports too few confirmations when
@@ -129,24 +148,31 @@ func (s *Service) sendPrepare(raw json.RawMessage) (object, error) {
 		p.Amount = ""
 	}
 	s.sequence++
-	s.draft = &sendDraft{p, s.sequence, time.Now().Add(5 * time.Minute), fee.Fee.UnitValue, author(a)}
+	s.draft = &sendDraft{processingReview: processing, plan: p, id: s.sequence,
+		expires: time.Now().Add(5 * time.Minute), fee: fee.Fee.UnitValue, author: author(a)}
 	unit := "B"
 	switch a.(type) {
 	case *btc.Asset, *ltc.Asset:
 		unit = "vB"
 	}
-	return object{
+	result := object{
 		"estimatedSizeUnit": unit,
 		"amount":            a.ToAmount(total).String(),
 		"fee":               a.ToAmount(fee.Fee.UnitValue).String(),
 		"draft":             s.sequence,
 		"estimatedSize":     fee.EstimatedSignedSize,
 		"feeRate":           fee.FeeRate,
-	}, nil
+	}
+	if processing.ServiceFee != "" {
+		result["serviceFee"] = processing.ServiceFee
+		result["serviceFeeAddress"] = processing.ServiceFeeAddress
+	}
+	return result, nil
 }
 func (s *Service) sendBroadcast(raw json.RawMessage) (map[string]string, error) {
 	var p struct {
 		plan
+		processingReview
 		Draft             uint64
 		Passphrase, Label string
 	}
@@ -158,7 +184,7 @@ func (s *Service) sendBroadcast(raw json.RawMessage) (map[string]string, error) 
 	}
 	d := s.draft
 	s.draft = nil
-	if d == nil || p.Draft != d.id || time.Now().After(d.expires) || !reflect.DeepEqual(p.plan, d.plan) {
+	if d == nil || p.Draft != d.id || p.processingReview != d.processingReview || time.Now().After(d.expires) || !reflect.DeepEqual(p.plan, d.plan) {
 		return nil, errors.New("review transaction again")
 	}
 	a, e := s.getLoadedWallet(p.WalletID)
@@ -177,6 +203,13 @@ func (s *Service) sendBroadcast(raw json.RawMessage) (map[string]string, error) 
 	}
 	if fee.Fee.UnitValue != d.fee || (p.FeeRate != nil && *p.FeeRate != fee.FeeRate) {
 		return nil, errors.New("transaction fee changed")
+	}
+	if d.ServiceFee != "" {
+		output := a.SendDestination(processingOutputID)
+		if output == nil || output.SendMax || output.Address != d.ServiceFeeAddress ||
+			a.ToAmount(output.UnitAmount).String() != d.ServiceFee {
+			return nil, errors.New("processing fee changed, review transaction again")
+		}
 	}
 	hash, e := a.Broadcast(p.Passphrase, strings.TrimSpace(p.Label))
 	if e != nil {

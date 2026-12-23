@@ -117,11 +117,14 @@ class _ChangePassphraseDialogState extends State<_ChangePassphraseDialog> {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          TextField(
-            controller: _oldController,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'Current passphrase'),
-          ),
+          if (!usesWalletPasscode)
+            TextField(
+              controller: _oldController,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Current passphrase',
+              ),
+            ),
           const SizedBox(height: 12),
           TextField(
             controller: _newController,
@@ -146,8 +149,11 @@ class _ChangePassphraseDialogState extends State<_ChangePassphraseDialog> {
           child: const GioLabel('Cancel'),
         ),
         FilledButton(
-          onPressed: () {
-            final oldPassword = _oldController.text;
+          onPressed: () async {
+            final oldPassword = usesWalletPasscode
+                ? await spendingPrompt(context, 'Authorize password change')
+                : _oldController.text;
+            if (!context.mounted || oldPassword == null) return;
             final newPassword = _newController.text;
             if (oldPassword.isEmpty ||
                 newPassword.isEmpty ||
@@ -223,7 +229,7 @@ class _DeleteWalletDialogState extends State<_DeleteWalletDialog> {
               labelText: 'Type the wallet name to confirm',
             ),
           ),
-          if (widget.requiresPassphrase) ...[
+          if (widget.requiresPassphrase && !usesWalletPasscode) ...[
             const SizedBox(height: 12),
             TextField(
               key: const ValueKey('delete-wallet-passphrase'),
@@ -247,12 +253,16 @@ class _DeleteWalletDialogState extends State<_DeleteWalletDialog> {
           child: const GioLabel('Cancel'),
         ),
         FilledButton(
-          onPressed: () {
+          onPressed: () async {
             if (_nameController.text != widget.walletName) {
               setState(() => _error = 'Wallet name does not match.');
               return;
             }
-            if (widget.requiresPassphrase && _controller.text.isEmpty) {
+            final password = widget.requiresPassphrase && usesWalletPasscode
+                ? await spendingPrompt(context, 'Delete wallet')
+                : _controller.text;
+            if (!context.mounted || password == null) return;
+            if (widget.requiresPassphrase && password.isEmpty) {
               setState(() => _error = 'Wallet passphrase is required.');
               return;
             }
@@ -260,7 +270,7 @@ class _DeleteWalletDialogState extends State<_DeleteWalletDialog> {
               context,
               _DeleteWalletInput(
                 _nameController.text,
-                widget.requiresPassphrase ? _controller.text : '',
+                widget.requiresPassphrase ? password : '',
               ),
             );
           },
@@ -325,12 +335,41 @@ class _WalletSettingsScreenState extends State<WalletSettingsScreen> {
     }
   }
 
+  Future<void> _usePasscode() async {
+    final current = await showDialog<String>(
+      context: context,
+      builder: (_) => const BackupPassword(
+        title: 'Switch this wallet to a passcode',
+        label: 'Current wallet password',
+        seedPrompt: true,
+      ),
+    );
+    if (!mounted || current == null) return;
+    final access = await WalletAccess.request(
+      context,
+      'Confirm your wallet passcode',
+      setup: true,
+    );
+    if (!mounted || access == null) return;
+    await _updatePassword(
+      _ChangePassphraseInput(current, access.credential),
+      access: access,
+    );
+  }
+
   Future<void> _changePassphrase() async {
     final result = await showDialog<_ChangePassphraseInput>(
       context: context,
       builder: (_) => const _ChangePassphraseDialog(),
     );
-    if (result == null) return;
+    if (!mounted || result == null) return;
+    await _updatePassword(result);
+  }
+
+  Future<void> _updatePassword(
+    _ChangePassphraseInput result, {
+    WalletAccess? access,
+  }) async {
     setState(() {
       _isWorking = true;
       _error = null;
@@ -342,8 +381,16 @@ class _WalletSettingsScreenState extends State<WalletSettingsScreen> {
         'newPassphrase': result.newPassphrase,
       });
       if (!mounted) return;
+      await access?.options(context, widget.backend);
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Wallet passphrase changed.')),
+        SnackBar(
+          content: Text(
+            access == null
+                ? 'Wallet passphrase changed.'
+                : 'This wallet now uses your passcode.',
+          ),
+        ),
       );
       setState(() => _isWorking = false);
     } on Object catch (error) {
@@ -747,7 +794,20 @@ class _WalletSettingsScreenState extends State<WalletSettingsScreen> {
     final content = <Widget>[
       if (_error != null) Text(_error!, style: TextStyle(color: color.error)),
       section('General', [
-        if (!widget.watchOnly) action('Spending passphrase', _changePassphrase),
+        if (!widget.watchOnly && usesWalletPasscode)
+          action(
+            'Switch to wallet passcode',
+            _usePasscode,
+            detail:
+                'For a password-protected wallet. Changes this wallet only.',
+          ),
+        if (!widget.watchOnly)
+          action(
+            usesWalletPasscode
+                ? 'Set a spending password'
+                : 'Spending passphrase',
+            _changePassphrase,
+          ),
         action(
           'Rename wallet',
           _renameWallet,
@@ -929,10 +989,7 @@ class _WalletStatisticsState extends State<WalletStatistics> {
         : DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
     final bytes = data['bytes'] as int?;
     final uptime = data['uptime'] as int?;
-    const version = String.fromEnvironment(
-      'APP_VERSION',
-      defaultValue: '1.0.0',
-    );
+    const version = appVersion;
     const date = String.fromEnvironment('BUILD_DATE');
     final build = date.isEmpty ? version : '$version ($date)';
     return PageList(

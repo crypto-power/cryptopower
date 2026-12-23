@@ -167,7 +167,10 @@ func (asset *Asset) EstimateFeeAndSize() (*sharedW.TxFeeAndSize, error) {
 		return nil, utils.TranslateError(err)
 	}
 
-	feeToSendTx := txrules.FeeForSerializeSize(txrules.DefaultRelayFeePerKb, unsignedTx.EstimatedSignedSerializeSize)
+	feeToSendTx := unsignedTx.TotalInput
+	for _, output := range unsignedTx.Tx.TxOut {
+		feeToSendTx -= dcrutil.Amount(output.Value)
+	}
 	feeAmount := &sharedW.Amount{
 		UnitValue: int64(feeToSendTx),
 		CoinValue: feeToSendTx.ToCoin(),
@@ -351,6 +354,9 @@ func (asset *Asset) constructTransaction() (*txauthor.AuthoredTx, error) {
 				return nil, fmt.Errorf("make tx output error: %v", err)
 			}
 
+			if err := txrules.CheckOutput(output, txrules.DefaultRelayFeePerKb); err != nil {
+				return nil, fmt.Errorf("invalid transaction output: %w", err)
+			}
 			outputs = append(outputs, output)
 		}
 	}
@@ -383,8 +389,15 @@ func (asset *Asset) constructTransaction() (*txauthor.AuthoredTx, error) {
 	inputsSourceFunc := asset.makeInputSource(sendMax, unspents)
 
 	requiredConfirmations := asset.RequiredConfirmations()
-	return asset.Internal().DCR.NewUnsignedTransaction(ctx, outputs, txrules.DefaultRelayFeePerKb, asset.TxAuthoredInfo.sourceAccountNumber,
+	unsignedTx, err := asset.Internal().DCR.NewUnsignedTransaction(ctx, outputs, txrules.DefaultRelayFeePerKb, asset.TxAuthoredInfo.sourceAccountNumber,
 		requiredConfirmations, outputSelectionAlgorithm, changeSource, inputsSourceFunc)
+	if err != nil {
+		return nil, err
+	}
+	if sendMax && unsignedTx.ChangeIndex < 0 {
+		return nil, errors.New("insufficient funds for the Send Max recipient")
+	}
+	return unsignedTx, nil
 }
 
 // makeInputSource creates an InputSource that creates inputs for every unspent
