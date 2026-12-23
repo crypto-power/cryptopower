@@ -76,14 +76,14 @@ accessible in the network wallet list.
 ## Build and test
 
 Use the Go version in go.mod, Flutter, and the target platform toolchain.
-From flutter_app, prepare a development checkout and run the wallet tests.
+From the repository root, prepare a development checkout and run the wallet tests.
 
 ```sh
 flutter pub get
-test -f ../libwallet/instantswap/instant.json || cp ../libwallet/instantswap/instant_example.json ../libwallet/instantswap/instant.json
+test -f libwallet/instantswap/instant.json || cp libwallet/instantswap/instant_example.json libwallet/instantswap/instant.json
 bash tool/build_bridge.sh desktop
 export CRYPTOPOWER_GO_BRIDGE="$PWD/build/tools/cryptopower-flutter-bridge"
-(cd .. && go test ./flutterbridge ./libwallet/instantswap)
+go test ./flutterbridge ./libwallet/instantswap
 flutter analyze
 flutter test
 ```
@@ -288,11 +288,11 @@ CP_STORE_PASSWORD and CP_KEY_PASSWORD in the local build environment. Use
 the registered upload key and verify the signing certificate against the
 shipping app. Debug builds retain the separate application ID suffix.
 
-Run Flutter commands from `flutter_app` and open
-`flutter_app/ios/Runner.xcworkspace` in Xcode. All wallet
+Run Flutter commands from the repository root and open
+`ios/Runner.xcworkspace` in Xcode. All wallet
 iOS configurations default to `com.dreacotdigital.cryptopower`. For a
 separate test installation, override `CP_RELEASE_BUNDLE_ID` in the ignored
-`ios/Flutter/Signing.xcconfig` under `flutter_app`. This applies to all
+`ios/Flutter/Signing.xcconfig`. This applies to all
 configurations, so remove the override before archiving for distribution.
 Before submission verify both
 the entitlements and the identifier on the signed archive. Test a clean
@@ -335,12 +335,12 @@ epoch boundaries and signing time for the joint transaction.
 
 ```sh
 lab=$(mktemp -d)
-python3 flutter_app/tool/btc_mixing.py "$lab"
+python3 tool/btc_mixing.py "$lab"
 go build -modfile="$lab/mix.mod" -o "$lab/btcd" github.com/btcsuite/btcd
 go build -o "$lab/csppsolver" decred.org/cspp/v2/cmd/csppsolver
 PATH="$lab:$PATH" CP_MIX_BTCD="$lab/btcd" go test -modfile="$lab/mix.mod" \
   -tags=btcmixing,simnet -timeout=30m -count=1 -run '^TestBitcoinMix(Cancel)?Simnet$' -v ./flutterbridge
-GOFLAGS="-modfile=$lab/mix.mod -tags=btcmixing" bash flutter_app/tool/build_bridge.sh desktop
+GOFLAGS="-modfile=$lab/mix.mod -tags=btcmixing" bash tool/build_bridge.sh desktop
 ```
 
 The tests launch their own local node. One test stops a pending round and
@@ -511,8 +511,7 @@ replaces a pending transaction and verifies a single payment.
 # From the repository root
 export CP_ANVIL="$(command -v anvil)"
 go test -count=1 ./libwallet/assets/evm ./flutterbridge
-bash flutter_app/tool/build_bridge.sh desktop
-cd flutter_app
+bash tool/build_bridge.sh desktop
 CRYPTOPOWER_GO_BRIDGE="$PWD/build/tools/cryptopower-flutter-bridge" flutter test test/evm_wallet_test.dart
 ```
 

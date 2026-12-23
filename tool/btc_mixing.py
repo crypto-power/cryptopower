@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-root = Path(__file__).resolve().parents[2]
+root = Path(__file__).resolve().parents[1]
 if len(sys.argv) != 2:
     raise SystemExit("Usage: btc_mixing.py EMPTY_DIRECTORY")
 out = Path(sys.argv[1]).resolve()

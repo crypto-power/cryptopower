@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run before flutter build. Pass an optional gomobile target for local testing.
 set -euo pipefail
-cd "$(dirname "$0")/../.."
-app="$PWD/flutter_app"
+cd "$(dirname "$0")/.."
+app="$PWD"
 mkdir -p "$app/build/tools"
 export PATH="$app/build/tools:$PATH"
 if [[ ! -f libwallet/instantswap/instant.json ]]; then

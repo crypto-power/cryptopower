@@ -1,8 +1,6 @@
-llet # Flutter UI comparison with Gio
+# Flutter UI comparison with Gio
 
-The reference is the Gio application at `8c4ca8b6`. The Flutter app is in
-`flutter_app/` on the merged Flutter base `05f59398`. The repository root
-still contains the separate Flutter starter project.
+The reference is the Gio application at `8c4ca8b6`.
 
 ## Wallet data in the normal app
 
@@ -14,7 +12,7 @@ navigation tests. The comparison below measures preview screens only.
 ## Compare against Gio
 
 With the Flutter dependencies installed, run the following from
-`flutter_app/` on a Mac with Go, Metal and the pinned Git revision available.
+the repository root on a Mac with Go, Metal and the pinned Git revision available.
 
 ```sh
 bash tool/compare_gio.sh
@@ -36,7 +34,7 @@ from the older notice in the Gio UI.
 
 ## Preview the screens
 
-Run `flutter run -t tool/ui_preview.dart` from `flutter_app/` on a configured
+Run `flutter run -t tool/ui_preview.dart` from the repository root on a configured
 desktop or mobile target. This entry point injects a fake wallet and lets
 you browse views that require optional services. The toolbar switches
 between light and dark themes. Only use the included sample data. All changes made through the preview
@@ -62,7 +60,7 @@ not install a preview session.
 
 ## Reproduce the captures
 
-Run from `flutter_app/` with the Flutter SDK installed.
+Run from the repository root with the Flutter SDK installed.
 
 ```sh
 flutter pub get

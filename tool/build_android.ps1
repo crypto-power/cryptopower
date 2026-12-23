@@ -1,7 +1,6 @@
 $ErrorActionPreference = 'Stop'
 
 $appDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$repoDir = (Resolve-Path (Join-Path $appDir '..')).Path
 $sdkDir = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { Join-Path $env:LOCALAPPDATA 'Android\sdk' }
 $ndkDir = if ($env:ANDROID_NDK_HOME) {
     $env:ANDROID_NDK_HOME
@@ -23,7 +22,7 @@ if (-not $go126) {
     throw 'Install the Go 1.26.0 selector (go1.26.0) before building the Android Go binding.'
 }
 
-Push-Location $repoDir
+Push-Location $appDir
 try {
     $tools = Join-Path $appDir 'build\tools'
     New-Item -ItemType Directory -Force $tools | Out-Null
@@ -34,12 +33,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw 'gomobile Android binding build failed.'
     }
-} finally {
-    Pop-Location
-}
 
-Push-Location $appDir
-try {
     flutter build apk --debug
     if ($LASTEXITCODE -ne 0) {
         throw 'Flutter Android APK build failed.'
