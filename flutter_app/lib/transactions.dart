@@ -123,7 +123,7 @@ Future<List<_Transaction>> _networkHistory(
           row,
           '$coin/${chain["walletId"]}',
           chain['name'],
-          coin == 'SOL' ? 'Solana' : 'TRON',
+          chainName(coin, testnet: status['network'] == 'testnet'),
           coin,
         );
       }

@@ -42,6 +42,16 @@ func TestAccounts(t *testing.T) {
 }
 
 func TestTransfers(t *testing.T) {
+	for name, client := range map[string]Client{"mainnet": Mainnet(), "testnet": Testnet()} {
+		t.Run(name, func(t *testing.T) { testTransfers(t, client) })
+	}
+}
+func testTransfers(t *testing.T, client Client) {
+	expectedMint, expectedToken := mint, tronUSDT
+	if client.testnet {
+		expectedMint, expectedToken = devnetMint, nileUSDT
+	}
+
 	other, _ := bip39.NewMnemonic(bytes.Repeat([]byte{7}, 32))
 	for _, chain := range []string{SOL, TRX} {
 		for _, asset := range []string{chain, USDT} {
@@ -57,10 +67,17 @@ func TestTransfers(t *testing.T) {
 					reply := func(v any) { json.NewEncoder(w).Encode(v) }
 					switch r.URL.Path {
 					case "/wallet/getblock":
+						if p["id_or_num"] == "0" {
+							reply(params{"blockID": "0000000000000000d698d4192c56cb6be724a558448e2684802de4d6cd8690dc"})
+							return
+						}
 						reply(params{"blockID": "0000000000000023" + strings.Repeat("12", 24), "block_header": params{"raw_data": params{"timestamp": time.Now().UnixMilli(), "number": 35}}})
 					case "/wallet/getaccount":
 						reply(params{"balance": 1200000, "address": from})
 					case "/wallet/triggerconstantcontract":
+						if p["contract_address"] != expectedToken {
+							t.Error("wrong token")
+						}
 						reply(params{"result": params{"result": true}, "constant_result": []string{fmt.Sprintf("%064x", 2340000)}})
 					case "/wallet/broadcasthex":
 						wire, _ := hex.DecodeString(p["transaction"].(string))
@@ -84,7 +101,7 @@ func TestTransfers(t *testing.T) {
 							}
 						} else {
 							var tr core.TriggerSmartContract
-							usdt, _ := tronAddress(tronUSDT)
+							usdt, _ := tronAddress(expectedToken)
 							if a.UnmarshalTo(&tr) != nil || !bytes.Equal(tr.ContractAddress, usdt) || len(tr.Data) != 68 || hex.EncodeToString(tr.Data[:4]) != "a9059cbb" || !bytes.Equal(tr.Data[16:36], target[1:]) || binary.BigEndian.Uint64(tr.Data[60:]) != 1230000 || tx.RawData.FeeLimit != energyLimitSun {
 								t.Error("TRC-20 transfer")
 							}
@@ -93,6 +110,8 @@ func TestTransfers(t *testing.T) {
 					case "/":
 						var value any
 						switch p["method"] {
+						case "getGenesisHash":
+							value = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
 						case "getAccountInfo":
 							value = params{"value": nil}
 						case "getBalance":
@@ -116,7 +135,7 @@ func TestTransfers(t *testing.T) {
 									t.Error("SOL transfer")
 								}
 							} else {
-								dst, _, _ := sol.FindAssociatedTokenAddress(sol.MustPublicKeyFromBase58(to), mint)
+								dst, _, _ := sol.FindAssociatedTokenAddress(sol.MustPublicKeyFromBase58(to), expectedMint)
 								if len(ix) != 2 || ix[0].Data[0] != 1 || ix[1].Data[0] != 12 || ix[1].Data[9] != 6 || binary.LittleEndian.Uint64(ix[1].Data[1:9]) != 1230000 || tx.Message.AccountKeys[ix[1].Accounts[2]] != dst {
 									t.Error("SPL transfer")
 								}
@@ -131,7 +150,7 @@ func TestTransfers(t *testing.T) {
 					}
 				}))
 				defer server.Close()
-				client := Client{server.URL, server.URL}
+				client.SOLURL, client.TRXURL = server.URL, server.URL
 				b, err := client.Balances(t.Context(), chain, from)
 				if err != nil || b.Native != "1.2" || (chain == TRX && b.Token != "2.34") {
 					t.Fatal(b, err)
@@ -139,6 +158,11 @@ func TestTransfers(t *testing.T) {
 				review, err := client.Prepare(t.Context(), chain, asset, from, to, "1.23")
 				if err != nil {
 					t.Fatal(err)
+				}
+				wrongNetwork := client
+				wrongNetwork.testnet = !client.testnet
+				if _, err = wrongNetwork.Send(t.Context(), review, example); err == nil {
+					t.Fatal("review accepted on another network")
 				}
 				if _, err = client.Send(t.Context(), review, other); err == nil {
 					t.Fatal("wrong seed")
@@ -152,6 +176,20 @@ func TestTransfers(t *testing.T) {
 					t.Fatal("expired")
 				}
 			})
+		}
+	}
+}
+
+func TestRejectUnexpectedTestCluster(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"result":"other","blockID":"other"}`)
+	}))
+	defer server.Close()
+	c := Testnet()
+	c.SOLURL, c.TRXURL = server.URL, server.URL
+	for _, chain := range []string{SOL, TRX} {
+		if _, err := c.Prepare(t.Context(), chain, chain, "from", "to", "1"); err != invalid {
+			t.Fatalf("unexpected cluster for %s: %v", chain, err)
 		}
 	}
 }

@@ -1448,6 +1448,7 @@ class _SendScreenState extends _AssetTransferState<SendScreen>
           profile: {
             'walletId': d.walletId,
             'chain': d.chain,
+            'network': d.mainnet ? 'mainnet' : 'testnet',
             'usdtEnabled': d.usdtEnabled,
             'name': d.profile,
           },
