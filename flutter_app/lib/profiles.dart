@@ -15,18 +15,21 @@ class _ProfileAssetsState extends State<ProfileAssets> {
   Future<Map<String, dynamic>> loadProfiles() async {
     final info = await widget.backend.call('profiles');
     final asset = widget.initialAsset;
-    if (asset != null &&
+    if ((asset == 'SOL' || asset == 'TRX') &&
         (info['mainnet'] == true || info['network'] == 'testnet')) {
       final profiles = (info['profiles'] as List).cast<Map>();
       final eligible = profiles
           .where(
             (p) =>
-                p['verified'] == true && !(p['assets'] as List).contains(asset),
+                (widget.home == null ||
+                    p['walletId'] == widget.home!.walletId) &&
+                p['verified'] == true &&
+                !(p['assets'] as List).contains(asset),
           )
           .firstOrNull;
       if (eligible != null) {
         walletId = eligible['walletId'] as int;
-        selected.add(asset);
+        selected.add(asset!);
       }
     }
     return info;
@@ -36,6 +39,64 @@ class _ProfileAssetsState extends State<ProfileAssets> {
   int? walletId;
   bool busy = false;
   String? error;
+
+  Widget setupProfile(bool testnet) {
+    final asset = widget.initialAsset;
+    final name = asset == null ? null : chainName(asset, testnet: testnet);
+    void start({required bool restore}) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => WalletSetupScreen(
+            backend: widget.backend,
+            profile: true,
+            restore: restore,
+            requestedProfileAsset: restore ? null : asset,
+          ),
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: asset == null
+                ? const Icon(Icons.account_balance_wallet_outlined, size: 44)
+                : AssetBadge(asset, size: 44),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            name == null ? 'Set up a multi-asset wallet' : 'Enable $name',
+            style: Theme.of(context).textTheme.titleLarge,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Your existing wallets keep their addresses, balances and recovery phrases.',
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Start a separate wallet with Bitcoin, Litecoin or Decred. Back up its new 24-word phrase, then ${name == null ? "choose the assets to add" : "review and enable $name"}.',
+          ),
+          const SizedBox(height: 24),
+          FilledButton(
+            onPressed: () => start(restore: false),
+            child: const Text('Create multi-asset wallet'),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Already have a multi-asset wallet? Restore it with its own 24-word phrase. Keep your standalone wallet phrases separate.',
+          ),
+          TextButton(
+            onPressed: () => start(restore: true),
+            child: const Text('Restore multi-asset wallet'),
+          ),
+        ],
+      ),
+    );
+  }
 
   void finish() {
     final home = widget.home;
@@ -126,7 +187,7 @@ class _ProfileAssetsState extends State<ProfileAssets> {
               final info = state.data!;
               final rows = (info['profiles'] as List).cast<Map>();
               if (rows.isEmpty) {
-                return const Text('Create a multi-asset wallet first.');
+                return setupProfile(info['network'] == 'testnet');
               }
               final id = walletId ?? widget.home?.walletId;
               final profile =
