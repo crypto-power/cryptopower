@@ -255,11 +255,9 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 	if block := wallet.GetBestBlock(); block != nil {
 		height, timestamp = block.Height, block.Timestamp
 	}
-	active, phase := mixerActivity(wallet)
 	return object{
 		"discoveryPasswordRequired": discoveryPasswordRequired(wallet),
-		"mixerActive":               active,
-		"mixerPhase":                phase,
+		"mixerActive":               mixerActive(wallet),
 		"syncHeight":                height, "blockTimestamp": timestamp, "syncStage": report.stage, "syncCurrent": report.current,
 		"syncTarget":           target,
 		"network":              s.manager.NetType(),
@@ -405,8 +403,6 @@ func (s *Service) feature(req request) (any, error) {
 		default:
 			return object{"done": false}, nil
 		}
-	case "bitcoinMixer", "bitcoinMixerSetup", "bitcoinMixerStart", "bitcoinMixerStop":
-		return s.bitcoinMixerCall(req.Method, p)
 	case "walletSettings", "setWalletPreference", "walletStats", "walletLog":
 		return s.walletSettings(req.Method, p)
 	case "applicationLog":

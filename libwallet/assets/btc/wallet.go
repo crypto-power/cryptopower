@@ -55,7 +55,6 @@ type Asset struct {
 	// This fields helps to prevent unnecessary API calls if a new block hasn't
 	// been introduced.
 	fees feeEstimateCache
-	mix  mixSession
 
 	notificationListenersMu sync.RWMutex
 
@@ -263,7 +262,6 @@ func LoadExisting(w *sharedW.Wallet, params *sharedW.InitParams) (sharedW.Asset,
 // SafelyCancelSync shuts down all the upstream processes. If not explicitly
 // deleting a wallet use asset.CancelSync() instead.
 func (asset *Asset) SafelyCancelSync() {
-	asset.StopBitcoinMixer()
 	if asset.IsConnectedToNetwork() {
 		// Chain is either syncing or is synced.
 		asset.CancelSync()

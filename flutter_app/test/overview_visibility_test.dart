@@ -9,8 +9,7 @@ import 'fake_wallet_backend.dart';
 class _OverviewBackend extends FakeWalletBackend {
   bool secondary = false, mixing = false, recovery = false, populated = false;
   int? viewedMixer, seedWallet, verifyWallet;
-  bool busy = false, bitcoin = false;
-  String phase = 'Waiting for a block';
+  bool busy = false;
   int revision = 1;
   int proposalRevision = 0;
 
@@ -42,17 +41,13 @@ class _OverviewBackend extends FakeWalletBackend {
           ...await super.call(method, params),
           'activitySupported': true,
           'name': 'Main',
-          'asset': secondary || bitcoin ? 'BTC' : 'DCR',
-          if (bitcoin) 'bitcoinMixer': true,
-          if (bitcoin && mixing)
-            'mixer': {'phase': phase, 'unmixedBalance': '0.01 BTC'},
+          'asset': secondary ? 'BTC' : 'DCR',
           'locked': true,
           'autoSync': recovery,
         };
       case 'walletActivity':
         return {
           'walletId': id,
-          if (bitcoin) 'mixerPhase': phase,
           'mixerActive': id == (secondary ? 43 : 42) && mixing,
           'revision': revision,
           'autoSync': recovery,
@@ -87,14 +82,6 @@ class _OverviewBackend extends FakeWalletBackend {
                 'timestamp': 1730000000,
               },
           ],
-        };
-      case 'bitcoinMixer':
-        viewedMixer = id as int;
-        return {
-          'configured': true,
-          'active': mixing,
-          'synced': true,
-          'phase': phase,
         };
       case 'mixerStart':
         expect(params['walletId'], 42);
@@ -166,7 +153,7 @@ Future<void> _open(WidgetTester t, _OverviewBackend backend) async {
     {
       'id': 42,
       'name': 'Main',
-      'asset': backend.secondary || backend.bitcoin ? 'BTC' : 'DCR',
+      'asset': backend.secondary ? 'BTC' : 'DCR',
       'opened': true,
       'locked': true,
     },
@@ -176,28 +163,6 @@ Future<void> _open(WidgetTester t, _OverviewBackend backend) async {
 }
 
 void main() {
-  testWidgets('Bitcoin Overview follows the phase and opens its own mixer', (
-    t,
-  ) async {
-    final backend = _OverviewBackend()
-      ..bitcoin = true
-      ..mixing = true;
-    await _open(t, backend);
-    expect(find.text('Waiting for a block'), findsOneWidget);
-    backend.phase = 'Mixing · waiting for peers';
-    await t.pump(const Duration(seconds: 3));
-    await t.pumpAndSettle();
-    expect(find.text(backend.phase), findsOneWidget);
-    await t.tap(find.text('Mixer running'));
-    await t.pumpAndSettle();
-    expect(backend.viewedMixer, 42);
-    expect(find.text('Bitcoin mixer'), findsOneWidget);
-    backend.mixing = false;
-    await t.pageBack();
-    await t.pumpAndSettle();
-    expect(find.text('Mixer running'), findsNothing);
-    await t.pumpWidget(const SizedBox());
-  });
   testWidgets('Exit and system back leave a pending backup unverified', (
     t,
   ) async {
