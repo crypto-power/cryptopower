@@ -7,6 +7,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'fake_wallet_backend.dart';
 
 class _Backend extends FakeWalletBackend {
+  bool testnet = false;
   bool legacy = false;
   @override
   Future<Map<String, dynamic>> call(
@@ -46,6 +47,7 @@ class _Backend extends FakeWalletBackend {
         expectSync(params.containsKey('passphrase'), isFalse);
         return {
           'id': 'test-review',
+          'testnet': testnet,
           'amount': params['amount'],
           'asset': 'USDT',
           'from': params['address'],
@@ -54,7 +56,7 @@ class _Backend extends FakeWalletBackend {
         };
       case 'chainSend':
         expectSync(params['reviewId'], 'test-review');
-        expectSync(params['confirmMainnet'], true);
+        expectSync(params['confirmMainnet'], !testnet);
         expectSync(params['passphrase'], 'fixture-password');
         return {'hash': 'fixture-hash', 'state': 'Submitted'};
       default:
@@ -146,63 +148,74 @@ void main() {
     expect(backend.calls, ['chainAddress', 'chainAddress', 'chainAddress']);
   });
   for (final chain in ['SOL', 'TRX']) {
-    testWidgets('$chain receives and reviews USDT before password approval', (
-      tester,
-    ) async {
-      final backend = _Backend();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: ChainEntry(
-              backend: backend,
-              profile: {'walletId': 9, 'name': 'Test', 'chain': chain},
-              hidden: false,
+    for (final network in ['testnet', 'mainnet']) {
+      testWidgets(
+        '$network $chain receives and reviews USDT before password approval',
+        (tester) async {
+          final backend = _Backend()..testnet = network == 'testnet';
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: ChainEntry(
+                  backend: backend,
+                  profile: {
+                    'walletId': 9,
+                    'name': 'Test',
+                    'chain': chain,
+                    'network': network,
+                  },
+                  hidden: false,
+                ),
+              ),
             ),
-          ),
-        ),
+          );
+          // Progress remains animated while the user reviews the transaction.
+          Future<void> animate() async {
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 500));
+            await tester.pump();
+          }
+
+          Future<void> tap(String title) async {
+            final f = find.text(title).last;
+            await tester.ensureVisible(f);
+            await animate();
+            await tester.tap(f);
+            await animate();
+          }
+
+          Future<void> unlock() async {
+            await tester.enterText(
+              find.byType(TextField).last,
+              'fixture-password',
+            );
+            await tap('Confirm');
+          }
+
+          final token = chain == 'SOL' ? 'USDT (SPL)' : 'USDT (TRC-20)';
+          await tap(chain);
+          expect(find.byType(QrImageView), findsOneWidget);
+          expect(backend.calls, ['chainAddress']);
+          await tap('Refresh balances');
+          await tester.drag(find.byType(ListView).last, const Offset(0, 500));
+          await animate();
+          expect(find.text('24'), findsOneWidget);
+          await tap('Send');
+          await tester.tap(find.byType(DropdownButtonFormField<String>));
+          await animate();
+          await tap(token);
+          await tester.enterText(find.byType(TextField).first, 'recipient');
+          await tester.enterText(find.byType(TextField).last, '1.2');
+          await tap('Review transfer');
+          await tap('Cancel');
+          expect(backend.calls, isNot(contains('chainSend')));
+          await tap('Review transfer');
+          await tap('Confirm');
+          await unlock();
+          expect(backend.calls.last, 'chainSend');
+          expect(find.text('Submitted'), findsOneWidget);
+        },
       );
-      // Progress remains animated while the user reviews the transaction.
-      Future<void> animate() async {
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
-        await tester.pump();
-      }
-
-      Future<void> tap(String title) async {
-        final f = find.text(title).last;
-        await tester.ensureVisible(f);
-        await animate();
-        await tester.tap(f);
-        await animate();
-      }
-
-      Future<void> unlock() async {
-        await tester.enterText(find.byType(TextField).last, 'fixture-password');
-        await tap('Confirm');
-      }
-
-      final token = chain == 'SOL' ? 'USDT (SPL)' : 'USDT (TRC-20)';
-      await tap(chain);
-      expect(find.byType(QrImageView), findsOneWidget);
-      expect(backend.calls, ['chainAddress']);
-      await tap('Refresh balances');
-      await tester.drag(find.byType(ListView).last, const Offset(0, 500));
-      await animate();
-      expect(find.text('24'), findsOneWidget);
-      await tap('Send');
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
-      await animate();
-      await tap(token);
-      await tester.enterText(find.byType(TextField).first, 'recipient');
-      await tester.enterText(find.byType(TextField).last, '1.2');
-      await tap('Review transfer');
-      await tap('Cancel');
-      expect(backend.calls, isNot(contains('chainSend')));
-      await tap('Review transfer');
-      await tap('Confirm');
-      await unlock();
-      expect(backend.calls.last, 'chainSend');
-      expect(find.text('Submitted'), findsOneWidget);
-    });
+    }
   }
 }

@@ -6,9 +6,14 @@ import (
 )
 
 func TestProfileChains(t *testing.T) {
+	for _, network := range []string{"mainnet", "testnet"} {
+		t.Run(network, func(t *testing.T) { testProfileChains(t, network) })
+	}
+}
+func testProfileChains(t *testing.T, network string) {
 	root := t.TempDir()
 	open := func(dir string) *Service {
-		s, err := NewService(dir, "mainnet")
+		s, err := NewService(dir, network)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,14 +40,16 @@ func TestProfileChains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := object{"walletId": id, "assets": []string{"SOL", "TRX"}, "passphrase": pass, "confirmMainnet": true}
+	p := object{"walletId": id, "assets": []string{"SOL", "TRX"}, "passphrase": pass, "confirmMainnet": network == "mainnet"}
 	call("addProfileAssets", p, true)
 	if ok, err := w.VerifySeedForWallet(words, pass); !ok || err != nil {
 		t.Fatal("verification")
 	}
-	p["confirmMainnet"] = false
-	call("addProfileAssets", p, true)
-	p["confirmMainnet"] = true
+	if network == "mainnet" {
+		p["confirmMainnet"] = false
+		call("addProfileAssets", p, true)
+	}
+	p["confirmMainnet"] = network == "mainnet"
 	call("addProfileAssets", p, false)
 	call("addProfileAssets", p, true)
 	saved := map[string]string{}
@@ -54,6 +61,9 @@ func TestProfileChains(t *testing.T) {
 		}
 		for _, v := range rows {
 			row := v.(object)
+			if row["network"] != network {
+				t.Fatal("wrong network")
+			}
 			chain := row["chain"].(string)
 			req := object{"chain": chain, "walletId": row["walletId"], "passphrase": "wrong"}
 			cached := call("chainAddress", object{"chain": chain, "walletId": row["walletId"]}, false)["address"]
@@ -88,6 +98,6 @@ func TestProfileChains(t *testing.T) {
 	s.Close()
 	s = open(t.TempDir())
 	pass = "different-spending-password"
-	call("restoreProfile", object{"name": "restored", "seed": words, "passphrase": pass, "confirmMainnet": true}, false)
+	call("restoreProfile", object{"name": "restored", "seed": words, "passphrase": pass, "confirmMainnet": network == "mainnet"}, false)
 	check()
 }

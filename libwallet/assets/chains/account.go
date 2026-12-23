@@ -1,4 +1,4 @@
-// Package chains implements profile-backed Solana and TRON mainnet transfers.
+// Package chains implements profile-backed Solana and TRON transfers.
 package chains
 
 import (
@@ -95,10 +95,42 @@ func Address(words, chain string) (string, error) {
 	return address, err
 }
 
-type Client struct{ SOLURL, TRXURL string }
+type Client struct {
+	SOLURL, TRXURL string
+	testnet        bool
+}
+
+func Testnet() Client {
+	return Client{SOLURL: "https://api.devnet.solana.com", TRXURL: "https://nile.trongrid.io", testnet: true}
+}
+
+// A test transfer must use a block reference from the intended cluster.
+func (c Client) verifyTestNetwork(ctx context.Context, chain string) error {
+	if !c.testnet {
+		return nil
+	}
+	if chain == SOL {
+		var hash string
+		if err := c.rpc(ctx, "getGenesisHash", []any{}, &hash); err != nil {
+			return err
+		}
+		if hash != "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG" {
+			return invalid
+		}
+	} else {
+		var block struct{ BlockID string }
+		if err := c.tronRead(ctx, "/wallet/getblock", params{"id_or_num": "0", "detail": false}, &block); err != nil {
+			return err
+		}
+		if block.BlockID != "0000000000000000d698d4192c56cb6be724a558448e2684802de4d6cd8690dc" {
+			return invalid
+		}
+	}
+	return nil
+}
 
 func Mainnet() Client {
-	return Client{"https://api.mainnet-beta.solana.com", "https://api.trongrid.io"}
+	return Client{SOLURL: "https://api.mainnet-beta.solana.com", TRXURL: "https://api.trongrid.io"}
 }
 
 type params = map[string]any
@@ -181,6 +213,7 @@ func units(amount, asset string) (uint64, error) {
 }
 
 type Review struct {
+	Testnet bool   `json:"testnet"`
 	ID      string `json:"id"`
 	Chain   string `json:"chain"`
 	Asset   string `json:"asset"`
@@ -200,7 +233,10 @@ func (c Client) Prepare(ctx context.Context, chain, asset, from, to, amount stri
 	if err != nil {
 		return nil, err
 	}
-	r := &Review{ID: rand.Text(), Chain: chain, Asset: asset, Amount: format(n, asset), From: from, To: to, expires: time.Now().Add(45 * time.Second)}
+	if err := c.verifyTestNetwork(ctx, chain); err != nil {
+		return nil, err
+	}
+	r := &Review{Testnet: c.testnet, ID: rand.Text(), Chain: chain, Asset: asset, Amount: format(n, asset), From: from, To: to, expires: time.Now().Add(45 * time.Second)}
 	if chain == SOL {
 		err = c.solPrepare(ctx, r, n)
 	} else {
@@ -218,7 +254,7 @@ type Submission struct {
 }
 
 func (c Client) Send(ctx context.Context, r *Review, words string) (Submission, error) {
-	if r == nil || len(r.payload) == 0 || time.Now().After(r.expires) {
+	if r == nil || r.Testnet != c.testnet || len(r.payload) == 0 || time.Now().After(r.expires) {
 		return Submission{}, errors.New("transfer expired. Review again")
 	}
 	address, key, err := derive(words, r.Chain)

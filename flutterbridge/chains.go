@@ -39,8 +39,19 @@ func (s *Service) publicAddress(key string) string {
 	return address
 }
 
+func (s *Service) chainClient() (chains.Client, bool) {
+	switch s.manager.NetType() {
+	case utils.Mainnet:
+		return chains.Mainnet(), true
+	case utils.Testnet:
+		return chains.Testnet(), true
+	default:
+		return chains.Client{}, false
+	}
+}
+
 func (s *Service) profileChains(id string) []string {
-	if s.manager.NetType() != utils.Mainnet || !profileID.MatchString(id) {
+	if _, ok := s.chainClient(); !ok || !profileID.MatchString(id) {
 		return nil
 	}
 	var enabled []string
@@ -65,7 +76,8 @@ func (s *Service) chainCall(req request) (any, error) {
 		Chain, Address, Passphrase, Asset, Amount, Recipient, ReviewID string
 		ConfirmMainnet                                                 bool
 	}
-	if json.Unmarshal(req.Params, &p) != nil || s.manager.NetType() != utils.Mainnet || (p.Chain != chains.SOL && p.Chain != chains.TRX) {
+	client, ok := s.chainClient()
+	if json.Unmarshal(req.Params, &p) != nil || !ok || (p.Chain != chains.SOL && p.Chain != chains.TRX) {
 		return nil, errors.New("invalid network")
 	}
 	w, err := s.getLoadedWallet(p.WalletID)
@@ -118,7 +130,7 @@ func (s *Service) chainCall(req request) (any, error) {
 			return nil, errors.New("unlock this network again")
 		}
 	}
-	client := chains.Mainnet()
+
 	// Lock out competing wallet changes until the worker completes.
 	return s.launch("", func(parent context.Context) (any, error) {
 		ctx, cancel := context.WithTimeout(parent, 25*time.Second)
@@ -148,8 +160,8 @@ func (s *Service) chainCall(req request) (any, error) {
 		case "chainSend":
 			review := s.chainReview
 			s.chainReview = nil
-			if !p.ConfirmMainnet || review == nil || review.profile != id || review.transfer.ID != p.ReviewID || review.transfer.Chain != p.Chain {
-				return nil, errors.New("review and confirm this mainnet transfer again")
+			if p.ConfirmMainnet != (s.manager.NetType() == utils.Mainnet) || review == nil || review.profile != id || review.transfer.ID != p.ReviewID || review.transfer.Chain != p.Chain {
+				return nil, errors.New("review and confirm this transfer again")
 			}
 			words, err := w.DecryptSeed(p.Passphrase)
 			if err != nil {

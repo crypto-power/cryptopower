@@ -359,10 +359,10 @@ SegWit accounts and cannot spend these experimental outputs. Public networks
 and watch-only wallets have no mixer. Rebuild the regular bridge before
 returning to a normal wallet.
 
-## Solana and TRON in mainnet profiles
+## Solana and TRON profiles
 
 After verification, choose **Add assets to a profile** and enable **Solana**
-or **TRON**. Mainnet profile restore enables both. In **Wallets**, open
+or **TRON**. Both mainnet and testnet profile restores enable these networks. In **Wallets**, open
 the network to see its receive QR code, refresh balances or send. Use the
 password of the profile's first listed native member. The app stores only
 the enabled networks and derives these accounts from that member. Keep at
@@ -374,21 +374,25 @@ its offline backup.
 | Solana | `m/44'/501'/0'/0'` | SOL and USDT (SPL) |
 | TRON | `m/44'/195'/0'/0/0` | TRX and USDT (TRC-20) |
 
-Both use the [Tether registry](https://tether.to/en/supported-protocols/).
+Testnet uses [Solana Devnet](https://faucet.solana.com/) and [TRON Nile](https://nileex.io/join/getJoinPage).
+Use a separate test phrase. Both test tokens use six decimals and have no monetary value.
+
+- [Tidepool test USDT](https://www.usetidepool.tech/docs/guides/faucet) uses SPL mint `H9ERDhrU8KDeXkMna2Lw6hYJT3LSyhvypiktDc6zmoeJ`. Request a Solana chain drip to the public wallet address.
+- The Nile faucet provides TRX and TRC-20 test USDT at `TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf`.
+
+Mainnet tokens use the [Tether registry](https://tether.to/en/supported-protocols/).
 Solana uses the associated USDT account. Enter the recipient's wallet
 address. If the associated account is missing, the sender pays its rent.
 TRON USDT transfers allow up to 40 TRX for energy plus bandwidth fees.
 An inactive TRON address may need a TRX transfer for activation.
 
-Balance refresh and review use the public Solana mainnet RPC or TronGrid.
+Balance refresh and review use the selected Solana RPC or TronGrid.
 Privacy mode disables network calls. Review expires after 45 seconds.
 Signing is local. Save the returned transaction ID and verify settlement
-in a block explorer before retrying an uncertain submission. There is no
-local history or automatic confirmation tracking for these networks yet.
+in a block explorer before retrying an uncertain submission. Refresh history to update cached transactions.
 
 Run `go test ./libwallet/assets/chains ./flutterbridge` for offline transfer
-fixtures and profile tests. Set `CP_CHAIN_READS=1` to include read-only
-requests with public test fixtures.
+fixtures and profile tests. Set `CP_CHAIN_READS=testnet` for read-only Devnet and Nile probes or `CP_CHAIN_READS=1` for mainnet probes with public fixtures.
 
 ## Ethereum, BNB Smart Chain and other EVM wallets
 
