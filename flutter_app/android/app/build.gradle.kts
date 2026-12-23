@@ -6,8 +6,11 @@ plugins {
 }
 
 dependencies {
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation(files("generated/cryptopower.aar"))
 }
 
@@ -26,6 +29,7 @@ android {
     }
 
     defaultConfig {
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         applicationId = "com.dreacotdigital.cryptopower.mainnet"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.

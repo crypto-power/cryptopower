@@ -1,12 +1,121 @@
 import 'fake_wallet_backend.dart';
 import 'package:cryptopower_flutter/backend/wallet_backend.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
+import 'package:cryptopower_flutter/gio_settings.dart' show AppSettings;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:cryptopower_flutter/main.dart';
 import 'package:cryptopower_flutter/wallet_screens.dart';
 
 void main() {
+  testWidgets('General settings persists the iOS background sync switch', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    const channel = MethodChannel(
+      'com.dreacotdigital.cryptopower_flutter/wallet',
+    );
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var enabled = true;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'backgroundSyncEnabled') return null;
+      if (call.arguments is bool) enabled = call.arguments as bool;
+      return enabled;
+    });
+    try {
+      final tile = find.byKey(const ValueKey('background-sync'));
+      Future<void> open() async {
+        await tester.pumpWidget(
+          MaterialApp(home: AppSettings(backend: FakeWalletBackend())),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      final toggle = find.descendant(of: tile, matching: find.byType(Switch));
+      expect(tester.widget<Switch>(toggle).value, isTrue);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(enabled, isFalse);
+      await tester.pumpWidget(const SizedBox());
+      await open();
+      expect(tester.widget<Switch>(toggle).value, isFalse);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(enabled, isTrue);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+  });
+
+  testWidgets(
+    'BTC scan at header tip shows wallet height and remaining blocks',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: WalletSyncProgress({
+              'syncStage': 'recovery',
+              'syncCurrent': 2862000,
+              'syncHeight': 5418446,
+              'syncTarget': 5418446,
+              'syncProgressUnits': 52819,
+              'rescanning': true,
+            }, asset: 'BTC'),
+          ),
+        ),
+      );
+      expect(find.text('Step 2/2'), findsOneWidget);
+      expect(find.text('52%'), findsOneWidget);
+      expect(find.text('2862000 of 5418446'), findsOneWidget);
+      expect(find.text('2556446'), findsOneWidget);
+      expect(find.text('Checking wallet'), findsNothing);
+    },
+  );
+
+  testWidgets('sync status never requires a second tap', (tester) async {
+    Future<void> show(String? status) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WalletSyncProgress({
+            'syncHeight': 5418444,
+            'syncTarget': 5418444,
+            'syncStage': 'headers',
+            'walletId': 8,
+            'backgroundSync': status,
+          }, asset: 'BTC'),
+        ),
+      ),
+    );
+    await show('pending');
+    expect(find.text('0%'), findsNothing);
+    expect(find.text('Checking wallet'), findsOneWidget);
+    expect(
+      find.text('Waiting for iOS to start background sync'),
+      findsOneWidget,
+    );
+    expect(find.text('Continue in background'), findsNothing);
+    await show('active');
+    expect(find.text('Background sync active'), findsOneWidget);
+    expect(find.text('Continue in background'), findsNothing);
+    await show('failed');
+    expect(
+      find.textContaining('Couldn’t start background sync'),
+      findsOneWidget,
+    );
+    for (final status in [null, 'limited']) {
+      await show(status);
+      expect(
+        find.textContaining('background', findRichText: true),
+        findsNothing,
+      );
+      expect(find.textContaining('Background'), findsNothing);
+    }
+  });
+
   testWidgets('wallet sync text and progress bar share the same session', (
     tester,
   ) async {
@@ -182,6 +291,7 @@ void main() {
     expect(find.text('TEST DCR'), findsOneWidget);
     expect(find.byKey(const ValueKey('wallet-total-balance')), findsOneWidget);
     expect(backend.calls, [
+      'status',
       'createWallet',
       'getSeed',
       'verifySeed',
@@ -189,6 +299,7 @@ void main() {
       'transactions',
       'transactions',
       'exchangeHistory',
+      'status',
     ]);
   });
 
@@ -258,6 +369,7 @@ void main() {
       'transactions',
       'transactions',
       'exchangeHistory',
+      'status',
     ]);
     expect(find.text('RESTORED DCR'), findsOneWidget);
     expect(find.text('DECRED'), findsOneWidget);
@@ -292,6 +404,7 @@ void main() {
       'transactions',
       'transactions',
       'exchangeHistory',
+      'status',
     ]);
     expect(find.text('READ-ONLY DCR'), findsOneWidget);
     expect(find.textContaining('Watch-only'), findsOneWidget);

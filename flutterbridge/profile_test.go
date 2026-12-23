@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crypto-power/cryptopower/libwallet/assets/evm"
 	"github.com/crypto-power/cryptopower/libwallet/assets/ltc"
 )
 
@@ -164,6 +165,34 @@ func TestProfileIsolation(t *testing.T) {
 			t.Fatal("EVM accounts not isolated")
 		}
 		prev = addr
+		if name == "alpha" {
+			for _, token := range evm.Networks("mainnet")[0].Tokens {
+				if token.Symbol == "USDC" {
+					s.evmBalances.Store(profile+"/1/"+token.Contract, "20")
+				}
+			}
+			s.evmBalances.Store(profile+"/1/ETH", "0")
+			s.evmBalances.Store(profile+"/8453/ETH", "0.125")
+			s.evmBalances.Store(profile+"/1/fake", "9000")
+			before := s.networkBalances()
+			if before["USDC"][0] != "20" || before["ETH"][0] != "0" {
+				t.Fatal("incorrect token or native dashboard balance")
+			}
+			delete(p, "assets")
+			p["evmAssets"] = []string{"8453"}
+			run("addProfileAssets", p, false)
+			after := s.networkBalances()
+			if len(after["USDC"]) != 0 || len(after["ETH"]) != 1 || after["ETH"][0] != "0.125" {
+				t.Fatal("hidden holdings counted")
+			}
+			scoped := run("evmWallets", object{"profileId": profile}, false)
+			nets := scoped["networks"].([]any)
+			if len(nets) != 1 || nets[0].(map[string]any)["chainId"] != float64(8453) || run("evmStatus", object{"profileId": profile}, false)["address"] != addr {
+				t.Fatal("profile selection or address changed")
+			}
+		} else if len(status["networks"].([]any)) < 2 {
+			t.Fatal("profile selection leaked")
+		}
 		if run("evmGetSeed", object{"profileId": profile, "passphrase": pass}, false)["value"] != phrase {
 			t.Fatal("wrong vault")
 		}

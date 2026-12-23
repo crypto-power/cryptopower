@@ -457,8 +457,9 @@ func (asset *Asset) constructTransaction() (*txauthor.AuthoredTx, error) {
 				return nil, fmt.Errorf("make tx output error: %v", err)
 			}
 
-			// confirm that the txout will not be rejected on hitting the mempool.
-			if err = txrules.CheckOutput(output, setFeeRate); err != nil {
+			// Dust uses the relay threshold. A high miner fee rate must
+			// not invalidate a standard fixed processing output.
+			if err = txrules.CheckOutput(output, txrules.DefaultRelayFeePerKb); err != nil {
 				return nil, fmt.Errorf("main txOut validation failed %v", err)
 			}
 			outputs = append(outputs, output)
@@ -502,7 +503,7 @@ func (asset *Asset) constructTransaction() (*txauthor.AuthoredTx, error) {
 	}
 
 	// Confirm that the change output is valid too.
-	if err = txrules.CheckOutput(unsignedTx.Tx.TxOut[unsignedTx.ChangeIndex], setFeeRate); err != nil {
+	if err = txrules.CheckOutput(unsignedTx.Tx.TxOut[unsignedTx.ChangeIndex], txrules.DefaultRelayFeePerKb); err != nil {
 		return nil, fmt.Errorf("change txOut validation failed %v", err)
 	}
 

@@ -378,7 +378,9 @@ void main() {
       }
 
       await tap('Wallets');
-      await tap('Main');
+      expect(find.byTooltip('Add DCR wallet'), findsOneWidget);
+      expect(find.text('Main'), findsNothing);
+      await tap('Decred');
       await tap('StakeShuffle');
       expect(find.text('Mixed transactions'), findsOneWidget);
       await tap('Start mixer');

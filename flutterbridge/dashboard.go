@@ -1,7 +1,11 @@
 package flutterbridge
 
 import (
+	"strconv"
+
 	"github.com/crypto-power/cryptopower/libwallet"
+	"github.com/crypto-power/cryptopower/libwallet/assets/chains"
+	"github.com/crypto-power/cryptopower/libwallet/assets/evm"
 	"github.com/crypto-power/cryptopower/libwallet/utils"
 	"github.com/crypto-power/cryptopower/ui/values"
 )
@@ -21,6 +25,8 @@ func (s *Service) dashboard() object {
 	}
 	quotes := object{}
 	out := object{"wallets": wallets, "quotes": quotes}
+	out["testnet"] = m.NetType() == utils.Testnet
+	out["networkBalances"] = s.networkBalances()
 	out["marketEnabled"] = m.ExchangeRateFetchingEnabled()
 	out["marketRefreshing"] = m.RateSource.Refreshing()
 	out["privacy"] = m.IsPrivacyModeOn()
@@ -84,4 +90,56 @@ func proposalRow(p libwallet.Proposal) object {
 		"yes": p.YesVotes, "no": p.NoVotes, "pass": p.PassPercentage, "comments": p.NumComments,
 		"quorum": p.QuorumPercentage, "eligible": p.EligibleTickets,
 	}
+}
+
+// Value only catalog contracts. Never infer a holding from transfer history
+// or give a user-imported token a market quote based on its ticker.
+func (s *Service) networkBalances() map[string][]string {
+	amounts := map[string][]string{}
+	add := func(symbol, amount string) { amounts[symbol] = append(amounts[symbol], amount) }
+	seen := map[string]bool{}
+	for _, w := range s.manager.AllWallets() {
+		id := w.WalletProfile().ID
+		if id == "" || seen[id] || !w.IsWalletBackedUp() {
+			continue
+		}
+		seen[id] = true
+		for _, coin := range s.profileChains(id) {
+			raw, _ := s.chainBalances.Load("profile/" + id + "/" + coin)
+			b, _ := raw.(chains.Balance)
+			add(coin, b.Native)
+			if s.usdtEnabled(id, coin) {
+				add("USDT", b.Token)
+			}
+		}
+	}
+	catalog := evm.Networks(string(s.manager.NetType()))
+	if len(catalog) == 0 {
+		return amounts
+	}
+	vaults, err := s.profileVaults()
+	if err != nil {
+		vaults = nil
+	}
+	for _, v := range append(vaults, profileVault{}) {
+		if v.unreadable {
+			continue
+		}
+		if _, verified, err := s.vault(v.id).Account(); err != nil || !verified {
+			continue
+		}
+		for _, net := range selectedNetworks(catalog, s.evmSelection(v.id)) {
+			prefix := v.id + "/" + strconv.FormatInt(net.ID, 10) + "/"
+			read := func(symbol, key string) {
+				raw, _ := s.evmBalances.Load(prefix + key)
+				amount, _ := raw.(string)
+				add(symbol, amount)
+			}
+			read(net.Symbol, net.Symbol)
+			for _, token := range net.Tokens {
+				read(token.Symbol, token.Contract)
+			}
+		}
+	}
+	return amounts
 }

@@ -16,6 +16,8 @@ import (
 	"github.com/btcsuite/btcd/integration/rpctest"
 	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
+	"github.com/btcsuite/btcwallet/walletdb"
+	"github.com/crypto-power/cryptopower/libwallet/assets/btc"
 	w "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
 )
 
@@ -153,5 +155,41 @@ func TestFundedBitcoinSimnet(t *testing.T) {
 	if review["estimatedSizeUnit"] != "vB" || review["estimatedSize"].(float64)*3 != float64(fee) {
 		t.Fatal("fee rate does not match reviewed virtual size")
 	}
+	// Derive an owned address without notifying the current filter. This
+	// models a deposit missed while the chain tip keeps advancing.
+	wallet := s.manager.WalletWithID(id).(*btc.Asset).Internal().BTC
+	scope, err := wallet.Manager.FetchScopedKeyManager(btc.GetScope())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missed btcutil.Address
+	err = walletdb.Update(wallet.Database(), func(tx walletdb.ReadWriteTx) error {
+		addrs, err := scope.NextExternalAddresses(tx.ReadWriteBucket([]byte("waddrmgr")), 0, 1)
+		if err != nil {
+			return err
+		}
+		missed = addrs[0].Address()
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missedScript, err := txscript.PayToAddrScript(missed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := wallet.Manager.SyncedTo().Height
+	if _, err = node.SendOutputs([]*wire.TxOut{wire.NewTxOut(227752, missedScript)}, 10); err != nil {
+		t.Fatal(err)
+	}
+	mine(7)
+	wait("missed block processed", func() bool { return wallet.Manager.SyncedTo().Height >= before+7 })
+	if request("walletOverview", account)["total"] != fmt.Sprintf("0.%08d BTC", funding-paid-fee) {
+		t.Fatal("deposit was not missed")
+	}
+	call(t, s, "scan", "startRescan", fmt.Sprintf(`{"walletId":%d}`, id))
+	wait("recovered deposit", func() bool {
+		return request("walletActivity", account)["rescanning"] == false && request("walletOverview", account)["total"] == fmt.Sprintf("0.%08d BTC", funding-paid-fee+227752)
+	})
 	t.Logf("local node confirmed %d sat payment with %d sat fee", paid, fee)
 }

@@ -90,6 +90,14 @@ func (n Network) Activity(ctx context.Context, addr common.Address, cursor *Curs
 	if err := n.check(ctx); err != nil {
 		return HistoryPage{}, err
 	}
+	page, err := n.activityPage(ctx, addr, cursor)
+	if err == nil && cursor == nil && len(n.Tokens) > 0 {
+		n.addDeposits(ctx, addr, &page)
+	}
+	return page, err
+}
+
+func (n Network) activityPage(ctx context.Context, addr common.Address, cursor *Cursor) (HistoryPage, error) {
 	if n.Explorer != "" && (cursor == nil || cursor.Before == nil) {
 		page, err := n.indexed(ctx, addr, cursor)
 		// Never discard an indexer's pagination cursor on an older-page error.

@@ -28,12 +28,15 @@ class GioShell extends StatefulWidget {
     required this.settings,
     required this.actions,
     this.total,
+    this.testnet = false,
+    this.partial = false,
     this.visibility,
   });
   final Section section;
   final ValueChanged<Section> select;
   final Widget body, actions;
   final String? total;
+  final bool testnet, partial;
   final Widget? visibility;
   final VoidCallback settings;
 
@@ -161,59 +164,70 @@ class _GioShellState extends State<GioShell> {
 
     final header = mobile && total != null
         ? Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 16, 10),
+            padding: const EdgeInsets.fromLTRB(20, 6, 16, 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    const Text(
-                      'Total USD Value',
-                      style: TextStyle(fontSize: 14),
-                    ),
-                    const SizedBox(width: 6),
-                    IconButton(
-                      tooltip: 'About Total USD Value',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 26,
-                        height: 26,
-                      ),
-                      style: IconButton.styleFrom(
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      icon: Icon(
-                        Icons.info,
-                        size: 16,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                      onPressed: () => showDialog<void>(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          scrollable: true,
-                          title: const Text(
-                            'Total USD Value',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 20,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          const Flexible(
+                            child: Text(
+                              'Total USD Value',
+                              style: TextStyle(fontSize: 14),
                             ),
                           ),
-                          content: const Text(
-                            'Total value is the valuation of all the wallets you have at the USD market price.\n\n'
-                            'Your total balance may not be up to date due to some wallets not being fully synced. To obtain a more accurate balance, please proceed to the specific wallet page.\n\n'
-                            'You can enable/disable rate fetching from the app settings.',
-                          ),
-                          actionsAlignment: MainAxisAlignment.center,
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx),
-                              child: const Text('OK'),
+                          const SizedBox(width: 6),
+                          IconButton(
+                            tooltip: 'About Total USD Value',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(
+                              width: 26,
+                              height: 26,
                             ),
-                          ],
-                        ),
+                            style: IconButton.styleFrom(
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            icon: Icon(
+                              Icons.info,
+                              size: 16,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
+                            ),
+                            onPressed: () => showDialog<void>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                scrollable: true,
+                                title: const Text(
+                                  'Total USD Value',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 20,
+                                  ),
+                                ),
+                                content: Text(
+                                  '${widget.testnet ? "Testnet balances are simulated and have no cash value.\n\n" : ""}'
+                                  'The USD valuation of all the wallets includes enabled coins and supported tokens.\n\n'
+                                  '${widget.partial ? "This total excludes balances that are still unavailable.\n\n" : ""}'
+                                  'For the latest balances, open Wallets and tap Refresh EVM balances and history, or refresh an individual wallet.\n\n'
+                                  'You can enable/disable rate fetching from the app settings.',
+                                ),
+                                actionsAlignment: MainAxisAlignment.center,
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx),
+                                    child: const Text('OK'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const Spacer(),
                     IconButton(
                       tooltip: 'Settings',
                       padding: EdgeInsets.zero,
@@ -230,7 +244,7 @@ class _GioShellState extends State<GioShell> {
                   ],
                 ),
                 SizedBox(
-                  height: 37,
+                  height: 36,
                   child: Row(
                     children: [
                       Flexible(

@@ -1075,10 +1075,7 @@ class _MessageState extends State<MessagePage> {
     final tool = widget.tool;
     final params = <String, dynamic>{'walletId': widget.walletId, ...fields};
     if (tool == MessageTool.sign) {
-      final password = await showDialog<String>(
-        context: context,
-        builder: (_) => const BackupPassword(title: 'Confirm to sign'),
-      );
+      final password = await spendingPrompt(context, 'Confirm to sign');
       if (!mounted || password == null) return;
       params['passphrase'] = password;
     }

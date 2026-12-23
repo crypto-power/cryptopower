@@ -19,27 +19,30 @@ import (
 )
 
 type Service struct {
-	evmReview        *evm.Review
-	evmBalances      sync.Map
-	evmDiscovery     sync.Map
-	logs             *diagnosticLogs
-	rateRevision     atomic.Uint64
-	proposalRevision atomic.Uint64
-	dexReview        *dexReview
-	dexCancel        func()
-	dexStream        *dexBookStream
-	alerts           transactionAlerts
-	mu               sync.Mutex
-	manager          *libwallet.AssetsManager
-	closed           bool
-	startupLocked    bool
-	activity         map[int]*activity
-	job              *operation
-	operations       map[uint64]*operation
-	publicFeed       atomic.Pointer[[]object]
-	sequence         uint64
-	draft            *sendDraft
-	quote            *quote
+	chainReview                   *chainReview
+	chainAddresses, chainBalances sync.Map
+	evmReview                     *evm.Review
+	evmBalances                   sync.Map
+	evmDiscovery                  sync.Map
+	logs                          *diagnosticLogs
+	balanceRevision               atomic.Uint64
+	rateRevision                  atomic.Uint64
+	proposalRevision              atomic.Uint64
+	dexReview                     *dexReview
+	dexCancel                     func()
+	dexStream                     *dexBookStream
+	alerts                        transactionAlerts
+	mu                            sync.Mutex
+	manager                       *libwallet.AssetsManager
+	closed                        bool
+	startupLocked                 bool
+	activity                      map[int]*activity
+	job                           *operation
+	operations                    map[uint64]*operation
+	publicFeed                    atomic.Pointer[[]object]
+	sequence                      uint64
+	draft                         *sendDraft
+	quote                         *quote
 }
 
 type request struct {
@@ -295,7 +298,7 @@ func (s *Service) Call(payload string) string {
 	switch req.Method {
 	case "status":
 		result, err = s.status()
-	case "evmWallets", "evmStatus", "evmCreate", "evmRestore", "evmGetSeed", "evmVerifySeed", "evmBalance", "evmSpeedUp", "evmReview", "evmSend", "evmReceipt", "evmHistory", "evmInspectToken", "evmImportToken", "evmRemoveToken":
+	case "evmRefreshAssets", "evmWallets", "evmStatus", "evmCreate", "evmRestore", "evmGetSeed", "evmVerifySeed", "evmBalance", "evmSpeedUp", "evmReview", "evmSend", "evmReceipt", "evmHistory", "evmInspectToken", "evmImportToken", "evmRemoveToken":
 		result, err = s.evmCall(req)
 	case "recordLaunch":
 		// Store this independently of wallet creation. A user may dismiss the
@@ -351,6 +354,8 @@ func (s *Service) Call(payload string) string {
 			s.startupLocked = false
 			result, err = s.status()
 		}
+	case "chainAddress", "chainBalance", "chainHistory", "chainLocal", "chainReview", "chainSend":
+		result, err = s.chainCall(req)
 	case "profiles":
 		result, err = s.profiles()
 	case "createProfile", "restoreProfile", "addProfileAssets":
@@ -878,7 +883,16 @@ func (s *Service) status() (map[string]any, error) {
 	}
 	wallets := s.manager.AllWallets()
 	infos := make([]walletInfo, 0, len(wallets))
+	var networks []object
+	seen := map[string]bool{}
 	for _, w := range wallets {
+		if p := w.WalletProfile(); p.ID != "" && !seen[p.ID] && w.IsWalletBackedUp() {
+			seen[p.ID] = true
+			for _, chain := range s.profileChains(p.ID) {
+				balances, _ := s.chainBalances.Load("profile/" + p.ID + "/" + chain)
+				networks = append(networks, object{"walletId": w.GetWalletID(), "name": p.Name, "chain": chain, "usdtEnabled": s.usdtEnabled(p.ID, chain), "balances": balances})
+			}
+		}
 		infos = append(infos, walletInfo{
 			ID:        w.GetWalletID(),
 			Name:      w.GetWalletName(),
@@ -891,8 +905,9 @@ func (s *Service) status() (map[string]any, error) {
 	return map[string]any{
 		"network":            string(s.manager.NetType()),
 		"startupSecuritySet": s.manager.IsStartupSecuritySet(), "startupLocked": false, "settings": s.settings(),
-		"wallets":      infos,
-		"evmAvailable": len(evm.Networks(string(s.manager.NetType()))) > 0,
+		"wallets":         infos,
+		"profileNetworks": networks,
+		"evmAvailable":    len(evm.Networks(string(s.manager.NetType()))) > 0,
 	}, nil
 }
 

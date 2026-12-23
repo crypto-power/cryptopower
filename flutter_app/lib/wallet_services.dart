@@ -4,6 +4,9 @@ import 'backend/operations.dart';
 import 'backend/wallet_backend.dart';
 import 'gio_settings.dart';
 import 'seed_backup.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+part 'governance_panel.dart';
 
 typedef Params = Map<String, dynamic>;
 
@@ -36,10 +39,12 @@ Future<String?> passwordFor(
   BuildContext context,
   String title, {
   String label = 'Spending password',
-}) => showDialog<String>(
-  context: context,
-  builder: (_) => BackupPassword(title: title, label: label),
-);
+}) => label == 'Spending password'
+    ? spendingPrompt(context, title)
+    : showDialog<String>(
+        context: context,
+        builder: (_) => BackupPassword(title: title, label: label),
+      );
 
 class DecredServicePage extends StatefulWidget {
   const DecredServicePage(
@@ -49,6 +54,8 @@ class DecredServicePage extends StatefulWidget {
     super.key,
     this.history,
     this.governanceTab,
+    this.wallets = const [],
+    this.onWalletChanged,
     this.initialProposal,
   });
   final WalletBackend backend;
@@ -56,12 +63,15 @@ class DecredServicePage extends StatefulWidget {
   final String feature;
   final Widget? history;
   final int? governanceTab;
+  final List<Params> wallets;
+  final ValueChanged<int>? onWalletChanged;
   final Params? initialProposal;
   @override
   State<DecredServicePage> createState() => _DecredServiceState();
 }
 
 class _DecredServiceState extends State<DecredServicePage> {
+  DateTime? lastSync;
   List accounts = [];
   Map data = {};
   int? account, other;
@@ -167,6 +177,7 @@ class _DecredServiceState extends State<DecredServicePage> {
       }
       final result = await widget.backend.perform(method, {...base, ...params});
       if (!mounted) return;
+      if (method == 'governanceSync') lastSync = DateTime.now();
       message = result['hashes'] != null
           ? 'Purchased tickets\n${(result["hashes"] as List).join("\n")}'
           : review != null
@@ -670,97 +681,94 @@ class _DecredServiceState extends State<DecredServicePage> {
       (p) => p['name'].toString().toLowerCase().contains(filter.toLowerCase()),
     );
     return [
-      if (widget.governanceTab != 2)
-        FilledButton(
-          onPressed: () => execute('governanceSync', {}),
-          child: Text(
-            data['browseOnly'] == true
-                ? 'Refresh agenda status'
-                : 'Sync proposals and agendas',
-          ),
+      FilledButton(
+        onPressed: () => execute('governanceSync', {}),
+        child: Text(
+          data['browseOnly'] == true
+              ? 'Refresh agenda status'
+              : 'Sync proposals and agendas',
         ),
-      if (widget.governanceTab == null)
-        TextField(
-          controller: search,
-          decoration: const InputDecoration(labelText: 'Search proposals'),
-          onChanged: (v) => setState(() => filter = v),
-        ),
-      if (widget.governanceTab == null)
-        Group('Proposals', [
-          if (proposals.isEmpty)
-            const ListTile(title: Text('No matching proposals')),
-          for (final p in proposals)
-            ExpansionTile(
-              title: Text(p['name']),
-              subtitle: Text(p['author']),
-              children: [
-                SelectableText(
-                  'https://proposals.decred.org/record/${p["token"]}',
-                ),
-                if (p['active'] == true)
-                  TextButton(
-                    onPressed: () => ballot(p),
-                    child: const Text('Review eligible tickets'),
-                  ),
-              ],
-            ),
-        ]),
-      if (widget.governanceTab != 2) accountField,
-      if (widget.governanceTab != 2)
-        Group('Consensus changes', [
-          for (final a in data['agendas'] ?? [])
-            ExpansionTile(
-              title: Text(a['agenda_id']),
-              subtitle: Text(
-                '${(a["status"] ?? "").toString().isEmpty ? "Status unavailable" : a["status"]} · ${data["choices"]?[a["agenda_id"]] ?? "abstain"}',
+      ),
+      TextField(
+        controller: search,
+        decoration: const InputDecoration(labelText: 'Search proposals'),
+        onChanged: (v) => setState(() => filter = v),
+      ),
+      Group('Proposals', [
+        if (proposals.isEmpty)
+          const ListTile(title: Text('No matching proposals')),
+        for (final p in proposals)
+          ExpansionTile(
+            title: Text(p['name']),
+            subtitle: Text(p['author']),
+            children: [
+              SelectableText(
+                'https://proposals.decred.org/record/${p["token"]}',
               ),
-              children: [
-                Text(a['description']),
-                for (final c in a['choices'] ?? [])
-                  ListTile(
-                    title: Text(c['Id'] ?? c['id']),
-                    subtitle: Text(c['Description'] ?? c['description'] ?? ''),
-                    onTap: account == null
-                        ? null
-                        : () => execute(
-                            'agendaVote',
-                            {
-                              'account': account,
-                              'token': a['agenda_id'],
-                              'choice': c['Id'] ?? c['id'],
-                            },
-                            review:
-                                'Set ${a["agenda_id"]} to ${c["Id"] ?? c["id"]} for ${name(account)}?',
-                          ),
-                  ),
-              ],
+              if (p['active'] == true)
+                TextButton(
+                  onPressed: () => ballot(p),
+                  child: const Text('Review eligible tickets'),
+                ),
+            ],
+          ),
+      ]),
+      accountField,
+      Group('Consensus changes', [
+        for (final a in data['agendas'] ?? [])
+          ExpansionTile(
+            title: Text(a['agenda_id']),
+            subtitle: Text(
+              '${(a["status"] ?? "").toString().isEmpty ? "Status unavailable" : a["status"]} · ${data["choices"]?[a["agenda_id"]] ?? "abstain"}',
             ),
-        ]),
-      if (widget.governanceTab != 1)
-        Group('Treasury spending', [
-          for (final key in data['keys'] ?? [])
-            ExpansionTile(
-              title: Text(key['key']),
-              subtitle: Text(key['policy']),
-              children: [
-                for (final v in ['yes', 'no', 'abstain'])
-                  ListTile(
-                    title: Text(v),
-                    onTap: () => execute(
-                      'treasuryVote',
-                      {'token': key['key'], 'choice': v},
-                      review:
-                          'Set treasury policy to $v for key ${key["key"]}?',
-                    ),
+            children: [
+              Text(a['description']),
+              for (final c in a['choices'] ?? [])
+                ListTile(
+                  title: Text(c['Id'] ?? c['id']),
+                  subtitle: Text(c['Description'] ?? c['description'] ?? ''),
+                  onTap: account == null
+                      ? null
+                      : () => execute(
+                          'agendaVote',
+                          {
+                            'account': account,
+                            'token': a['agenda_id'],
+                            'choice': c['Id'] ?? c['id'],
+                          },
+                          review:
+                              'Set ${a["agenda_id"]} to ${c["Id"] ?? c["id"]} for ${name(account)}?',
+                        ),
+                ),
+            ],
+          ),
+      ]),
+      Group('Treasury spending', [
+        for (final key in data['keys'] ?? [])
+          ExpansionTile(
+            title: Text(key['key']),
+            subtitle: Text(key['policy']),
+            children: [
+              for (final v in ['yes', 'no', 'abstain'])
+                ListTile(
+                  title: Text(v),
+                  onTap: () => execute(
+                    'treasuryVote',
+                    {'token': key['key'], 'choice': v},
+                    review: 'Set treasury policy to $v for key ${key["key"]}?',
                   ),
-              ],
-            ),
-        ]),
+                ),
+            ],
+          ),
+      ]),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.governanceTab != null) {
+      return _GovernancePanel(this, widget);
+    }
     final children = <Widget>[
       if (busy) const LinearProgressIndicator(),
       if (error != null)
@@ -795,9 +803,6 @@ class _DecredServiceState extends State<DecredServicePage> {
         child: const Text('Network Privacy'),
       ),
     ];
-    if (widget.governanceTab != null) {
-      return ListView(padding: const EdgeInsets.all(12), children: children);
-    }
     return PageList(
       title,
       children,

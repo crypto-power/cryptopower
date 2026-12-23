@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/crypto-power/cryptopower/libwallet/assets/chains"
 	"github.com/crypto-power/cryptopower/libwallet/assets/evm"
 	shared "github.com/crypto-power/cryptopower/libwallet/assets/wallet"
 	"github.com/crypto-power/cryptopower/libwallet/utils"
@@ -54,12 +55,14 @@ func (s *Service) profileVaults() ([]profileVault, error) {
 }
 
 type profileInfo struct {
-	EVMUnavailable bool     `json:"evmUnavailable,omitempty"`
-	ID             string   `json:"id"`
-	Name           string   `json:"name"`
-	WalletID       int      `json:"walletId"`
-	Assets         []string `json:"assets"`
-	Verified       bool     `json:"verified"`
+	EVMAssets      []string        `json:"evmAssets"`
+	USDT           map[string]bool `json:"usdt"`
+	EVMUnavailable bool            `json:"evmUnavailable,omitempty"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	WalletID       int             `json:"walletId"`
+	Assets         []string        `json:"assets"`
+	Verified       bool            `json:"verified"`
 }
 
 func (s *Service) profiles() (object, error) {
@@ -81,22 +84,32 @@ func (s *Service) profiles() (object, error) {
 		}
 		row.Assets = append(row.Assets, w.GetAssetType().String())
 	}
+	for _, row := range rows {
+		row.USDT = map[string]bool{}
+		for _, chain := range s.profileChains(row.ID) {
+			row.Assets = append(row.Assets, chain)
+			row.USDT[chain] = s.usdtEnabled(row.ID, chain)
+		}
+	}
 	vaults, err := s.profileVaults()
 	if err != nil {
 		return nil, err
 	}
 	for _, vault := range vaults {
 		if row := byID[vault.id]; row != nil {
+			row.EVMAssets = s.evmSelection(row.ID)
 			row.EVMUnavailable = vault.unreadable
 			row.Assets = append(row.Assets, "EVM")
 		}
 	}
-	return object{"profiles": rows, "mainnet": s.manager.NetType() == utils.Mainnet, "evm": len(evm.Networks(string(s.manager.NetType()))) > 0}, nil
+	return object{"profiles": rows, "networks": evm.Networks(string(s.manager.NetType())), "mainnet": s.manager.NetType() == utils.Mainnet, "evm": len(evm.Networks(string(s.manager.NetType()))) > 0}, nil
 }
 
 type profileParams struct {
 	Name, Passphrase, Seed, Asset string
 	WalletID                      *int
+	EVMAssets                     []string
+	USDT                          map[string]bool
 	Assets                        []string
 	ConfirmMainnet, Sync          bool
 }
@@ -123,6 +136,9 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 			return result, errors.New("enter a valid 24-word BIP39 recovery phrase")
 		}
 		in.Assets = []string{"BTC", "LTC", "DCR"}
+		if s.manager.NetType() == utils.Mainnet {
+			in.Assets = append(in.Assets, "SOL", "TRX")
+		}
 		if len(evm.Networks(string(s.manager.NetType()))) > 0 {
 			in.Assets = append(in.Assets, "EVM")
 		}
@@ -143,7 +159,7 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 	default:
 		return result, errors.New("unknown profile operation")
 	}
-	if profile.Name == "" || len(in.Assets) == 0 {
+	if profile.Name == "" || (len(in.Assets) == 0 && in.EVMAssets == nil && len(in.USDT) == 0) {
 		return result, errors.New("choose a profile name and assets")
 	}
 	for _, w := range s.manager.AllWallets() {
@@ -154,6 +170,10 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 			return result, errors.New("profile name already in use")
 		}
 	}
+	for _, chain := range s.profileChains(profile.ID) {
+		existing[chain] = true
+	}
+	addChains := make(map[string]string)
 	var native []utils.AssetType
 	addEVM := false
 	for _, symbol := range in.Assets {
@@ -161,6 +181,17 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 			return result, errors.New("asset already enabled")
 		}
 		existing[symbol] = true
+		if symbol == "SOL" || symbol == "TRX" {
+			if s.manager.NetType() != utils.Mainnet || in.Seed == "" || !in.ConfirmMainnet {
+				return result, errors.New("confirm mainnet profile account creation")
+			}
+			address, err := chains.Address(in.Seed, symbol)
+			if err != nil {
+				return result, err
+			}
+			addChains[symbol] = address
+			continue
+		}
 		if symbol == "EVM" {
 			if in.Seed == "" || len(evm.Networks(string(s.manager.NetType()))) == 0 {
 				return result, errors.New("EVM unavailable")
@@ -208,6 +239,27 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 		}
 		native = append(native, asset)
 	}
+	if in.EVMAssets != nil || len(in.USDT) > 0 {
+		if req.Method != "addProfileAssets" || (s.manager.NetType() == utils.Mainnet && !in.ConfirmMainnet) {
+			return result, errors.New("confirm asset changes")
+		}
+		for chain := range in.USDT {
+			if (chain != "SOL" && chain != "TRX") || (!existing[chain] && addChains[chain] == "") {
+				return result, errors.New("enable the network first")
+			}
+		}
+		if in.EVMAssets != nil {
+			if !validSelection(evm.Networks(string(s.manager.NetType())), in.EVMAssets) || (addEVM && len(in.EVMAssets) == 0) {
+				return result, errors.New("invalid network or token selection")
+			}
+			if !addEVM {
+				addr, verified, err := s.vault(profile.ID).Account()
+				if err != nil || !verified || !evm.MatchesAddress(in.Seed, addr) {
+					return result, errors.New("profile account unavailable")
+				}
+			}
+		}
+	}
 	// Avoid destructive rollback of a published wallet. Persist membership
 	// with each member so Add assets can resume after an interrupted write.
 	var members []shared.Asset
@@ -221,13 +273,40 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 			result = summarizeWallet(w)
 		}
 	}
+	if in.EVMAssets != nil {
+		raw, _ := json.Marshal(in.EVMAssets)
+		key := "profile/" + profile.ID + "/evmAssets"
+		s.manager.SaveAppConfigValue(key, string(raw))
+		var saved string
+		s.manager.ReadAppConfigValue(key, &saved)
+		if saved != string(raw) {
+			return result, errors.New("could not save network selection")
+		}
+	}
+	for chain, on := range in.USDT {
+		s.manager.SaveAppConfigValue("profile/"+profile.ID+"/"+chain+"/hideUSDT", !on)
+		if s.usdtEnabled(profile.ID, chain) != on {
+			return result, errors.New("could not save token selection")
+		}
+	}
 	if addEVM {
 		if err := s.vault(profile.ID).Create(in.Passphrase, in.Seed, true); err != nil {
 			return result, errors.New("could not enable EVM. Use Add assets to retry")
 		}
 	}
+	for chain, address := range addChains {
+		key := "profile/" + profile.ID + "/" + chain
+		s.savePublicAddress(key, address)
+		s.manager.SaveAppConfigValue(key, true)
+		var active bool
+		s.manager.ReadAppConfigValue(key, &active)
+		if !active {
+			return result, fmt.Errorf("could not save %s. Use Add assets to retry", chain)
+		}
+	}
+	s.balanceRevision.Add(1)
 	if in.Sync && in.Seed != "" {
-		if addEVM && (s.manager.IsPrivacyModeOn() || s.discoverEVM(profile.ID) != nil) {
+		if (addEVM || len(in.EVMAssets) > 0) && (s.manager.IsPrivacyModeOn() || s.discoverEVM(profile.ID) != nil) {
 			result.SyncWarning = "Wallet saved. Open your EVM networks to refresh balances and activity."
 		}
 		for _, member := range members {

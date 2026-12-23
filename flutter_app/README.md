@@ -6,6 +6,30 @@ platform channel. Desktop uses a local child process over stdin and stdout.
 Never log bridge payloads. They may include passphrases, seeds or addresses.
 Use the [isolated preview](GIO_PARITY.md) for screenshots.
 
+## Mobile wallet passcode
+
+New and restored spending wallets use one six-digit wallet passcode on
+this device. Enter it twice on first setup. In **Settings → General**, you can
+change the passcode or enable Face ID, Touch ID or Android biometrics when
+available. The switch requires an enrolled biometric supported by the device.
+Transaction alerts are optional. The startup password and DCRDEX credentials remain separate.
+Existing wallets accept **Use wallet password**. In a BTC, LTC or DCR
+wallet's settings, **Switch to wallet passcode** changes that member only.
+Existing EVM vaults retain their original password.
+
+Keep your recovery phrase offline. Removing the device passcode or losing
+the installation can require a full restore. The wallet passcode alone
+cannot recover a wallet on another device.
+
+Both platforms delay retries after five failed attempts, increasing the delay
+up to an hour. Changing the passcode preserves the wallet credential.
+On iOS the device-only Keychain record requires a device passcode.
+On Android, set a screen lock before setup. A Keystore HMAC key and the
+six digits protect a random wallet credential. Optional biometric unlock
+uses a separate Keystore key and Android's strong biometric prompt for each
+operation. If enrollment changes, use the wallet passcode and turn biometric
+unlock off and on again.
+
 ## Multi-asset wallets
 
 Choose **Add wallet → Create multi-asset wallet**, select a first native
@@ -14,7 +38,7 @@ choose the other assets. **Add assets to a profile** uses a verified
 member's spending password. It never asks for another phrase. If setup
 stops partway through, check Wallets and add the remaining assets there.
 
-Each profile has its own recovery phrase. Each native wallet and EVM vault
+Each profile has its own recovery phrase. Each BTC, LTC, DCR and EVM wallet
 keeps an encrypted copy so a member can be removed independently. Changing
 one wallet's password only changes that wallet. A compromised phrase or
 decrypted copy exposes **every asset in the profile**. Keep separate
@@ -334,6 +358,37 @@ transaction. The fork only mixes legacy P2PKH outputs. Regular Send uses
 SegWit accounts and cannot spend these experimental outputs. Public networks
 and watch-only wallets have no mixer. Rebuild the regular bridge before
 returning to a normal wallet.
+
+## Solana and TRON in mainnet profiles
+
+After verification, choose **Add assets to a profile** and enable **Solana**
+or **TRON**. Mainnet profile restore enables both. In **Wallets**, open
+the network to see its receive QR code, refresh balances or send. Use the
+password of the profile's first listed native member. The app stores only
+the enabled networks and derives these accounts from that member. Keep at
+least one BTC, LTC or DCR member for access, or restore the profile from
+its offline backup.
+
+| Network | First account | Assets |
+| --- | --- | --- |
+| Solana | `m/44'/501'/0'/0'` | SOL and USDT (SPL) |
+| TRON | `m/44'/195'/0'/0/0` | TRX and USDT (TRC-20) |
+
+Both use the [Tether registry](https://tether.to/en/supported-protocols/).
+Solana uses the associated USDT account. Enter the recipient's wallet
+address. If the associated account is missing, the sender pays its rent.
+TRON USDT transfers allow up to 40 TRX for energy plus bandwidth fees.
+An inactive TRON address may need a TRX transfer for activation.
+
+Balance refresh and review use the public Solana mainnet RPC or TronGrid.
+Privacy mode disables network calls. Review expires after 45 seconds.
+Signing is local. Save the returned transaction ID and verify settlement
+in a block explorer before retrying an uncertain submission. There is no
+local history or automatic confirmation tracking for these networks yet.
+
+Run `go test ./libwallet/assets/chains ./flutterbridge` for offline transfer
+fixtures and profile tests. Set `CP_CHAIN_READS=1` to include read-only
+requests with public test fixtures.
 
 ## Ethereum, BNB Smart Chain and other EVM wallets
 

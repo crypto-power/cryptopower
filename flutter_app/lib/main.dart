@@ -1,6 +1,9 @@
+import 'passcode.dart';
 import 'live_trade.dart';
 import 'bitcoin_mixer.dart';
 import 'evm_wallet.dart';
+import 'chain_wallet.dart';
+import 'asset_badge.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'wallet_services.dart';
@@ -33,7 +36,7 @@ const _pageBackground = Color(0xFFF3F5F6);
 const _navy = Color(0xFF091440);
 const _primary = Color(0xFF2970FF);
 
-ThemeData _theme(bool dark) {
+ThemeData _theme(bool dark, double width) {
   final surface = dark ? const Color(0xff252525) : Colors.white;
   final background = dark ? const Color(0xff121212) : _pageBackground;
   final primary = dark ? const Color(0xff57b6ff) : _primary;
@@ -94,6 +97,10 @@ ThemeData _theme(bool dark) {
       shape: cardShape,
     ),
     dialogTheme: DialogThemeData(
+      constraints: BoxConstraints(
+        minWidth: (width - 32).clamp(0.0, 440.0),
+        maxWidth: 560,
+      ),
       backgroundColor: surface,
       shape: cardShape,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
@@ -167,8 +174,8 @@ class CryptopowerApp extends StatelessWidget {
 
           debugShowCheckedModeBanner: false,
           themeMode: DisplayPreferences.of(context)?.theme ?? themeMode,
-          darkTheme: _theme(true),
-          theme: _theme(false),
+          darkTheme: _theme(true, MediaQuery.sizeOf(context).width),
+          theme: _theme(false, MediaQuery.sizeOf(context).width),
           home: home ?? WelcomeScreen(backend: backend, checkLaunch: true),
         ),
       ),
@@ -438,7 +445,7 @@ class _SetupTypeScreenState extends State<SetupTypeScreen> {
       setState(() => saving = true);
       try {
         for (final name in [
-          'notifications',
+          if (!usesWalletPasscode) 'notifications',
           'Governance API(s)',
           'Exchange API',
           'Fee Rates API',
@@ -451,7 +458,9 @@ class _SetupTypeScreenState extends State<SetupTypeScreen> {
             if (name == 'exchange') 'value': 'binance' else 'enabled': true,
           });
         }
-        if (mounted) await widget.backend.systemAlerts(request: true);
+        if (mounted && !usesWalletPasscode) {
+          await widget.backend.systemAlerts(request: true);
+        }
       } on Object catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(
@@ -1269,17 +1278,61 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
   String? _error;
 
   int _restoreRevision = 0;
+  int _backgroundRevision = 0;
   bool _restoring = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (!widget.restore && !widget.watchOnly) {
+      _nameController.text = 'wallet-1';
+      _suggestAvailableName();
+    }
+  }
+
+  bool _nameEdited = false;
+
+  Future<void> _suggestAvailableName() async {
+    try {
+      final status = await widget.backend.call('status');
+      final wallets = (status['wallets'] as List? ?? []).cast<Map>();
+      if (wallets.isEmpty || !mounted || _nameEdited) return;
+      final names = <String>{
+        for (final wallet in wallets)
+          (wallet['name'] as String).trim().toLowerCase(),
+      };
+      if (widget.profile) {
+        final info = await widget.backend.call('profiles');
+        for (final profile in (info['profiles'] as List? ?? []).cast<Map>()) {
+          names.add((profile['name'] as String).trim().toLowerCase());
+        }
+      }
+      if (!mounted || _nameEdited || _submitting) return;
+      var index = 1;
+      while (names.contains('wallet-$index') ||
+          const [
+            'btc',
+            'ltc',
+            'dcr',
+          ].any((asset) => names.contains('wallet-$index · $asset'))) {
+        index++;
+      }
+      if (index > 1) _nameController.text = 'wallet-$index';
+    } on WalletBackendException {
+      // Creation still checks for duplicate names if the suggestion lookup fails.
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!widget.restore || state == AppLifecycleState.resumed || !_enteredSeed) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _backgroundRevision++;
+    }
+    if (!widget.restore ||
+        state == AppLifecycleState.resumed ||
+        !_enteredSeed) {
       return;
     }
     _seedController.clear();
@@ -1316,6 +1369,8 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
     });
 
     final revision = _restoreRevision;
+    final background = _backgroundRevision;
+    WalletAccess? access;
     try {
       final params = <String, Object?>{
         'asset': _asset,
@@ -1324,7 +1379,9 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
       if (widget.watchOnly) {
         params['extendedPublicKey'] = _xpubController.text.trim();
       } else {
-        params['passphrase'] = _passphraseController.text;
+        if (!usesWalletPasscode) {
+          params['passphrase'] = _passphraseController.text;
+        }
         params['seedWordCount'] = widget.profile
             ? 24
             : widget.restore
@@ -1338,7 +1395,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
           if (!await confirmAction(
             context,
             'Restore on mainnet?',
-            'Restore BTC, LTC, DCR and EVM accounts and start wallet discovery. Use standalone restore for older Litecoin wallets.',
+            'Restore BTC, LTC, DCR, EVM, Solana and TRON accounts and start wallet discovery. Use standalone restore for older Litecoin wallets.',
           )) {
             if (mounted && revision == _restoreRevision) {
               setState(() => _submitting = false);
@@ -1350,6 +1407,21 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
         params['sync'] = true;
       }
       if (!mounted || revision != _restoreRevision) return;
+      if (usesWalletPasscode && !widget.watchOnly) {
+        access = await WalletAccess.request(
+          context,
+          'Unlock to continue',
+          setup: true,
+        );
+        if (!mounted) return;
+        if (access == null ||
+            revision != _restoreRevision ||
+            background != _backgroundRevision) {
+          setState(() => _submitting = false);
+          return;
+        }
+        params['passphrase'] = access.credential;
+      }
       _restoring = widget.restore;
       final wallet = await widget.backend.call(
         widget.profile
@@ -1366,6 +1438,10 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
       if (!mounted) return;
 
       _seedController.clear();
+      if (access != null) {
+        await access.options(context, widget.backend);
+        if (!mounted) return;
+      }
       if (wallet['syncWarning'] != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(wallet['syncWarning'] as String)),
@@ -1386,7 +1462,11 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
       }
 
       _createdWallet = wallet;
-      await _showRecoveryPhrase();
+      if (usesWalletPasscode && background != _backgroundRevision) {
+        setState(() => _submitting = false);
+        return;
+      }
+      await _showRecoveryPhrase(access?.credential);
     } on Object catch (error) {
       if (!mounted) return;
       setState(() {
@@ -1398,7 +1478,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
     }
   }
 
-  Future<void> _showRecoveryPhrase() async {
+  Future<void> _showRecoveryPhrase([String? credential]) async {
     final wallet = _createdWallet;
     if (wallet == null) return;
     setState(() {
@@ -1406,11 +1486,26 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
       _error = null;
     });
     try {
+      final background = _backgroundRevision;
+      final password =
+          credential ??
+          (usesWalletPasscode
+              ? await spendingPrompt(context, 'Show recovery phrase')
+              : _passphraseController.text);
+      if (!mounted) return;
+      if (password == null || background != _backgroundRevision) {
+        setState(() => _submitting = false);
+        return;
+      }
       final seedResponse = await widget.backend.call('getSeed', {
         'walletId': wallet['id'],
-        'passphrase': _passphraseController.text,
+        'passphrase': password,
       });
       if (!mounted) return;
+      if (background != _backgroundRevision) {
+        setState(() => _submitting = false);
+        return;
+      }
       final seed = seedResponse['value'] as String?;
       if (seed == null || seed.trim().isEmpty) {
         throw const WalletBackendException(
@@ -1489,7 +1584,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
                         if (widget.profile) ...[
                           Text(
                             widget.restore
-                                ? 'Restore BTC, LTC, DCR and EVM accounts and start discovery. For wallets created separately, use standalone restore to keep the original addresses.'
+                                ? 'Restore native and EVM accounts. Mainnet also includes Solana and TRON. For wallets created separately, use standalone restore to keep the original addresses.'
                                 : 'Choose a first asset. After verifying your 24-word phrase, you can add the others.',
                           ),
                           const SizedBox(height: 16),
@@ -1527,7 +1622,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
                         TextFormField(
                           key: const ValueKey('wallet-name'),
                           controller: _nameController,
-                          textCapitalization: TextCapitalization.words,
+                          onChanged: (_) => _nameEdited = true,
                           decoration: const InputDecoration(
                             hintText: 'Enter wallet name',
                           ),
@@ -1596,7 +1691,11 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
                           ),
                         ],
                         const SizedBox(height: 16),
-                        if (!widget.watchOnly) ...[
+                        if (!widget.watchOnly && usesWalletPasscode)
+                          const Text(
+                            'Secure your wallet with a six-digit passcode on this device.',
+                          ),
+                        if (!widget.watchOnly && !usesWalletPasscode) ...[
                           TextFormField(
                             key: const ValueKey('wallet-passphrase'),
                             controller: _passphraseController,
@@ -1614,7 +1713,9 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
                                 : null,
                           ),
                         ],
-                        if (!widget.restore && !widget.watchOnly) ...[
+                        if (!widget.restore &&
+                            !widget.watchOnly &&
+                            !usesWalletPasscode) ...[
                           const SizedBox(height: 16),
                           TextFormField(
                             key: const ValueKey('wallet-passphrase-confirm'),
@@ -1733,7 +1834,9 @@ class WalletHomeScreen extends StatefulWidget {
 
 class _WalletHomeScreenState extends State<WalletHomeScreen>
     with WidgetsBindingObserver {
-  int? rateRevision, proposalRevision;
+  int? rateRevision, proposalRevision, balanceRevision;
+  Map<String, List<String>> networkBalances = {};
+  bool testnet = false;
   DateTime? retryAfter;
   int retrySeconds = 3;
   bool foreground = true;
@@ -1743,8 +1846,14 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
     foreground = state == AppLifecycleState.resumed;
     if (foreground && poll != null) {
       retryAfter = null;
+      retrySeconds = 3;
+      _otherRetry.clear();
       rateRevision = null;
-      unawaited(updateActivity());
+      if (polling) {
+        _resumePending = true;
+      } else {
+        unawaited(updateActivity());
+      }
     }
   }
 
@@ -1753,6 +1862,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
   bool _showTradeHistory = false, _showStakingHistory = false;
   Timer? poll;
   bool polling = false;
+  bool _resumePending = false;
   Map<String, dynamic> activity = {};
   Map<String, ({String price, String change})> rates = {};
   String _tab = 'Info';
@@ -1794,6 +1904,18 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
     _section = Section.trade;
   });
 
+  bool _requestedBalances = false;
+
+  Future<void> _loadMissingBalances() async {
+    final backend = widget.backend;
+    _requestedBalances = true;
+    try {
+      await backend.perform('refreshMissingBalances');
+    } on WalletBackendException {
+      if (mounted && widget.backend == backend) _requestedBalances = false;
+    }
+  }
+
   Future<void> _dashboardData() async {
     final id = widget.walletId;
     final read = ++_readNumber;
@@ -1801,6 +1923,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
     if (!mounted || id != widget.walletId) return;
     final quotes = data['quotes'] as Map? ?? {};
     setState(() {
+      testnet = data['testnet'] == true;
+      networkBalances = {
+        for (final entry in (data['networkBalances'] as Map? ?? {}).entries)
+          entry.key as String: (entry.value as List).cast<String>(),
+      };
       _updated = data['updated'] as int? ?? 0;
       _marketEnabled = data['privacy'] == true
           ? null
@@ -1825,6 +1952,13 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
           ),
       };
     });
+    if (_marketEnabled != true) {
+      _requestedBalances = false;
+    } else if (!_requestedBalances &&
+        foreground &&
+        networkBalances.values.any((amounts) => amounts.contains(''))) {
+      unawaited(_loadMissingBalances());
+    }
   }
 
   Future<void> _refreshMarket() async {
@@ -1967,6 +2101,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
           activity['transactionEvents'] != data['transactionEvents'] ||
           activity['synced'] != data['synced'];
       if (changed ||
+          activity['backgroundSync'] != data['backgroundSync'] ||
           activity['syncHeight'] != data['syncHeight'] ||
           activity['syncStage'] != data['syncStage'] ||
           activity['syncCurrent'] != data['syncCurrent'] ||
@@ -1999,6 +2134,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
           otherChanged ||
           rateRevision == null ||
           rateRevision != data['ratesRevision'] ||
+          balanceRevision != data['balanceRevision'] ||
           proposalRevision != data['proposalRevision']) {
         await _dashboardData();
         // Subscribe as soon as the dashboard returns the other wallet IDs.
@@ -2007,6 +2143,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
         }
         if (mounted && id == widget.walletId) {
           rateRevision = data['ratesRevision'] as int?;
+          balanceRevision = data['balanceRevision'] as int?;
           proposalRevision = data['proposalRevision'] as int?;
         }
       }
@@ -2016,6 +2153,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
       rateRevision = null;
     } finally {
       polling = false;
+      if (_resumePending) {
+        _resumePending = false;
+        if (mounted && foreground) unawaited(updateActivity());
+      }
     }
   }
 
@@ -2038,6 +2179,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
       retryAfter = null;
       retrySeconds = 3;
       rates = {};
+      networkBalances = {};
+      _requestedBalances = false;
+      balanceRevision = null;
+      testnet = false;
       _wallets = [];
       _proposals = [];
       _asset = null;
@@ -2238,6 +2383,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                         builder: (_) => SendScreen(
                           backend: widget.backend,
                           walletId: sendWallet['id'],
+                          hidden: _hidden,
+                          quotes: widget.quotes.isEmpty ? rates : widget.quotes,
                           asset: sendWallet['asset'],
                           wallets: wallets,
                         ),
@@ -2250,15 +2397,21 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
               label: 'Receive',
               onTap: !canUseWallet
                   ? null
-                  : () => showDialog<void>(
-                      context: context,
-                      builder: (_) => ReceiveScreen(
-                        backend: widget.backend,
-                        walletId: widget.walletId,
-                        asset: widget.asset,
-                        wallets: wallets,
-                      ),
-                    ),
+                  : () async {
+                      final add = await showDialog<bool>(
+                        context: context,
+                        builder: (dialog) => ReceiveScreen(
+                          backend: widget.backend,
+                          walletId: widget.walletId,
+                          asset: widget.asset,
+                          wallets: wallets,
+                          addAssets: () => Navigator.pop(dialog, true),
+                        ),
+                      );
+                      if (!context.mounted || add != true) return;
+                      await openPage(context, ProfileAssets(widget.backend));
+                      if (mounted) await _refresh();
+                    },
             );
             final actions = Row(
               mainAxisSize: MainAxisSize.min,
@@ -2282,7 +2435,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
             final mobile = MediaQuery.sizeOf(context).width < 600;
             final preview = PreviewScope.of(context);
             final quotes = widget.quotes.isEmpty ? rates : widget.quotes;
-            final portfolio = _Portfolio(wallets, quotes);
+            final portfolio = _Portfolio(wallets, quotes, networkBalances);
             final symbol = portfolio.amounts.containsKey(_asset)
                 ? _asset!
                 : portfolio.amounts.keys.firstOrNull ?? widget.asset;
@@ -2981,6 +3134,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
             }
             return GioShell(
               total: _hidden ? '••••' : portfolio.total,
+              testnet: testnet,
+              partial: portfolio.partial,
               visibility: visibility,
               section: _section,
               select: (item) {
@@ -3009,6 +3164,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                   wallets,
                   portfolio,
                   quotes,
+                  _marketEnabled == true,
+                  balanceRevision,
                   _hidden,
                   info,
                   _refresh,

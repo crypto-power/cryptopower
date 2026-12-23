@@ -37,3 +37,26 @@ func TestSyncReport(t *testing.T) {
 		t.Fatal("completion")
 	}
 }
+
+func TestBitcoinRecoveryProgress(t *testing.T) {
+	var sample recoverySample
+	now := time.Now()
+	const tip = 5418446
+	first := sample.progress(2856000, tip, now)
+	if first.stage != "recovery" || first.units != 52708 || first.current != 2856000 || first.target != tip || first.remaining != 0 {
+		t.Fatalf("initial recovery: %+v", first)
+	}
+	next := sample.progress(2862000, tip, now.Add(20*time.Second))
+	if next.units <= first.units || next.remaining != 8521 {
+		t.Fatalf("second sample: %+v", next)
+	}
+	if stalled := sample.progress(2862000, tip, now.Add(2*time.Minute)); stalled.remaining != 0 {
+		t.Fatal(stalled)
+	}
+	if caught := sample.progress(tip, tip, now.Add(3*time.Minute)); caught.units != 99999 || caught.remaining != 0 {
+		t.Fatal(caught)
+	}
+	if rewind := sample.progress(1000, tip, now.Add(4*time.Minute)); rewind.remaining != 0 {
+		t.Fatal(rewind)
+	}
+}

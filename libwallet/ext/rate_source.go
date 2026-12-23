@@ -480,7 +480,7 @@ func binanceGetTicker(market values.Market, source string) (*Ticker, error) {
 
 func (cs *CommonRateSource) coinpaprikaGetTicker(market values.Market) (*Ticker, error) {
 	id := map[values.Market]string{values.DCRUSDTMarket: "dcr-decred", values.BTCUSDTMarket: "btc-bitcoin", values.LTCUSDTMarket: "ltc-litecoin",
-		"ETH-USDT": "eth-ethereum", "BNB-USDT": "bnb-binance-coin", "POL-USDT": "pol-polygon-ecosystem-token", "AVAX-USDT": "avax-avalanche", "USDC-USDT": "usdc-usd-coin", "USDT-USD": "usdt-tether"}[market]
+		"ETH-USDT": "eth-ethereum", "BNB-USDT": "bnb-binance-coin", "POL-USDT": "pol-polygon-ecosystem-token", "SOL-USDT": "sol-solana", "TRX-USDT": "trx-tron", "AVAX-USDT": "avax-avalanche", "USDC-USDT": "usdc-usd-coin", "USDT-USD": "usdt-tether"}[market]
 	if id == "" {
 		return nil, errors.New("unsupported Coinpaprika market")
 	}

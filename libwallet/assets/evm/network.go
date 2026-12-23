@@ -154,9 +154,12 @@ func (n Network) funds(ctx context.Context, addr common.Address, asset string) (
 	if !ok {
 		return nil, errors.New("unsupported token on this network")
 	}
+	return n.tokenBalanceAt(ctx, addr, token, "latest")
+}
+func (n Network) tokenBalanceAt(ctx context.Context, addr common.Address, token Token, block string) (*big.Int, error) {
 	var data hexutil.Bytes
 	msg := map[string]string{"to": token.Contract, "data": "0x70a08231" + hex.EncodeToString(common.LeftPadBytes(addr[:], 32))}
-	if err := n.call(ctx, "eth_call", []any{msg, "latest"}, &data); err != nil || len(data) != 32 {
+	if err := n.call(ctx, "eth_call", []any{msg, block}, &data); err != nil || len(data) != 32 {
 		return nil, errors.New("cannot read token balance")
 	}
 	return new(big.Int).SetBytes(data), nil

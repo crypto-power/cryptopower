@@ -1,7 +1,8 @@
 part of 'main.dart';
 
 class ProfileAssets extends StatefulWidget {
-  const ProfileAssets(this.backend, {super.key, this.home});
+  const ProfileAssets(this.backend, {super.key, this.home, this.initialAsset});
+  final String? initialAsset;
   final WalletBackend backend;
   final WalletHomeScreen? home;
   @override
@@ -9,7 +10,27 @@ class ProfileAssets extends StatefulWidget {
 }
 
 class _ProfileAssetsState extends State<ProfileAssets> {
-  late Future<Map<String, dynamic>> data = widget.backend.call('profiles');
+  late Future<Map<String, dynamic>> data = loadProfiles();
+
+  Future<Map<String, dynamic>> loadProfiles() async {
+    final info = await widget.backend.call('profiles');
+    final asset = widget.initialAsset;
+    if (asset != null && info['mainnet'] == true) {
+      final profiles = (info['profiles'] as List).cast<Map>();
+      final eligible = profiles
+          .where(
+            (p) =>
+                p['verified'] == true && !(p['assets'] as List).contains(asset),
+          )
+          .firstOrNull;
+      if (eligible != null) {
+        walletId = eligible['walletId'] as int;
+        selected.add(asset);
+      }
+    }
+    return info;
+  }
+
   final selected = <String>{};
   int? walletId;
   bool busy = false;
@@ -26,13 +47,18 @@ class _ProfileAssetsState extends State<ProfileAssets> {
     ).pushReplacement(MaterialPageRoute<void>(builder: (_) => home));
   }
 
-  Future<void> add(Map profile, bool mainnet) async {
-    final confirm = mainnet && selected.contains('EVM');
+  Future<void> add(
+    Map profile,
+    bool mainnet,
+    List<String>? networks,
+    Map<String, bool> tokens,
+  ) async {
+    final confirm = mainnet && (networks != null || tokens.isNotEmpty);
     if (confirm &&
         !await confirmAction(
           context,
-          'Enable mainnet EVM accounts?',
-          'Ethereum, BNB Smart Chain and the other supported EVM networks will share this profile’s recovery phrase.',
+          'Update mainnet assets?',
+          'The selected networks will share this profile’s recovery phrase. Mainnet transfers use real funds.',
         )) {
       return;
     }
@@ -46,7 +72,14 @@ class _ProfileAssetsState extends State<ProfileAssets> {
     try {
       final result = await widget.backend.call('addProfileAssets', {
         'walletId': profile['walletId'],
-        'assets': selected.toList(),
+        'assets': [
+          for (final coin in ['BTC', 'LTC', 'DCR', 'SOL', 'TRX'])
+            if (selected.contains(coin)) coin,
+          if (networks != null && !(profile['assets'] as List).contains('EVM'))
+            'EVM',
+        ],
+        'evmAssets': ?networks,
+        if (tokens.isNotEmpty) 'usdt': tokens,
         'passphrase': pass,
         'confirmMainnet': confirm,
         'sync': true,
@@ -56,7 +89,7 @@ class _ProfileAssetsState extends State<ProfileAssets> {
         SnackBar(
           content: Text(
             result['syncWarning'] as String? ??
-                'Assets added to ${profile["name"]}',
+                'Assets updated for ${profile["name"]}',
           ),
         ),
       );
@@ -84,8 +117,7 @@ class _ProfileAssetsState extends State<ProfileAssets> {
             builder: (context, state) {
               if (state.hasError) {
                 return TextButton(
-                  onPressed: () =>
-                      setState(() => data = widget.backend.call('profiles')),
+                  onPressed: () => setState(() => data = loadProfiles()),
                   child: const Text('Retry loading profiles'),
                 );
               }
@@ -101,88 +133,217 @@ class _ProfileAssetsState extends State<ProfileAssets> {
                   rows.first;
               final enabled = profile['assets'] as List;
               final verified = profile['verified'] == true;
-              return ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  DropdownButtonFormField<int>(
-                    initialValue: profile['walletId'] as int,
-                    decoration: const InputDecoration(
-                      labelText: 'Wallet profile',
+              final networks = (info['networks'] as List? ?? []).cast<Map>();
+              final previous = (profile['evmAssets'] as List?)?.toSet();
+              final active = <String>{...enabled.cast<String>()};
+              final ids = <String>[];
+              for (final net in networks) {
+                final key = net['chainId'].toString();
+                ids.add(key);
+                for (final token in net['tokens'] as List? ?? []) {
+                  ids.add('$key/${token["contract"]}');
+                }
+              }
+              if (enabled.contains('EVM')) {
+                active.addAll(
+                  ids.where((id) => previous?.contains(id) ?? true),
+                );
+              }
+              for (final coin in ['SOL', 'TRX']) {
+                if (enabled.contains(coin) && profile['usdt']?[coin] != false) {
+                  active.add('$coin/USDT');
+                }
+              }
+              bool on(String id) =>
+                  active.contains(id) != selected.contains(id);
+              void change(String id, bool value) {
+                if (active.contains(id) == value) {
+                  selected.remove(id);
+                } else {
+                  selected.add(id);
+                }
+              }
+
+              Widget tile(
+                String id,
+                String title,
+                String subtitle,
+                String symbol, {
+                int? chainId,
+                bool locked = false,
+              }) {
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  elevation: 0,
+                  color: Theme.of(context).colorScheme.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: SwitchListTile(
+                    key: ValueKey(id),
+                    secondary: const {'BTC', 'LTC', 'DCR'}.contains(symbol)
+                        ? Image.asset(_assetLogo(symbol), width: 32)
+                        : AssetBadge(symbol, chainId: chainId, size: 32),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                    visualDensity: VisualDensity.compact,
+                    title: Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                    items: [
-                      for (final row in rows)
-                        DropdownMenuItem(
-                          value: row['walletId'] as int,
-                          child: Text(row['name'] as String),
-                        ),
-                    ],
-                    onChanged: busy
+                    subtitle: Text(
+                      subtitle,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                    value: on(id),
+                    onChanged: busy || !verified || locked
                         ? null
                         : (value) => setState(() {
-                            walletId = value;
-                            selected.clear();
-                            error = null;
+                            change(id, value);
+                            if (value && id.contains('/')) {
+                              change(id.split('/').first, true);
+                            }
+                            if (!value) {
+                              for (final child in ids.where(
+                                (key) => key.startsWith('$id/'),
+                              )) {
+                                change(child, false);
+                              }
+                              if (id == 'SOL' || id == 'TRX') {
+                                change('$id/USDT', false);
+                              }
+                            }
                           }),
                   ),
-                  const SizedBox(height: 16),
-                  Text(
-                    verified
-                        ? 'These assets share one recovery phrase. Adding an asset starts discovery when network access is available.'
-                        : 'Back up this profile in Wallets before adding more assets.',
+                );
+              }
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+                      children: [
+                        DropdownButtonFormField<int>(
+                          initialValue: profile['walletId'] as int,
+                          decoration: const InputDecoration(
+                            labelText: 'Wallet profile',
+                          ),
+                          items: [
+                            for (final row in rows)
+                              DropdownMenuItem(
+                                value: row['walletId'] as int,
+                                child: Text(row['name'] as String),
+                              ),
+                          ],
+                          onChanged: busy
+                              ? null
+                              : (value) => setState(() {
+                                  walletId = value;
+                                  selected.clear();
+                                  error = null;
+                                }),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          verified
+                              ? 'Choose assets for this recovery phrase. Tokens also enable their network for fees. Switching off a token or network hides it without deleting funds.'
+                              : 'Back up this profile in Wallets before adding more assets.',
+                        ),
+                        const SizedBox(height: 12),
+                        for (final coin in const {
+                          'BTC': 'Bitcoin',
+                          'LTC': 'Litecoin',
+                          'DCR': 'Decred',
+                          'SOL': 'Solana',
+                          'TRX': 'TRON',
+                        }.entries)
+                          if (info['mainnet'] == true ||
+                              !const {'SOL', 'TRX'}.contains(coin.key)) ...[
+                            tile(
+                              coin.key,
+                              coin.value,
+                              coin.key,
+                              coin.key,
+                              locked: enabled.contains(coin.key),
+                            ),
+                            if (coin.key == 'SOL' || coin.key == 'TRX')
+                              tile(
+                                '${coin.key}/USDT',
+                                'USDT',
+                                '${coin.value} · ${coin.key == "SOL" ? "SPL" : "TRC-20"}',
+                                'USDT',
+                              ),
+                          ],
+                        if (profile['evmUnavailable'] == true)
+                          const Text(
+                            'EVM account unavailable. Keep the original files and check your backup.',
+                          )
+                        else
+                          for (final net in networks) ...[
+                            tile(
+                              '${net["chainId"]}',
+                              net['name'],
+                              net['symbol'],
+                              net['symbol'],
+                              chainId: net['chainId'],
+                            ),
+                            for (final token in net['tokens'] as List? ?? [])
+                              tile(
+                                '${net["chainId"]}/${token["contract"]}',
+                                token['symbol'],
+                                net['name'],
+                                token['symbol'],
+                              ),
+                          ],
+                      ],
+                    ),
                   ),
-                  for (final symbol in [
-                    'BTC',
-                    'LTC',
-                    'DCR',
-                    if (info['evm'] == true) 'EVM',
-                  ])
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(switch (symbol) {
-                        'BTC' => 'Bitcoin',
-                        'LTC' => 'Litecoin',
-                        'DCR' => 'Decred',
-                        _ => 'EVM networks and tokens',
-                      }),
-                      subtitle: Text(
-                        symbol == 'EVM' && profile['evmUnavailable'] == true
-                            ? 'Unavailable. Keep the original files and check your backup.'
-                            : enabled.contains(symbol)
-                            ? 'Enabled'
-                            : symbol == 'EVM'
-                            ? 'Ethereum, BNB Smart Chain and more'
-                            : symbol,
-                      ),
-                      value:
-                          enabled.contains(symbol) || selected.contains(symbol),
-                      onChanged: busy || !verified || enabled.contains(symbol)
-                          ? null
-                          : (checked) => setState(() {
-                              if (checked == true) {
-                                selected.add(symbol);
-                              } else {
-                                selected.remove(symbol);
-                              }
-                            }),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (error != null)
+                          Text(
+                            error!,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        FilledButton(
+                          onPressed: busy || selected.isEmpty
+                              ? null
+                              : () => add(
+                                  profile,
+                                  info['mainnet'] == true,
+                                  ids.any(selected.contains)
+                                      ? ids.where(on).toList()
+                                      : null,
+                                  {
+                                    for (final coin in ['SOL', 'TRX'])
+                                      if (selected.contains(coin) ||
+                                          selected.contains('$coin/USDT'))
+                                        coin: on('$coin/USDT'),
+                                  },
+                                ),
+                          child: Text(
+                            busy
+                                ? 'Saving…'
+                                : selected.any(active.contains)
+                                ? 'Save changes'
+                                : 'Add selected assets',
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: busy ? null : finish,
+                          child: const Text('Done'),
+                        ),
+                      ],
                     ),
-                  if (error != null)
-                    Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  FilledButton(
-                    onPressed: busy || selected.isEmpty
-                        ? null
-                        : () => add(profile, info['mainnet'] == true),
-                    child: Text(
-                      busy ? 'Adding assets…' : 'Add selected assets',
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: busy ? null : finish,
-                    child: const Text('Done'),
                   ),
                 ],
               );

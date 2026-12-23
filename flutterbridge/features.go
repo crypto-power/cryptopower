@@ -101,7 +101,35 @@ func (s *Service) setPreference(p featureParams) (any, error) {
 	return s.settings(), nil
 }
 
+// BTC recovery advances in batches independently of the header tip.
+// Only watch (serialized by the service) updates these timing samples.
+type recoverySample struct {
+	start, last     int32
+	since, advanced time.Time
+}
+
+func (r *recoverySample) progress(current, target int32, now time.Time) syncReport {
+	current = max(0, min(current, target))
+	if r.since.IsZero() || current < r.last || now.Sub(r.advanced) > 90*time.Second {
+		*r = recoverySample{start: current, last: current, since: now, advanced: now}
+	}
+	if current > r.last {
+		r.last, r.advanced = current, now
+	}
+	report := syncReport{stage: "recovery", current: current, target: target, updated: now}
+	if target <= 0 {
+		return report
+	}
+	report.units = min(99999, int32(int64(current)*100000/int64(target)))
+	// Estimate throughput only from blocks processed during this session.
+	if elapsed := now.Sub(r.since); current > r.start && elapsed >= 15*time.Second {
+		report.remaining = int64(elapsed.Seconds() * float64(target-current) / float64(current-r.start))
+	}
+	return report
+}
+
 type activity struct {
+	recovery     recoverySample
 	events       *diagnosticLog
 	wallet       w.Asset
 	revision     atomic.Uint64
@@ -250,20 +278,32 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 	var timestamp int64
 	synced, peers := wallet.IsSynced(), wallet.ConnectedPeers()
 	rescanning := wallet.IsRescanning()
+	syncing := wallet.IsSyncing()
 	report := a.syncStatus(synced && !rescanning, peers)
-	target := report.target
 	if block := wallet.GetBestBlock(); block != nil {
 		height, timestamp = block.Height, block.Timestamp
 	}
 	active, phase := mixerActivity(wallet)
+
+	if wallet.GetAssetType() == utils.BTCWalletAsset && syncing && !synced &&
+		height > 0 && height >= report.target && wallet.WalletOpened() && wallet.Internal().BTC != nil {
+		scanned := wallet.Internal().BTC.Manager.SyncedTo().Height
+		report = a.recovery.progress(scanned, height, time.Now())
+		if peers == 0 {
+			report.remaining = 0
+		}
+	} else {
+		a.recovery = recoverySample{}
+	}
 	return object{
 		"discoveryPasswordRequired": discoveryPasswordRequired(wallet),
 		"mixerActive":               active,
 		"mixerPhase":                phase,
 		"syncHeight":                height, "blockTimestamp": timestamp, "syncStage": report.stage, "syncCurrent": report.current,
-		"syncTarget":           target,
+		"syncTarget":           report.target,
 		"network":              s.manager.NetType(),
 		"autoSync":             wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false),
+		"balanceRevision":      s.balanceRevision.Load(),
 		"ratesRevision":        s.rateRevision.Load(),
 		"proposalRevision":     s.proposalRevision.Load(),
 		"walletId":             id,
@@ -274,7 +314,7 @@ func (s *Service) watch(wallet w.Asset) (any, error) {
 		"syncRemainingSeconds": report.remaining,
 		"peers":                peers,
 		"synced":               synced,
-		"syncing":              wallet.IsSyncing(),
+		"syncing":              syncing,
 		"rescanning":           rescanning,
 	}, nil
 }
@@ -432,10 +472,19 @@ func (s *Service) feature(req request) (any, error) {
 		}
 		if err == nil && (p.Name == "privacy" || p.Name == "exchange") {
 			s.rateRevision.Add(1)
+			if !s.manager.ExchangeRateFetchingEnabled() {
+				for _, op := range s.operations {
+					if op.service == "startup-balances" {
+						op.cancel()
+					}
+				}
+			}
 		}
 		return result, err
 	case "feeRates", "checkUpdate":
 		return s.publicAPI(req.Method, p)
+	case "refreshMissingBalances":
+		return s.refreshMissingBalances()
 	case "dashboard":
 		return s.dashboard(), nil
 	case "refreshMarket":

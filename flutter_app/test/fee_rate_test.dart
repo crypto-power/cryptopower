@@ -7,6 +7,7 @@ import 'fake_wallet_backend.dart';
 class _Fees extends FakeWalletBackend {
   final prepared = <Map<String, Object?>>[];
   final sent = <Map<String, Object?>>[];
+  bool chargeProcessing = false;
   bool ignoreRate = false;
 
   @override
@@ -21,6 +22,10 @@ class _Fees extends FakeWalletBackend {
       return {
         ...data,
         'draft': 9,
+        if (chargeProcessing) ...{
+          'serviceFee': '0.00001000 BTC',
+          'serviceFeeAddress': 'fixture-payee',
+        },
         'estimatedSizeUnit': 'vB',
         'feeRate': ignoreRate ? 50000 : params['feeRate'] ?? 50000,
       };
@@ -39,7 +44,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final backend = _Fees();
+      final backend = _Fees()..chargeProcessing = asset == 'BTC';
       await tester.pumpWidget(
         MaterialApp(
           home: SendScreen(backend: backend, walletId: 7, asset: asset),
@@ -83,6 +88,16 @@ void main() {
       await tester.tap(field('confirm'));
       await tester.pumpAndSettle();
       expect(find.text('Fee rate: 2500 $unit/kvB · 250 vB'), findsOneWidget);
+      expect(find.textContaining('Estimated network fee:'), findsOneWidget);
+      if (asset == 'BTC') {
+        expect(find.text('Processing fee: 0.00001000 BTC'), findsOneWidget);
+        expect(find.text('fixture-payee'), findsOneWidget);
+        expect(find.text('Total cost: 0.01002000 BTC'), findsOneWidget);
+        expect(find.text('Balance after send: 0.73998000 BTC'), findsOneWidget);
+      } else {
+        expect(find.textContaining('Processing fee'), findsNothing);
+        expect(find.text('Total cost: 0.01001000 LTC'), findsOneWidget);
+      }
       await tester.tap(find.text('Confirm and send'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -90,6 +105,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(backend.sent.single['feeRate'], 2500);
       expect(backend.sent.single['draft'], 9);
+      expect(
+        backend.sent.single['serviceFee'],
+        asset == 'BTC' ? '0.00001000 BTC' : null,
+      );
+      expect(
+        backend.sent.single['serviceFeeAddress'],
+        asset == 'BTC' ? 'fixture-payee' : null,
+      );
     });
   }
 }

@@ -1,3 +1,4 @@
+import 'passcode.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'asset_badge.dart';
+import 'chain_wallet.dart';
 import 'backend/operations.dart';
 import 'backend/wallet_backend.dart';
 import 'seed_backup.dart';
@@ -30,26 +32,94 @@ class _ProfileBackend implements WalletBackend {
   Future<void> close() async {}
 }
 
+WalletBackend evmProfile(WalletBackend backend, String? id) =>
+    id == null ? backend : _ProfileBackend(backend, id);
+
+typedef _Account = ({
+  WalletBackend backend,
+  String name,
+  Map<String, dynamic> info,
+});
+
 class EvmEntry extends StatefulWidget {
-  const EvmEntry(this.backend, {super.key, this.hidden = false});
+  const EvmEntry(
+    this.backend, {
+    super.key,
+    this.hidden = false,
+    this.chains = const [],
+    this.quotes = const {},
+    this.ratesEnabled = false,
+    this.refreshWallets,
+  });
   final WalletBackend backend;
   final bool hidden;
+  final List<Map> chains;
+  final AssetQuotes quotes;
+  final bool ratesEnabled;
+  final VoidCallback? refreshWallets;
   @override
   State<EvmEntry> createState() => _EvmEntryState();
 }
 
 class _EvmEntryState extends State<EvmEntry> {
   Timer? discovery;
-  Future<Map<String, dynamic>> load() async {
+  Future<void> refreshAssets(List<_Account> accounts) async {
+    if (!widget.ratesEnabled) {
+      final confirmed = await confirmAction(
+        context,
+        'Refresh network wallets?',
+        'Fetch balances and recent activity for Ethereum-compatible wallets. This shares their public addresses with the enabled networks’ providers.',
+      );
+      if (!mounted || !confirmed) return;
+    }
+    for (final account in accounts) {
+      if (account.info['verified'] != true || account.info['privacy'] == true) {
+        continue;
+      }
+      try {
+        await account.backend.call('evmRefreshAssets');
+      } on WalletBackendException catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(e.toString())));
+        }
+      }
+      if (!mounted) return;
+    }
+    refresh();
+  }
+
+  Future<List<_Account>> load() async {
     final backend = widget.backend;
     final result = await backend.call('evmWallets');
+    final profiles = (result['profiles'] as List? ?? []).cast<Map>();
+    final scopedAccounts = await Future.wait<_Account>(
+      profiles.map((p) async {
+        final scoped = _ProfileBackend(backend, p['id'] as String);
+        Map<String, dynamic> info = {'unavailable': true};
+        if (p['unavailable'] != true) {
+          try {
+            info = await scoped.call('evmWallets');
+          } on Object {
+            // Keep the other wallets accessible when a profile fails.
+            info = {'failed': true};
+          }
+        }
+        return (backend: scoped, name: p['name'] as String, info: info);
+      }),
+    );
+    final accounts = <_Account>[
+      ...scopedAccounts,
+      (backend: backend, name: 'Standalone EVM wallet', info: result),
+    ];
     if (mounted && backend == widget.backend) {
       discovery?.cancel();
-      if (result['discovery'] == 'running') {
+      if (accounts.any((a) => a.info['discovery'] == 'running')) {
         discovery = Timer(const Duration(seconds: 2), refresh);
       }
     }
-    return result;
+    return accounts;
   }
 
   @override
@@ -58,7 +128,7 @@ class _EvmEntryState extends State<EvmEntry> {
     super.dispose();
   }
 
-  late Future<Map<String, dynamic>> data = load();
+  late Future<List<_Account>> data = load();
   void refresh() {
     final next = load();
     setState(() {
@@ -74,13 +144,14 @@ class _EvmEntryState extends State<EvmEntry> {
     }
   }
 
-  Future<void> open(int id, String? contract) async {
+  Future<void> open(WalletBackend backend, int id, String? contract) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => EvmWallet(
-          widget.backend,
+          backend,
           hidden: widget.hidden,
           initialChainId: id,
+          quotes: widget.quotes,
           initialContract: contract,
         ),
       ),
@@ -100,10 +171,14 @@ class _EvmEntryState extends State<EvmEntry> {
         );
       }
       if (!state.hasData) return const LinearProgressIndicator();
-      final info = state.data!;
-      final balances = info['balances'] as Map? ?? {};
-      final verified = info['verified'] == true;
-      Widget asset(Map net, [Map? token]) {
+      final accounts = state.data!;
+      final owners = accounts.where((a) => a.info['exists'] == true).length;
+      final amounts = <String, List<String?>>{};
+      Widget asset(_Account account, Map net, [Map? token]) {
+        final info = account.info;
+        final balances = info['balances'] as Map? ?? {};
+        final verified = info['verified'] == true;
+
         final id = net['chainId'] as int;
         final name = net['name'] as String;
         final symbol = (token?['symbol'] ?? net['symbol']) as String;
@@ -120,52 +195,34 @@ class _EvmEntryState extends State<EvmEntry> {
             : custom
             ? '$name · ${address!.substring(0, 8)}…${address.substring(address.length - 4)}'
             : name;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Card(
-            clipBehavior: Clip.antiAlias,
-            child: ListTile(
-              key: ValueKey('wallet-$id/${address ?? symbol}'),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 6,
-              ),
-              leading: AssetBadge(
-                custom ? '?' : symbol,
-                chainId: token == null ? id : null,
-              ),
-              title: Text(
-                title,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 18,
-                ),
-              ),
-              subtitle: Text(
-                info['mainnet'] == true ? '$subtitle · Mainnet' : subtitle,
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (!verified)
-                    Text(info['exists'] == true ? 'Back up' : 'Set up')
-                  else if (value != null)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: MediaQuery.sizeOf(context).width * .27,
-                      ),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(widget.hidden ? '••••' : '$value $symbol'),
-                      ),
-                    )
-                  else if (widget.hidden)
-                    const Text('••••'),
-                  const Icon(Icons.chevron_right),
-                ],
-              ),
-              onTap: () => open(id, address),
+        if (!custom && verified) (amounts[symbol] ??= []).add(value as String?);
+        final owner = owners > 1 ? ' · ${account.name}' : '';
+        return Card(
+          margin: const EdgeInsets.only(bottom: 6),
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            dense: true,
+            minTileHeight: 56,
+            key: ValueKey('wallet-$id/${address ?? symbol}'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+            leading: AssetBadge(
+              custom ? '?' : symbol,
+              chainId: token == null ? id : null,
             ),
+            title: Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+            subtitle: Text('$subtitle$owner'),
+            trailing: !verified
+                ? Text(info['exists'] == true ? 'Back up' : 'Set up')
+                : AssetAmounts(
+                    symbol,
+                    value,
+                    custom ? null : widget.quotes[symbol]?.price,
+                    widget.hidden,
+                  ),
+            onTap: () => open(account.backend, id, address),
           ),
         );
       }
@@ -182,58 +239,145 @@ class _EvmEntryState extends State<EvmEntry> {
           icon: const Icon(Icons.refresh),
         ),
       );
-      final profiles = (info['profiles'] as List? ?? []).cast<Map>();
-      final networks = (info['networks'] as List).cast<Map>();
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (info['discovery'] == 'running') const LinearProgressIndicator(),
-          if (info['discovery'] == 'partial')
+      Widget grouped(String kind, MapEntry<String, List<Widget>> group) {
+        if (group.value.length == 1 &&
+            (kind == 'coin' || group.value.first is! ChainEntry)) {
+          return group.value.single;
+        }
+        return Card(
+          margin: const EdgeInsets.only(bottom: 6),
+          clipBehavior: Clip.antiAlias,
+          child: ExpansionTile(
+            key: ValueKey('$kind-${group.key}'),
+            dense: true,
+            minTileHeight: 56,
+            tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+            leading: AssetBadge(group.key),
+            title: Text(
+              group.key,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            subtitle: const Text('Select network'),
+            trailing: AssetAmounts(
+              group.key,
+              combinedBalance(amounts[group.key] ?? [null]),
+              widget.quotes[group.key]?.price,
+              widget.hidden,
+              action: const Icon(Icons.keyboard_arrow_down),
+            ),
+            children: group.value,
+          ),
+        );
+      }
+
+      final nativeGroups = <String, List<Widget>>{};
+      final groups = <String, List<Widget>>{};
+      final custom = <Widget>[];
+      final rows = <Widget>[];
+      for (final account in accounts) {
+        final info = account.info;
+        if (info['failed'] == true) {
+          rows.add(
+            TextButton(
+              onPressed: refresh,
+              child: const Text('Retry loading network wallets'),
+            ),
+          );
+          continue;
+        }
+        if (info['unavailable'] == true) {
+          rows.add(unavailable());
+          continue;
+        }
+        if (info['discovery'] == 'running') {
+          rows.add(const LinearProgressIndicator());
+        }
+        if (info['discovery'] == 'partial') {
+          rows.add(
             const Text(
               'Some balances or activity could not be loaded. Open a network to refresh it.',
             ),
-          for (final p in profiles) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                p['name'] as String,
-                style: Theme.of(context).textTheme.titleMedium,
+          );
+        }
+        final networks = (info['networks'] as List).cast<Map>();
+        if (info['verified'] != true) {
+          final setup = [for (final net in networks) asset(account, net)];
+          if (accounts.length > 1 &&
+              account == accounts.last &&
+              info['exists'] != true) {
+            rows.add(
+              ExpansionTile(
+                title: const Text('Create or restore separately'),
+                children: setup,
               ),
+            );
+          } else {
+            rows.addAll(setup);
+          }
+          continue;
+        }
+        for (final net in networks) {
+          (nativeGroups[net['symbol'] as String] ??= []).add(
+            asset(account, net),
+          );
+        }
+        for (final net in networks) {
+          for (final token in (net['tokens'] as List? ?? []).cast<Map>()) {
+            final symbol = token['symbol'] as String;
+            final tile = asset(account, net, token);
+            // Imported contracts can claim any symbol. Only group catalog entries.
+            if (token['custom'] != true) {
+              (groups[symbol] ??= []).add(tile);
+            } else {
+              custom.add(tile);
+            }
+          }
+        }
+      }
+      for (final chain in widget.chains) {
+        final coin = chain['chain'] as String;
+        final multiple =
+            widget.chains.where((c) => c['chain'] == coin).length > 1;
+        for (final isToken in [
+          false,
+          if (chain["usdtEnabled"] != false) true,
+        ]) {
+          final ticker = isToken ? 'USDT' : coin;
+          (amounts[ticker] ??= []).add(
+            chain['balances']?[isToken ? 'usdt' : 'native'],
+          );
+          final target = isToken ? groups : nativeGroups;
+          (target[ticker] ??= []).add(
+            ChainEntry(
+              backend: widget.backend,
+              profile: chain,
+              hidden: widget.hidden,
+              usdt: isToken,
+              showName: multiple,
+              quotes: widget.quotes,
+              refreshWallets: widget.refreshWallets,
             ),
-            if (p['unavailable'] == true)
-              unavailable()
-            else
-              EvmEntry(
-                _ProfileBackend(widget.backend, p['id'] as String),
-                key: ValueKey(p['id']),
-                hidden: widget.hidden,
-              ),
-          ],
-          if (profiles.isNotEmpty) const Text('Standalone EVM wallet'),
-          if (info['unavailable'] == true)
-            unavailable()
-          else if (profiles.isEmpty || info['exists'] == true)
-            for (final net in networks) asset(net)
-          else
-            ExpansionTile(
-              title: const Text('Create or restore separately'),
-              children: [for (final net in networks) asset(net)],
+          );
+        }
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final group in nativeGroups.entries) grouped('coin', group),
+          for (final group in groups.entries) grouped('token', group),
+          ...custom,
+          if (widget.refreshWallets != null &&
+              accounts.any(
+                (a) => a.info['verified'] == true && a.info['privacy'] != true,
+              ))
+            TextButton.icon(
+              onPressed: accounts.any((a) => a.info['discovery'] == 'running')
+                  ? null
+                  : () => refreshAssets(accounts),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Refresh EVM balances and history'),
             ),
-          if (verified &&
-              networks.any(
-                (n) => (n['tokens'] as List?)?.isNotEmpty == true,
-              )) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-              child: Text(
-                'Tokens',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-            ),
-            for (final net in networks)
-              for (final t in (net['tokens'] as List? ?? []).cast<Map>())
-                asset(net, t),
-          ],
+          ...rows,
         ],
       );
     },
@@ -247,8 +391,12 @@ class EvmWallet extends StatefulWidget {
     this.hidden = false,
     this.initialChainId,
     this.initialContract,
+    this.initialSend = false,
+    this.quotes = const {},
   });
   final int? initialChainId;
+  final bool initialSend;
+  final AssetQuotes quotes;
   final String? initialContract;
   final WalletBackend backend;
   final bool hidden;
@@ -352,8 +500,23 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
           throw const WalletBackendException('This token is no longer listed.');
         }
       }
+      if (status == null && widget.initialSend) {
+        if (info['verified'] != true ||
+            info['exists'] != true ||
+            info['privacy'] == true ||
+            info['networks'][network]['readOnly'] == true) {
+          throw const WalletBackendException(
+            'Sending is unavailable for this wallet or network.',
+          );
+        }
+        sending = true;
+      }
       setState(() {
         status = info;
+        if (info['verified'] == true) {
+          balance =
+              info['balances']?['${chain["chainId"]}/${contract ?? symbol}'];
+        }
         transfers
           ..clear()
           ..addAll(
@@ -535,17 +698,29 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
       );
       if (!mounted || !allowed || generation != epoch) return;
     }
-    final password = await passwordFor(
-      context,
-      'Set a spending password',
-      label: 'At least 10 characters',
-    );
-    if (!mounted || generation != epoch || password == null) return;
-    final confirm = await passwordFor(context, 'Repeat spending password');
-    if (!mounted || generation != epoch || confirm == null) return;
-    if (password != confirm) {
-      throw const WalletBackendException('Passwords do not match.');
+    WalletAccess? access;
+    final String? password;
+    if (usesWalletPasscode) {
+      access = await WalletAccess.request(
+        context,
+        'Unlock to continue',
+        setup: true,
+      );
+      password = access?.credential;
+    } else {
+      password = await passwordFor(
+        context,
+        'Set a spending password',
+        label: 'At least 10 characters',
+      );
+      if (!mounted || generation != epoch || password == null) return;
+      final confirm = await passwordFor(context, 'Repeat spending password');
+      if (!mounted || generation != epoch || confirm == null) return;
+      if (password != confirm) {
+        throw const WalletBackendException('Passwords do not match.');
+      }
     }
+    if (!mounted || generation != epoch || password == null) return;
     final info = await backend.call(restoring ? 'evmRestore' : 'evmCreate', {
       'passphrase': password,
       if (mainnet) 'confirmMainnet': true,
@@ -554,13 +729,24 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
     if (!mounted) return;
     phrase.clear();
     setState(() => status = info);
-    if (!restoring && generation == epoch) await backup();
+    await access?.options(context, backend);
+    if (mounted && !restoring && generation == epoch) await backup();
   }
 
   Future<void> refresh() async {
     setState(() => balance = null);
     final data = await backend.perform('evmBalance', params);
-    if (mounted) setState(() => balance = data['amount'] as String);
+    if (mounted) {
+      setState(() {
+        balance = data['amount'] as String;
+        (status!['balances'] ??=
+                <
+                  String,
+                  dynamic
+                >{})['${chain["chainId"]}/${contract ?? symbol}'] =
+            balance;
+      });
+    }
   }
 
   Future<void> receive() async {
@@ -667,6 +853,7 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
       address.clear();
       amount.clear();
       balance = null;
+      status?['balances'] = null;
     });
   }
 
@@ -683,7 +870,8 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
       limit = 20;
       address.clear();
       amount.clear();
-      balance = null;
+      balance =
+          status?['balances']?['${chain["chainId"]}/${contract ?? symbol}'];
       error = null;
       sending = false;
     });
@@ -768,6 +956,14 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
     ).host;
     final private = status!['privacy'] == true;
     return [
+      AssetHeader(
+        symbol: symbol,
+        network: chain['name'],
+        amount: balance,
+        price: widget.quotes[symbol]?.price,
+        hidden: widget.hidden,
+        custom: token?['custom'] == true,
+      ),
       panel([
         DropdownButtonFormField<int>(
           initialValue: network,
@@ -829,11 +1025,6 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
               child: const Text('Remove token'),
             ),
         ],
-        const Text('Balance'),
-        Text(
-          '${widget.hidden ? "••••" : balance ?? "—"} $symbol',
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
         if (private)
           const Text(
             'Network privacy is on. Balance checks and transfers are disabled.',
@@ -1039,24 +1230,6 @@ class _EvmWalletState extends State<EvmWallet> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      bottom: mainnet
-          ? PreferredSize(
-              preferredSize: const Size.fromHeight(28),
-              child: Container(
-                width: double.infinity,
-                color: Theme.of(context).colorScheme.tertiaryContainer,
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Text(
-                  'Mainnet · Real funds',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onTertiaryContainer,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            )
-          : null,
       title: Text(
         status == null ? 'Wallet' : '${chain["name"]} · $symbol',
         overflow: TextOverflow.ellipsis,
