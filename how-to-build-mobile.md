@@ -46,32 +46,3 @@ shorebird patch ios --release-version VERSION+BUILD
 
 Ship changes to the Go backend, native plugins or platform code through a
 new store release.
-
-## Codemagic
-
-Use the `flutter` branch in [Cryptopower settings](https://codemagic.io/app/65691ec8fbd9eb526bbfe5b0/settings).
-Run `verify` manually to compile both testnet apps without distribution
-credentials. The `prod` workflow runs on a pushed `release-vX.Y.Z` tag
-matching the version in `pubspec.yaml`. Tag the tested Flutter commit.
-A matching tag starts a real Google Play production release and App Store
-review submission. Ordinary pushes and pull requests do not deploy.
-
-The build number is the pubspec build suffix plus Codemagic's project build
-number. Keep the suffix at least as high as the last manually shipped
-build number. Use the resulting version and build number for Shorebird
-patches. Both workflows use the example exchange settings without private
-API credentials, matching the local checkout.
-
-Use the existing `Codemagic` App Store Connect integration and save these
-app-specific secrets in the `cryptopower` environment group.
-
-- `CP_KEYSTORE_BASE64` holds the base64-encoded Android upload keystore.
-  Set `CP_KEY_ALIAS`, `CP_STORE_PASSWORD` and `CP_KEY_PASSWORD` for that key.
-- `CERTIFICATE_PRIVATE_KEY` holds the PEM private key used by the Codemagic
-  CLI to fetch or create an Apple distribution certificate and profile.
-- `GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS` holds the raw JSON for a service
-  account with release access to the Cryptopower Play listing.
-- `SHOREBIRD_TOKEN` authorizes CI releases for Cryptopower Wallet.
-
-Restrict release tag creation to trusted maintainers. Verify the store
-metadata, export compliance and signing identities before tagging.
