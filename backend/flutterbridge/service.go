@@ -19,6 +19,8 @@ import (
 )
 
 type Service struct {
+	instantDraft                  *instantDraft
+	instantBalances               sync.Map
 	chainReview                   *chainReview
 	chainAddresses, chainBalances sync.Map
 	evmReview                     *evm.Review
@@ -62,6 +64,7 @@ type response struct {
 const protocolVersion = 1
 
 type walletInfo struct {
+	Instant   bool   `json:"instant,omitempty"`
 	ID        int    `json:"id"`
 	Name      string `json:"name"`
 	Asset     string `json:"asset"`
@@ -71,6 +74,7 @@ type walletInfo struct {
 }
 
 type walletParams struct {
+	Instant       bool   `json:"instant,omitempty"`
 	Asset         string `json:"asset"`
 	Name          string `json:"name"`
 	Passphrase    string `json:"passphrase"`
@@ -88,6 +92,7 @@ type walletResult struct {
 }
 
 type walletOverview struct {
+	Instant           bool          `json:"instant,omitempty"`
 	BitcoinMixer      bool          `json:"bitcoinMixer,omitempty"`
 	Mixer             *mixerSummary `json:"mixer,omitempty"`
 	ActivitySupported bool          `json:"activitySupported"`
@@ -310,6 +315,8 @@ func (s *Service) Call(payload string) string {
 			s.manager.SaveAppConfigValue(key, true)
 		}
 		result = object{"firstLaunch": !seen && !s.manager.IsStartupSecuritySet() && len(s.manager.AllWallets()) == 0}
+	case "instantRefresh", "instantPrepare", "instantSend":
+		result, err = s.instantCall(req)
 	case "walletOverview":
 		result, err = s.walletOverview(req.Params)
 	case "setWalletAutoSync":
@@ -673,9 +680,14 @@ func (s *Service) deleteWallet(params json.RawMessage) error {
 	if input.WalletID == nil || *input.WalletID < 0 {
 		return errors.New("wallet id is required")
 	}
+	wallet := s.manager.WalletWithID(*input.WalletID)
 	s.unwatch(*input.WalletID)
 	if err := s.manager.DeleteWallet(*input.WalletID, input.Passphrase); err != nil {
 		return fmt.Errorf("delete wallet: %w", err)
+	}
+	s.instantBalances.Delete(wallet)
+	if s.instantDraft != nil && s.instantDraft.wallet == wallet {
+		s.instantDraft = nil
 	}
 	return nil
 }
@@ -892,6 +904,7 @@ func (s *Service) status() (map[string]any, error) {
 	}
 	for _, w := range wallets {
 		infos = append(infos, walletInfo{
+			Instant:   isInstant(w),
 			ID:        w.GetWalletID(),
 			Name:      w.GetWalletName(),
 			Asset:     w.GetAssetType().String(),
@@ -941,6 +954,14 @@ func (s *Service) walletOverviewFor(walletID int) (walletOverview, error) {
 		Syncing:      wallet.IsSyncing(),
 		Peers:        wallet.ConnectedPeers(),
 	}
+	if isInstant(wallet) {
+		overview.Instant = true
+		overview.AutoSync = false
+		if v, ok := s.instantBalances.Load(wallet); ok && overview.Opened {
+			overview.Total = v.(string)
+		}
+		return overview, nil
+	}
 	if block := wallet.GetBestBlock(); block != nil {
 		overview.BlockHeight = block.Height
 	}
@@ -976,6 +997,9 @@ func (s *Service) setWalletAutoSync(params json.RawMessage) (walletOverview, err
 	wallet := s.manager.WalletWithID(*input.WalletID)
 	if wallet == nil {
 		return walletOverview{}, errors.New("wallet not found")
+	}
+	if isInstant(wallet) {
+		return walletOverview{}, errors.New("Instant wallets use explorer refresh instead of SPV")
 	}
 	if *input.Enabled {
 		if !wallet.IsConnectedToNetwork() {
@@ -1030,6 +1054,9 @@ func (s *Service) createWallet(params json.RawMessage) (walletResult, error) {
 		return walletResult{}, errors.New("a wallet with that name already exists")
 	}
 
+	if input.Instant && s.manager.NetType() != utils.Mainnet {
+		return walletResult{}, errInstantNetwork
+	}
 	var w sharedwallet.Asset
 	switch asset {
 	case utils.DCRWalletAsset:
@@ -1042,7 +1069,7 @@ func (s *Service) createWallet(params json.RawMessage) (walletResult, error) {
 	if err != nil {
 		return walletResult{}, err
 	}
-	return summarizeWallet(w), nil
+	return summarizeWallet(w), configureInstant(w, input.Instant)
 }
 
 func (s *Service) restoreWallet(params json.RawMessage) (walletResult, error) {
@@ -1069,6 +1096,9 @@ func (s *Service) restoreWallet(params json.RawMessage) (walletResult, error) {
 		return walletResult{}, errors.New("a wallet with that name already exists")
 	}
 
+	if input.Instant && s.manager.NetType() != utils.Mainnet {
+		return walletResult{}, errInstantNetwork
+	}
 	var w sharedwallet.Asset
 	switch asset {
 	case utils.DCRWalletAsset:
@@ -1081,7 +1111,7 @@ func (s *Service) restoreWallet(params json.RawMessage) (walletResult, error) {
 	if err != nil {
 		return walletResult{}, err
 	}
-	return summarizeWallet(w), nil
+	return summarizeWallet(w), configureInstant(w, input.Instant)
 }
 
 func (s *Service) importWatchOnly(params json.RawMessage) (walletResult, error) {

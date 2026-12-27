@@ -347,46 +347,56 @@ class _SyncCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
-            Row(
-              children: [
-                Icon(
-                  Icons.circle,
-                  size: 14,
-                  color: online
-                      ? const Color(0xff41bf53)
-                      : colors.onSurfaceVariant,
-                ),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    online
-                        ? 'Online, connected to $peers ${peers == 1 ? 'peer' : 'peers'}'
-                        : 'Offline, no connected peers.',
-                    style: const TextStyle(fontSize: 14, letterSpacing: 0),
-                  ),
-                ),
-                GioSwitch(value: enabled, onChanged: toggle),
-                const SizedBox(width: 7),
-                const Text('Sync', style: TextStyle(fontSize: 14)),
-              ],
-            ),
-            const SizedBox(height: 14),
-            if (enabled && wallet['discoveryPasswordRequired'] == true)
-              OutlinedButton(
-                onPressed: toggle == null ? null : () => toggle!(true),
-                child: const Text('Resume account discovery'),
+            if (wallet['instant'] == true)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.bolt_outlined),
+                title: const Text('Instant wallet'),
+                subtitle: Text('Open to refresh, send or receive $asset'),
+                onTap: open,
               )
-            else if (busy)
-              WalletSyncProgress({...wallet, ...activity}, asset: asset)
             else ...[
-              _GoStatusLine(
-                label: 'Latest block',
-                value: '${wallet['blockHeight'] ?? 0}',
+              Row(
+                children: [
+                  Icon(
+                    Icons.circle,
+                    size: 14,
+                    color: online
+                        ? const Color(0xff41bf53)
+                        : colors.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      online
+                          ? 'Online, connected to $peers ${peers == 1 ? 'peer' : 'peers'}'
+                          : 'Offline, no connected peers.',
+                      style: const TextStyle(fontSize: 14, letterSpacing: 0),
+                    ),
+                  ),
+                  GioSwitch(value: enabled, onChanged: toggle),
+                  const SizedBox(width: 7),
+                  const Text('Sync', style: TextStyle(fontSize: 14)),
+                ],
               ),
-              _GoStatusLine(
-                label: 'Syncing progress',
-                value: wallet['synced'] == true ? 'Complete' : 'Not Synced',
-              ),
+              const SizedBox(height: 14),
+              if (enabled && wallet['discoveryPasswordRequired'] == true)
+                OutlinedButton(
+                  onPressed: toggle == null ? null : () => toggle!(true),
+                  child: const Text('Resume account discovery'),
+                )
+              else if (busy)
+                WalletSyncProgress({...wallet, ...activity}, asset: asset)
+              else ...[
+                _GoStatusLine(
+                  label: 'Latest block',
+                  value: '${wallet['blockHeight'] ?? 0}',
+                ),
+                _GoStatusLine(
+                  label: 'Syncing progress',
+                  value: wallet['synced'] == true ? 'Complete' : 'Not Synced',
+                ),
+              ],
             ],
             if (pager != null) ...[
               const SizedBox(height: 5),
@@ -412,7 +422,10 @@ class _Portfolio {
       final balance = double.tryParse(
         (w['total'] as String? ?? '').split(' ').first,
       );
-      if (balance == null) continue;
+      if (balance == null) {
+        if (w['instant'] == true) partial = true;
+        continue;
+      }
       amounts[symbol] = (amounts[symbol] ?? 0) + balance;
     }
     // Keep the native wallet carousel separate from network holdings.
@@ -452,7 +465,7 @@ class _Portfolio {
       : _usd(values.values.fold<double>(0, (a, b) => a + b!));
   String amount(String symbol) {
     final n = amounts[symbol];
-    if (n == null) return 'Locked';
+    if (n == null) return partial ? 'Refresh wallet' : 'Locked';
     return '${n.toStringAsFixed(8).replaceFirst(RegExp(r'\.?0+$'), '')} $symbol';
   }
 }

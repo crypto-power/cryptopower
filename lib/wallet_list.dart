@@ -158,7 +158,10 @@ class _WalletListState extends State<_WalletList> {
                                 ),
                               ),
                               Text(
-                                single && wallets.single['watchOnly'] == true
+                                single && wallets.single['instant'] == true
+                                    ? '$ticker · Instant'
+                                    : single &&
+                                          wallets.single['watchOnly'] == true
                                     ? '$ticker · Watch-only'
                                     : ticker,
                                 style: TextStyle(
@@ -173,6 +176,8 @@ class _WalletListState extends State<_WalletList> {
                         amounts(
                           total
                               ? widget.portfolio.amount(ticker)
+                              : wallets.any((w) => w['instant'] == true)
+                              ? 'Refresh'
                               : wallets.isEmpty
                               ? '0 $ticker'
                               : null,
@@ -245,7 +250,9 @@ class _WalletListState extends State<_WalletList> {
                                           size: 16,
                                         ),
                                       Text(
-                                        w['synced'] == true
+                                        w['instant'] == true
+                                            ? 'Instant'
+                                            : w['synced'] == true
                                             ? 'Synced'
                                             : w['syncing'] == true
                                             ? 'Syncing'
@@ -266,7 +273,9 @@ class _WalletListState extends State<_WalletList> {
                               ),
                             ),
                             amounts(
-                              w['total'] == null
+                              w['instant'] == true && w['total'] == ''
+                                  ? 'Refresh'
+                                  : w['total'] == null
                                   ? null
                                   : formatWalletAmount(w['total'], ticker),
                               w['total'] == null

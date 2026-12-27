@@ -117,6 +117,7 @@ func (s *Service) profiles() (object, error) {
 }
 
 type profileParams struct {
+	Instant                        bool
 	HideChains                     []string
 	Name, Passphrase, Seed, Asset  string
 	WalletID                       *int
@@ -133,6 +134,9 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 	var result walletResult
 	if json.Unmarshal(req.Params, &in) != nil || len([]rune(strings.TrimSpace(in.Passphrase))) < 10 {
 		return result, errors.New("use a spending password of at least 10 characters")
+	}
+	if in.Instant && s.manager.NetType() != utils.Mainnet {
+		return result, errInstantNetwork
 	}
 	profile := shared.Profile{ID: rand.Text(), Name: strings.TrimSpace(in.Name)}
 	existing := map[string]bool{}
@@ -291,6 +295,9 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 		if err != nil {
 			return result, fmt.Errorf("could not enable %s. Check Wallets and use Add assets to resume", asset)
 		}
+		if err := configureInstant(w, in.Instant); err != nil {
+			return result, err
+		}
 		members = append(members, w)
 		if i == 0 {
 			result = summarizeWallet(w)
@@ -343,6 +350,9 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 			result.SyncWarning = "Wallet saved. Open your EVM networks to refresh balances and activity."
 		}
 		for _, member := range members {
+			if isInstant(member) {
+				continue
+			}
 			if s.manager.IsPrivacyModeOn() || startManualWalletSync(member, in.Passphrase) != nil {
 				result.SyncWarning = "Wallet saved. Open Wallets to start sync for any offline assets."
 			}
