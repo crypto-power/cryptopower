@@ -116,7 +116,11 @@ class _WalletListState extends State<_WalletList> {
         Future<void> addWallet() async {
           await openPage(
             context,
-            WalletSelectionScreen(backend: home.backend, initialAsset: ticker),
+            WalletSelectionScreen(
+              backend: home.backend,
+              initialAsset: ticker,
+              existingWallets: true,
+            ),
           );
           if (mounted) await reload();
         }
@@ -291,6 +295,14 @@ class _WalletListState extends State<_WalletList> {
         );
       }
 
+      Future<void> manage([String? asset]) async {
+        await openPage(
+          context,
+          ProfileAssets(home.backend, initialAsset: asset),
+        );
+        await reload();
+      }
+
       final chains = (snapshot.data!['profileNetworks'] as List? ?? [])
           .cast<Map>();
       return RefreshIndicator(
@@ -299,6 +311,14 @@ class _WalletListState extends State<_WalletList> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
           children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => manage(),
+                icon: const Icon(Icons.tune, size: 18),
+                label: const Text('Manage assets'),
+              ),
+            ),
             group('DCR', 'Decred'),
             group('BTC', 'Bitcoin'),
             group('LTC', 'Litecoin'),
@@ -333,19 +353,14 @@ class _WalletListState extends State<_WalletList> {
                         'Enable',
                         style: TextStyle(color: colors.primary),
                       ),
-                      onTap: () async {
-                        await openPage(
-                          context,
-                          ProfileAssets(home.backend, initialAsset: coin),
-                        );
-                        await reload();
-                      },
+                      onTap: () => manage(coin),
                     ),
                   ),
             if (snapshot.data!['evmAvailable'] == true)
               EvmEntry(
                 home.backend,
                 key: ObjectKey(status),
+                enableNetwork: manage,
                 hidden: widget.hidden,
                 chains: chains,
                 quotes: widget.quotes,

@@ -884,15 +884,13 @@ func (s *Service) status() (map[string]any, error) {
 	wallets := s.manager.AllWallets()
 	infos := make([]walletInfo, 0, len(wallets))
 	var networks []object
-	seen := map[string]bool{}
-	for _, w := range wallets {
-		if p := w.WalletProfile(); p.ID != "" && !seen[p.ID] && w.IsWalletBackedUp() {
-			seen[p.ID] = true
-			for _, chain := range s.profileChains(p.ID) {
-				balances, _ := s.chainBalances.Load("profile/" + p.ID + "/" + chain)
-				networks = append(networks, object{"walletId": w.GetWalletID(), "name": p.Name, "chain": chain, "network": s.manager.NetType(), "usdtEnabled": s.usdtEnabled(p.ID, chain), "balances": balances})
-			}
+	for _, p := range s.verifiedProfiles() {
+		for _, chain := range s.profileChains(p.ID) {
+			balances, _ := s.chainBalances.Load("profile/" + p.ID + "/" + chain)
+			networks = append(networks, object{"walletId": p.WalletID, "name": p.Name, "chain": chain, "network": s.manager.NetType(), "usdtEnabled": s.usdtEnabled(p.ID, chain), "balances": balances})
 		}
+	}
+	for _, w := range wallets {
 		infos = append(infos, walletInfo{
 			ID:        w.GetWalletID(),
 			Name:      w.GetWalletName(),
@@ -1166,8 +1164,19 @@ func (s *Service) verifySeed(params json.RawMessage) (map[string]bool, error) {
 		Passphrase string `json:"passphrase"`
 		Seed       string `json:"seed"`
 	}
-	if json.Unmarshal(params, &input) != nil || input.WalletID == nil || *input.WalletID < 0 || input.Passphrase == "" || input.Seed == "" {
+	if json.Unmarshal(params, &input) != nil || input.WalletID == nil || input.Passphrase == "" || input.Seed == "" {
 		return nil, errors.New("wallet id, seed and passphrase are required")
+	}
+	if *input.WalletID < 0 {
+		row, err := s.seedProfile(*input.WalletID)
+		if err != nil {
+			return nil, err
+		}
+		ok, err := s.seedVault(row.ID).Verify(input.Passphrase, input.Seed)
+		if err != nil || !ok {
+			return nil, errors.New("could not verify seed backup")
+		}
+		return map[string]bool{"verified": true}, nil
 	}
 	w := s.manager.WalletWithID(*input.WalletID)
 	if w == nil || w.IsWatchingOnlyWallet() {
@@ -1188,8 +1197,15 @@ func (s *Service) getSeed(params json.RawMessage) (string, error) {
 	if err := json.Unmarshal(params, &input); err != nil {
 		return "", errors.New("invalid getSeed parameters")
 	}
-	if input.WalletID == nil || *input.WalletID < 0 || input.Passphrase == "" {
+	if input.WalletID == nil || input.Passphrase == "" {
 		return "", errors.New("wallet id and passphrase are required")
+	}
+	if *input.WalletID < 0 {
+		row, err := s.seedProfile(*input.WalletID)
+		if err != nil {
+			return "", err
+		}
+		return s.seedVault(row.ID).Seed(input.Passphrase)
 	}
 	w := s.manager.WalletWithID(*input.WalletID)
 	if w == nil {

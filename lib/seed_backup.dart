@@ -17,6 +17,8 @@ class SeedBackupScreen extends StatefulWidget {
     this.evm = false,
     this.successLabel = 'Back to Wallets',
     this.seed,
+    this.profileChoices,
+    this.onSaved,
     required this.onDone,
   });
   final WalletBackend backend;
@@ -26,6 +28,8 @@ class SeedBackupScreen extends StatefulWidget {
   // Only the create-wallet flow has already authenticated.
   final String? seed;
   final VoidCallback onDone;
+  final VoidCallback? onSaved;
+  final Map<String, Object?>? profileChoices;
   @override
   State<SeedBackupScreen> createState() => _SeedBackupState();
 }
@@ -202,6 +206,31 @@ class _SeedBackupState extends State<SeedBackupScreen>
         },
       );
       verified = result['verified'] == true;
+      if (verified &&
+          widget.profileChoices != null &&
+          mounted &&
+          current == generation) {
+        try {
+          final updated = await widget.backend.call('addProfileAssets', {
+            ...widget.profileChoices!,
+            'walletId': widget.walletId,
+            'passphrase': passphrase,
+          });
+          if (mounted && updated['syncWarning'] != null) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(updated['syncWarning'])));
+          }
+        } on Object catch (e) {
+          if (!mounted) return;
+          discard();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Backup verified. Review Add assets. $e')),
+          );
+          widget.onDone();
+          return;
+        }
+      }
     } on Object {
       verified = false;
     }
@@ -240,6 +269,10 @@ class _SeedBackupState extends State<SeedBackupScreen>
       );
       if (!mounted || exit != true) return;
     }
+    if (step == _Step.success && widget.onSaved != null) {
+      widget.onSaved!();
+      return;
+    }
     widget.onDone();
   }
 
@@ -266,7 +299,7 @@ class _SeedBackupState extends State<SeedBackupScreen>
         count == 0 ? null : startQuiz,
       ),
       _Step.verify => ('Verify', complete ? verify : null),
-      _Step.success => (widget.successLabel, widget.onDone),
+      _Step.success => (widget.successLabel, widget.onSaved ?? widget.onDone),
     };
     return PopScope(
       canPop: false,

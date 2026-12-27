@@ -843,7 +843,10 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   Future<void> _showWalletOptions(BuildContext context) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => WalletSelectionScreen(backend: widget.backend),
+        builder: (_) => WalletSelectionScreen(
+          backend: widget.backend,
+          existingWallets: _wallets.isNotEmpty,
+        ),
       ),
     );
     if (mounted) await _refreshWallets();
@@ -1029,8 +1032,10 @@ class WalletSelectionScreen extends StatefulWidget {
     super.key,
     required this.backend,
     this.initialAsset = 'DCR',
+    this.existingWallets = false,
   });
   final String initialAsset;
+  final bool existingWallets;
 
   final WalletBackend backend;
 
@@ -1079,11 +1084,17 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
               FilledButton(
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => WalletSetupScreen(
-                      backend: widget.backend,
-                      profile: true,
-                      initialAsset: asset,
-                    ),
+                    builder: (_) => widget.existingWallets
+                        ? ProfileAssets(
+                            widget.backend,
+                            newProfile: true,
+                            restore: false,
+                          )
+                        : WalletSetupScreen(
+                            backend: widget.backend,
+                            profile: true,
+                            initialAsset: asset,
+                          ),
                   ),
                 ),
                 child: const Text('Create multi-asset wallet'),
@@ -1091,11 +1102,17 @@ class _WalletSelectionState extends State<WalletSelectionScreen> {
               TextButton(
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => WalletSetupScreen(
-                      backend: widget.backend,
-                      profile: true,
-                      restore: true,
-                    ),
+                    builder: (_) => widget.existingWallets
+                        ? ProfileAssets(
+                            widget.backend,
+                            newProfile: true,
+                            restore: true,
+                          )
+                        : WalletSetupScreen(
+                            backend: widget.backend,
+                            profile: true,
+                            restore: true,
+                          ),
                   ),
                 ),
                 child: const Text('Restore multi-asset wallet'),
@@ -1249,10 +1266,10 @@ class WalletSetupScreen extends StatefulWidget {
     this.restore = false,
     this.watchOnly = false,
     this.profile = false,
-    this.requestedProfileAsset,
+    this.profileChoices,
   });
 
-  final String? requestedProfileAsset;
+  final Map<String, Object?>? profileChoices;
   final WalletBackend backend;
   final String initialAsset;
   final bool restore;
@@ -1375,7 +1392,10 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
     WalletAccess? access;
     try {
       final params = <String, Object?>{
-        'asset': _asset,
+        if (widget.profileChoices == null)
+          'asset': _asset
+        else
+          'seedOnly': true,
         'name': _nameController.text.trim(),
       };
       if (widget.watchOnly) {
@@ -1390,7 +1410,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
             ? _seedController.text.trim().split(RegExp(r'\s+')).length
             : _seedWordCount;
       }
-      if (widget.profile && widget.restore) {
+      if (widget.profile && widget.restore && widget.profileChoices == null) {
         final info = await widget.backend.call('profiles');
         if (!mounted || revision != _restoreRevision) return;
         if (info['mainnet'] == true) {
@@ -1448,6 +1468,23 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(wallet['syncWarning'] as String)),
         );
+      }
+      if (widget.restore && widget.profileChoices != null) {
+        try {
+          await widget.backend.call('addProfileAssets', {
+            ...widget.profileChoices!,
+            'walletId': wallet['id'],
+            'passphrase': params['passphrase'],
+          });
+          if (mounted) Navigator.pop(context, true);
+        } on Object catch (e) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Profile restored. Review Add assets. $e')),
+          );
+          Navigator.pop(context, false);
+        }
+        return;
       }
       if (widget.restore || widget.watchOnly) {
         Navigator.of(context).pushReplacement(
@@ -1514,6 +1551,24 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
           'Wallet was created but the recovery phrase could not be retrieved.',
         );
       }
+      if (widget.profileChoices != null) {
+        final nav = Navigator.of(context);
+        final done = await nav.push<bool>(
+          MaterialPageRoute(
+            builder: (_) => SeedBackupScreen(
+              backend: widget.backend,
+              walletId: wallet['id'],
+              seed: seed,
+              profileChoices: widget.profileChoices,
+              successLabel: 'Back to Wallets',
+              onDone: () => nav.pop(false),
+              onSaved: () => nav.pop(true),
+            ),
+          ),
+        );
+        if (mounted) nav.pop(done == true);
+        return;
+      }
       final home = WalletHomeScreen(
         backend: widget.backend,
         walletId: wallet['id'] as int,
@@ -1522,7 +1577,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
       );
       final navigator = Navigator.of(context);
       final profile = widget.profile;
-      final requestedAsset = widget.requestedProfileAsset;
+
       navigator.pushReplacement(
         MaterialPageRoute<void>(
           builder: (_) => SeedBackupScreen(
@@ -1532,13 +1587,8 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
             successLabel: profile ? 'Choose assets' : 'Back to Wallets',
             onDone: () => navigator.pushReplacement(
               MaterialPageRoute<void>(
-                builder: (_) => profile
-                    ? ProfileAssets(
-                        home.backend,
-                        home: home,
-                        initialAsset: requestedAsset,
-                      )
-                    : home,
+                builder: (_) =>
+                    profile ? ProfileAssets(home.backend, home: home) : home,
               ),
             ),
           ),
@@ -1589,7 +1639,13 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
                     child: ListView(
                       padding: const EdgeInsets.all(24),
                       children: [
-                        if (widget.profile) ...[
+                        if (widget.profileChoices != null)
+                          Text(
+                            widget.restore
+                                ? 'Name your restored profile. Existing wallets stay separate.'
+                                : 'Name your new profile. After you verify its 24-word phrase, only your selected assets will be enabled.',
+                          )
+                        else if (widget.profile) ...[
                           Text(
                             widget.restore
                                 ? 'Restore native and EVM accounts, including Solana and TRON on supported networks. For wallets created separately, use standalone restore to keep the original addresses.'
@@ -1597,7 +1653,8 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
                           ),
                           const SizedBox(height: 16),
                         ],
-                        if (!widget.profile || !widget.restore)
+                        if (widget.profileChoices == null &&
+                            (!widget.profile || !widget.restore))
                           DropdownButtonFormField<String>(
                             key: const ValueKey('wallet-asset'),
                             initialValue: _asset,

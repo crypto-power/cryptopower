@@ -104,6 +104,9 @@ func (s *Service) evmCall(req request) (any, error) {
 					profile := w.WalletProfile()
 					names[profile.ID] = profile.Name
 				}
+				for id, row := range s.verifiedProfiles() {
+					names[id] = row.Name
+				}
 				var profiles []object
 				for _, vault := range vaults {
 					id := vault.id

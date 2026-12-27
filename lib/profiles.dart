@@ -1,7 +1,15 @@
 part of 'main.dart';
 
 class ProfileAssets extends StatefulWidget {
-  const ProfileAssets(this.backend, {super.key, this.home, this.initialAsset});
+  const ProfileAssets(
+    this.backend, {
+    super.key,
+    this.home,
+    this.initialAsset,
+    this.newProfile = false,
+    this.restore = false,
+  });
+  final bool newProfile, restore;
   final String? initialAsset;
   final WalletBackend backend;
   final WalletHomeScreen? home;
@@ -15,21 +23,21 @@ class _ProfileAssetsState extends State<ProfileAssets> {
   Future<Map<String, dynamic>> loadProfiles() async {
     final info = await widget.backend.call('profiles');
     final asset = widget.initialAsset;
-    if ((asset == 'SOL' || asset == 'TRX') &&
-        (info['mainnet'] == true || info['network'] == 'testnet')) {
-      final profiles = (info['profiles'] as List).cast<Map>();
+    final profiles = (info['profiles'] as List).cast<Map>();
+    if (asset != null) {
       final eligible = profiles
           .where(
             (p) =>
                 (widget.home == null ||
                     p['walletId'] == widget.home!.walletId) &&
                 p['verified'] == true &&
-                !(p['assets'] as List).contains(asset),
+                !(p['assets'] as List).contains(asset) &&
+                !(p['evmAssets'] as List? ?? []).contains(asset),
           )
           .firstOrNull;
-      if (eligible != null) {
-        walletId = eligible['walletId'] as int;
-        selected.add(asset!);
+      if (eligible != null) walletId = eligible['walletId'] as int;
+      if (profiles.isEmpty || eligible != null || widget.newProfile) {
+        selected.add(asset);
       }
     }
     return info;
@@ -37,65 +45,77 @@ class _ProfileAssetsState extends State<ProfileAssets> {
 
   final selected = <String>{};
   int? walletId;
+  late bool newProfile = widget.newProfile;
+  late bool restoring = widget.restore;
   bool busy = false;
   String? error;
 
-  Widget setupProfile(bool testnet) {
-    final asset = widget.initialAsset;
-    final name = asset == null ? null : chainName(asset, testnet: testnet);
-    void start({required bool restore}) {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(
-          builder: (_) => WalletSetupScreen(
-            backend: widget.backend,
-            profile: true,
-            restore: restore,
-            requestedProfileAsset: restore ? null : asset,
-          ),
-        ),
-      );
+  Future<void> startProfile(
+    Map<String, Object?> choices,
+    bool mainnet,
+    bool restore,
+  ) async {
+    if (mainnet &&
+        !await confirmAction(
+          context,
+          'Enable selected assets?',
+          'Only the selected assets will be enabled on mainnet. They share one recovery phrase. Mainnet transfers use real funds.',
+        )) {
+      return;
     }
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Center(
-            child: asset == null
-                ? const Icon(Icons.account_balance_wallet_outlined, size: 44)
-                : AssetBadge(asset, size: 44),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            name == null ? 'Set up a multi-asset wallet' : 'Enable $name',
-            style: Theme.of(context).textTheme.titleLarge,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'Your existing wallets keep their addresses, balances and recovery phrases.',
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Start a separate wallet with Bitcoin, Litecoin or Decred. Back up its new 24-word phrase, then ${name == null ? "choose the assets to add" : "review and enable $name"}.',
-          ),
-          const SizedBox(height: 24),
-          FilledButton(
-            onPressed: () => start(restore: false),
-            child: const Text('Create multi-asset wallet'),
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'Already have a multi-asset wallet? Restore it with its own 24-word phrase. Keep your standalone wallet phrases separate.',
-          ),
-          TextButton(
-            onPressed: () => start(restore: true),
-            child: const Text('Restore multi-asset wallet'),
-          ),
-        ],
+    if (!mounted) return;
+    final previous = (await data)['profiles'] as List;
+    if (!mounted) return;
+    final done = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => WalletSetupScreen(
+          backend: widget.backend,
+          profile: true,
+          restore: restore,
+          profileChoices: {...choices, 'confirmMainnet': mainnet},
+        ),
       ),
     );
+    if (!mounted) return;
+    if (done == true) {
+      finish();
+      return;
+    }
+    setState(() {
+      data = widget.backend.call('profiles').then((info) {
+        final added = (info['profiles'] as List)
+            .cast<Map>()
+            .where(
+              (row) => !previous.any((p) => p['walletId'] == row['walletId']),
+            )
+            .firstOrNull;
+        if (added != null) {
+          newProfile = false;
+          walletId = added['walletId'] as int;
+          if (added['verified'] == true) selected.clear();
+        }
+        return info;
+      });
+    });
+  }
+
+  Future<void> resumeBackup(int id) async {
+    final nav = Navigator.of(context);
+    await nav.push<void>(
+      MaterialPageRoute(
+        builder: (_) => SeedBackupScreen(
+          backend: widget.backend,
+          walletId: id,
+          successLabel: 'Choose assets',
+          onDone: () => nav.pop(),
+        ),
+      ),
+    );
+    if (mounted) {
+      setState(() {
+        data = widget.backend.call('profiles');
+      });
+    }
   }
 
   void finish() {
@@ -115,6 +135,26 @@ class _ProfileAssetsState extends State<ProfileAssets> {
     List<String>? networks,
     Map<String, bool> tokens,
   ) async {
+    final enabled = profile['assets'] as List;
+    final hide = [
+      for (final coin in ['SOL', 'TRX'])
+        if (selected.contains(coin) && enabled.contains(coin)) coin,
+    ];
+    final choices = <String, Object?>{
+      if (hide.isNotEmpty) 'hideChains': hide,
+      'assets': [
+        for (final coin in ['BTC', 'LTC', 'DCR', 'SOL', 'TRX'])
+          if (selected.contains(coin) && !enabled.contains(coin)) coin,
+        if (networks != null && !(profile['assets'] as List).contains('EVM'))
+          'EVM',
+      ],
+      'evmAssets': ?networks,
+      if (tokens.isNotEmpty) 'usdt': tokens,
+      'sync': true,
+    };
+    if (profile['walletId'] == null) {
+      return startProfile(choices, mainnet, restoring);
+    }
     final confirm = mainnet && (networks != null || tokens.isNotEmpty);
     if (confirm &&
         !await confirmAction(
@@ -134,17 +174,9 @@ class _ProfileAssetsState extends State<ProfileAssets> {
     try {
       final result = await widget.backend.call('addProfileAssets', {
         'walletId': profile['walletId'],
-        'assets': [
-          for (final coin in ['BTC', 'LTC', 'DCR', 'SOL', 'TRX'])
-            if (selected.contains(coin)) coin,
-          if (networks != null && !(profile['assets'] as List).contains('EVM'))
-            'EVM',
-        ],
-        'evmAssets': ?networks,
-        if (tokens.isNotEmpty) 'usdt': tokens,
+        ...choices,
         'passphrase': pass,
         'confirmMainnet': confirm,
-        'sync': true,
       });
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -186,13 +218,13 @@ class _ProfileAssetsState extends State<ProfileAssets> {
               if (!state.hasData) return const CircularProgressIndicator();
               final info = state.data!;
               final rows = (info['profiles'] as List).cast<Map>();
-              if (rows.isEmpty) {
-                return setupProfile(info['network'] == 'testnet');
-              }
+              final creating = rows.isEmpty || newProfile;
+              final standalone = (info['standalone'] as List? ?? []).toSet();
               final id = walletId ?? widget.home?.walletId;
-              final profile =
-                  rows.where((p) => p['walletId'] == id).firstOrNull ??
-                  rows.first;
+              final profile = creating
+                  ? <String, dynamic>{'assets': <String>[], 'verified': true}
+                  : rows.where((p) => p['walletId'] == id).firstOrNull ??
+                        rows.first;
               final enabled = profile['assets'] as List;
               final verified = profile['verified'] == true;
               final networks = (info['networks'] as List? ?? []).cast<Map>();
@@ -289,32 +321,60 @@ class _ProfileAssetsState extends State<ProfileAssets> {
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
                       children: [
-                        DropdownButtonFormField<int>(
-                          initialValue: profile['walletId'] as int,
-                          decoration: const InputDecoration(
-                            labelText: 'Wallet profile',
+                        if (!creating)
+                          DropdownButtonFormField<int>(
+                            initialValue: profile['walletId'] as int,
+                            decoration: const InputDecoration(
+                              labelText: 'Wallet profile',
+                            ),
+                            items: [
+                              for (final row in rows)
+                                DropdownMenuItem(
+                                  value: row['walletId'] as int,
+                                  child: Text(row['name'] as String),
+                                ),
+                            ],
+                            onChanged: busy
+                                ? null
+                                : (value) => setState(() {
+                                    walletId = value;
+                                    selected.clear();
+                                    error = null;
+                                  }),
                           ),
-                          items: [
-                            for (final row in rows)
-                              DropdownMenuItem(
-                                value: row['walletId'] as int,
-                                child: Text(row['name'] as String),
-                              ),
-                          ],
-                          onChanged: busy
-                              ? null
-                              : (value) => setState(() {
-                                  walletId = value;
-                                  selected.clear();
-                                  error = null;
-                                }),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          verified
-                              ? 'Choose assets for this recovery phrase. Tokens also enable their network for fees. Switching off a token or network hides it without deleting funds.'
-                              : 'Back up this profile in Wallets before adding more assets.',
-                        ),
+                        if (creating) ...[
+                          Text(
+                            restoring
+                                ? 'Choose assets to restore'
+                                : 'Choose your assets',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            restoring
+                                ? 'Use your multi-asset wallet’s 24-word phrase. Only selected assets will be restored.'
+                                : 'One new 24-word phrase will protect the assets you select. Your existing wallets and their recovery phrases stay separate.',
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Selecting a token also enables its network for fees.',
+                          ),
+                        ] else ...[
+                          const SizedBox(height: 16),
+                          Text(
+                            !verified && (profile['walletId'] as int) < 0
+                                ? 'Finish backing up this phrase to enable assets.'
+                                : verified
+                                ? 'Choose assets for this recovery phrase. Tokens also enable their network for fees. Switching off a token or network hides it without deleting funds.'
+                                : 'Back up this profile in Wallets before adding more assets.',
+                          ),
+                          if (!verified && (profile['walletId'] as int) < 0)
+                            FilledButton(
+                              onPressed: () =>
+                                  resumeBackup(profile['walletId']),
+                              child: const Text('Finish backup'),
+                            ),
+                        ],
                         const SizedBox(height: 12),
                         for (final coin in {
                           'BTC': 'Bitcoin',
@@ -331,9 +391,14 @@ class _ProfileAssetsState extends State<ProfileAssets> {
                           tile(
                             coin.key,
                             coin.value,
+                            standalone.contains(coin.key) &&
+                                    !enabled.contains(coin.key)
+                                ? 'Already in Wallets · Add another'
+                                : coin.key,
                             coin.key,
-                            coin.key,
-                            locked: enabled.contains(coin.key),
+                            locked:
+                                enabled.contains(coin.key) &&
+                                const {'BTC', 'LTC', 'DCR'}.contains(coin.key),
                           ),
                           if (coin.key == 'SOL' || coin.key == 'TRX')
                             tile(
@@ -380,7 +445,7 @@ class _ProfileAssetsState extends State<ProfileAssets> {
                             ),
                           ),
                         FilledButton(
-                          onPressed: busy || selected.isEmpty
+                          onPressed: busy || !verified || selected.isEmpty
                               ? null
                               : () => add(
                                   profile,
@@ -398,15 +463,31 @@ class _ProfileAssetsState extends State<ProfileAssets> {
                           child: Text(
                             busy
                                 ? 'Saving…'
+                                : creating
+                                ? (restoring
+                                      ? 'Restore selected assets'
+                                      : 'Continue (${selected.length})')
                                 : selected.any(active.contains)
                                 ? 'Save changes'
                                 : 'Add selected assets',
                           ),
                         ),
-                        TextButton(
-                          onPressed: busy ? null : finish,
-                          child: const Text('Done'),
-                        ),
+                        if (creating)
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => setState(() => restoring = !restoring),
+                            child: Text(
+                              restoring
+                                  ? 'Create multi-asset wallet'
+                                  : 'Restore multi-asset wallet',
+                            ),
+                          )
+                        else
+                          TextButton(
+                            onPressed: busy ? null : finish,
+                            child: const Text('Done'),
+                          ),
                       ],
                     ),
                   ),

@@ -58,13 +58,7 @@ func (s *Service) refreshMissingBalances() (any, error) {
 		}
 	}
 	client, _ := s.chainClient()
-	seen := map[string]bool{}
-	for _, w := range s.manager.AllWallets() {
-		id := w.WalletProfile().ID
-		if id == "" || seen[id] || !w.IsWalletBackedUp() {
-			continue
-		}
-		seen[id] = true
+	for id := range s.verifiedProfiles() {
 		for _, chain := range s.profileChains(id) {
 			key := "profile/" + id + "/" + chain
 			addr := s.publicAddress(key)

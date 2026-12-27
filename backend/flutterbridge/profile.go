@@ -66,11 +66,22 @@ type profileInfo struct {
 }
 
 func (s *Service) profiles() (object, error) {
-	rows := []*profileInfo{}
+	rows, err := s.seedProfiles()
+	if err != nil {
+		return nil, err
+	}
+	if rows == nil {
+		rows = []*profileInfo{}
+	}
 	byID := map[string]*profileInfo{}
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	var standalone []string
 	for _, w := range s.manager.AllWallets() {
 		p := w.WalletProfile()
 		if p.ID == "" {
+			standalone = append(standalone, w.GetAssetType().String())
 			continue
 		}
 		row := byID[p.ID]
@@ -102,16 +113,17 @@ func (s *Service) profiles() (object, error) {
 			row.Assets = append(row.Assets, "EVM")
 		}
 	}
-	return object{"profiles": rows, "network": s.manager.NetType(), "networks": evm.Networks(string(s.manager.NetType())), "mainnet": s.manager.NetType() == utils.Mainnet, "evm": len(evm.Networks(string(s.manager.NetType()))) > 0}, nil
+	return object{"standalone": standalone, "profiles": rows, "network": s.manager.NetType(), "networks": evm.Networks(string(s.manager.NetType())), "mainnet": s.manager.NetType() == utils.Mainnet, "evm": len(evm.Networks(string(s.manager.NetType()))) > 0}, nil
 }
 
 type profileParams struct {
-	Name, Passphrase, Seed, Asset string
-	WalletID                      *int
-	EVMAssets                     []string
-	USDT                          map[string]bool
-	Assets                        []string
-	ConfirmMainnet, Sync          bool
+	HideChains                     []string
+	Name, Passphrase, Seed, Asset  string
+	WalletID                       *int
+	EVMAssets                      []string
+	USDT                           map[string]bool
+	Assets                         []string
+	ConfirmMainnet, Sync, SeedOnly bool
 }
 
 // profileCall runs under the service lock. A verified member is the only
@@ -143,23 +155,23 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 			in.Assets = append(in.Assets, "EVM")
 		}
 	case "addProfileAssets":
-		w, err := s.getLoadedWallet(in.WalletID)
+		source, decrypt, err := s.profileSource(in.WalletID)
 		if err != nil {
 			return result, err
 		}
-		profile = w.WalletProfile()
-		if !profileID.MatchString(profile.ID) || !w.IsWalletBackedUp() {
-			return result, errors.New("verify the profile backup first")
-		}
-		in.Seed, err = w.DecryptSeed(in.Passphrase)
+		profile = source
+		in.Seed, err = decrypt(in.Passphrase)
 		if err != nil {
 			return result, errors.New("incorrect spending password")
 		}
-		result = summarizeWallet(w)
+		result = walletResult{ID: *in.WalletID, Name: profile.Name, Asset: "PROFILE"}
+		if *in.WalletID >= 0 {
+			result = summarizeWallet(s.manager.WalletWithID(*in.WalletID))
+		}
 	default:
 		return result, errors.New("unknown profile operation")
 	}
-	if profile.Name == "" || (len(in.Assets) == 0 && in.EVMAssets == nil && len(in.USDT) == 0) {
+	if profile.Name == "" || (len(in.Assets) == 0 && in.EVMAssets == nil && len(in.USDT) == 0 && len(in.HideChains) == 0) {
 		return result, errors.New("choose a profile name and assets")
 	}
 	for _, w := range s.manager.AllWallets() {
@@ -169,6 +181,9 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 		} else if strings.EqualFold(other.Name, profile.Name) {
 			return result, errors.New("profile name already in use")
 		}
+	}
+	if in.SeedOnly && req.Method != "addProfileAssets" {
+		return s.createSeedProfile(profile, in.Passphrase, in.Seed)
 	}
 	for _, chain := range s.profileChains(profile.ID) {
 		existing[chain] = true
@@ -242,9 +257,14 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 		}
 		native = append(native, asset)
 	}
-	if in.EVMAssets != nil || len(in.USDT) > 0 {
+	if in.EVMAssets != nil || len(in.USDT) > 0 || len(in.HideChains) > 0 {
 		if req.Method != "addProfileAssets" || (s.manager.NetType() == utils.Mainnet && !in.ConfirmMainnet) {
 			return result, errors.New("confirm asset changes")
+		}
+		for _, chain := range in.HideChains {
+			if (chain != "SOL" && chain != "TRX") || !existing[chain] || addChains[chain] != "" || in.USDT[chain] {
+				return result, errors.New("invalid network selection")
+			}
 		}
 		for chain := range in.USDT {
 			if (chain != "SOL" && chain != "TRX") || (!existing[chain] && addChains[chain] == "") {
@@ -305,6 +325,16 @@ func (s *Service) profileCall(req request) (walletResult, error) {
 		s.manager.ReadAppConfigValue(key, &active)
 		if !active {
 			return result, fmt.Errorf("could not save %s. Use Add assets to retry", chain)
+		}
+	}
+	// Hide only the network. Retain the backup, address and transaction history.
+	for _, chain := range in.HideChains {
+		key := "profile/" + profile.ID + "/" + chain
+		s.manager.SaveAppConfigValue(key, false)
+		var active bool
+		s.manager.ReadAppConfigValue(key, &active)
+		if active {
+			return result, errors.New("could not hide network")
 		}
 	}
 	s.balanceRevision.Add(1)

@@ -80,14 +80,11 @@ func (s *Service) chainCall(req request) (any, error) {
 	if json.Unmarshal(req.Params, &p) != nil || !ok || (p.Chain != chains.SOL && p.Chain != chains.TRX) {
 		return nil, errors.New("invalid network")
 	}
-	w, err := s.getLoadedWallet(p.WalletID)
+	profile, decrypt, err := s.profileSource(p.WalletID)
 	if err != nil {
 		return nil, err
 	}
-	id := w.WalletProfile().ID
-	if !profileID.MatchString(id) || !w.IsWalletBackedUp() {
-		return nil, errors.New("verify your profile backup first")
-	}
+	id := profile.ID
 	active := false
 	for _, chain := range s.profileChains(id) {
 		if chain == p.Chain {
@@ -108,7 +105,7 @@ func (s *Service) chainCall(req request) (any, error) {
 			}
 			return object{"needsUnlock": true}, nil
 		}
-		words, err := w.DecryptSeed(p.Passphrase)
+		words, err := decrypt(p.Passphrase)
 		if err != nil {
 			return nil, errors.New("incorrect spending password")
 		}
@@ -163,7 +160,7 @@ func (s *Service) chainCall(req request) (any, error) {
 			if p.ConfirmMainnet != (s.manager.NetType() == utils.Mainnet) || review == nil || review.profile != id || review.transfer.ID != p.ReviewID || review.transfer.Chain != p.Chain {
 				return nil, errors.New("review and confirm this transfer again")
 			}
-			words, err := w.DecryptSeed(p.Passphrase)
+			words, err := decrypt(p.Passphrase)
 			if err != nil {
 				return nil, errors.New("incorrect spending password")
 			}

@@ -6,6 +6,7 @@ import 'fake_wallet_backend.dart';
 class _Profiles extends FakeWalletBackend {
   Map<String, Object?>? submitted;
   bool standaloneOnly = false;
+  List<String> enabled = ['BTC'];
   @override
   Future<Map<String, dynamic>> call(
     String method, [
@@ -35,7 +36,7 @@ class _Profiles extends FakeWalletBackend {
                   {
                     'walletId': 42,
                     'name': 'Everyday',
-                    'assets': ['BTC'],
+                    'assets': enabled,
                     'verified': verified,
                   },
                 ],
@@ -45,6 +46,9 @@ class _Profiles extends FakeWalletBackend {
         return {};
       case 'createProfile':
         submitted = params;
+        if (params['seedOnly'] == true) {
+          return {'id': -42, 'name': params['name'], 'asset': 'PROFILE'};
+        }
         return super.call('createWallet', params);
       default:
         return super.call(method, params);
@@ -53,6 +57,53 @@ class _Profiles extends FakeWalletBackend {
 }
 
 void main() {
+  testWidgets('TRC-20 selects TRON and switching TRON off clears both', (
+    tester,
+  ) async {
+    final backend = _Profiles()..standaloneOnly = true;
+    await tester.pumpWidget(MaterialApp(home: ProfileAssets(backend)));
+    await tester.pumpAndSettle();
+    final token = find.byKey(const ValueKey('TRX/USDT'));
+    final chain = find.byKey(const ValueKey('TRX'));
+    await tester.scrollUntilVisible(token, 100);
+    await tester.pumpAndSettle();
+    await tester.tap(token);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(chain).value, isTrue);
+    expect(find.text('Continue (2)'), findsOneWidget);
+    await tester.tap(chain);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(token).value, isFalse);
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNull,
+    );
+    expect(backend.submitted, isNull);
+  });
+
+  testWidgets(
+    'Hiding TRON keeps the existing wallet and does not add a duplicate',
+    (tester) async {
+      final backend = _Profiles()
+        ..verified = true
+        ..enabled = ['TRX'];
+      await tester.pumpWidget(MaterialApp(home: ProfileAssets(backend)));
+      await tester.pumpAndSettle();
+      final chain = find.byKey(const ValueKey('TRX'));
+      await tester.scrollUntilVisible(chain, 100);
+      await tester.pumpAndSettle();
+      await tester.tap(chain);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save changes'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'test passphrase');
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(backend.submitted?['assets'], isEmpty);
+      expect(backend.submitted?['hideChains'], ['TRX']);
+    },
+  );
+
   testWidgets(
     'Standalone wallet can start TRON setup without changing existing wallets',
     (tester) async {
@@ -65,16 +116,56 @@ void main() {
         MaterialApp(home: ProfileAssets(backend, initialAsset: 'TRX')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Enable TRON Nile'), findsOneWidget);
-      await tester.tap(find.text('Create multi-asset wallet'));
+      expect(find.text('Choose your assets'), findsOneWidget);
+      for (final id in ['BTC', 'LTC', 'DCR', 'SOL', 'TRX', 'TRX/USDT']) {
+        final tile = find.byKey(ValueKey(id));
+        await tester.scrollUntilVisible(tile, 80);
+        expect(tester.widget<SwitchListTile>(tile).value, id == 'TRX');
+      }
+      await tester.tap(find.text('Continue (1)'));
       await tester.pumpAndSettle();
       final setup = tester.widget<WalletSetupScreen>(
         find.byType(WalletSetupScreen),
       );
       expect(setup.profile, isTrue);
-      expect(setup.requestedProfileAsset, 'TRX');
+      expect(setup.profileChoices?['assets'], ['TRX']);
+      expect(setup.profileChoices?['usdt'], {'TRX': false});
+      expect(find.byKey(const ValueKey('wallet-asset')), findsNothing);
       expect(find.text('wallet-2'), findsOneWidget);
       expect(backend.submitted, isNull);
+
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      for (final key in ['wallet-passphrase', 'wallet-passphrase-confirm']) {
+        await tester.enterText(find.byKey(ValueKey(key)), 'test passphrase');
+      }
+      await tap(find.text('Continue'));
+      expect(backend.submitted?['seedOnly'], true);
+      expect(backend.submitted?.containsKey('asset'), false);
+      for (var i = 0; i < 5; i++) {
+        await tap(find.byKey(ValueKey('warning-$i')));
+      }
+      await tap(find.text('View seed phrase'));
+      await tap(find.text('I have written down all 6 words'));
+      await tap(find.byType(Switch));
+      await tester.enterText(
+        find.byType(TextField),
+        'alpha beta gamma delta epsilon zeta',
+      );
+      await tester.pumpAndSettle();
+      await tap(find.text('Verify'));
+      await tester.enterText(find.byType(TextField).last, 'test passphrase');
+      await tap(find.text('Confirm'));
+      expect(backend.verified, isTrue);
+      expect(backend.submitted?['walletId'], -42);
+      expect(backend.submitted?['assets'], ['TRX']);
+      expect(backend.submitted?['usdt'], {'TRX': false});
+      expect(backend.submitted?.containsKey('seed'), false);
     },
   );
 
@@ -85,6 +176,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: ProfileAssets(backend)));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Restore multi-asset wallet'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('BTC')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Restore selected assets'));
     await tester.pumpAndSettle();
     expect(find.text('24-word seed'), findsOneWidget);
     expect(backend.submitted, isNull);

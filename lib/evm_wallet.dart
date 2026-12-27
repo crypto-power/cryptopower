@@ -50,6 +50,7 @@ class EvmEntry extends StatefulWidget {
     this.quotes = const {},
     this.ratesEnabled = false,
     this.refreshWallets,
+    this.enableNetwork,
   });
   final WalletBackend backend;
   final bool hidden;
@@ -57,6 +58,7 @@ class EvmEntry extends StatefulWidget {
   final AssetQuotes quotes;
   final bool ratesEnabled;
   final VoidCallback? refreshWallets;
+  final Future<void> Function(String)? enableNetwork;
   @override
   State<EvmEntry> createState() => _EvmEntryState();
 }
@@ -222,7 +224,13 @@ class _EvmEntryState extends State<EvmEntry> {
                     custom ? null : widget.quotes[symbol]?.price,
                     widget.hidden,
                   ),
-            onTap: () => open(account.backend, id, address),
+            onTap:
+                !verified &&
+                    info['exists'] != true &&
+                    widget.enableNetwork != null &&
+                    accounts.length == 1
+                ? () => widget.enableNetwork!('$id')
+                : () => open(account.backend, id, address),
           ),
         );
       }
@@ -313,6 +321,17 @@ class _EvmEntryState extends State<EvmEntry> {
             );
           } else {
             rows.addAll(setup);
+            if (info['exists'] != true &&
+                widget.enableNetwork != null &&
+                networks.isNotEmpty) {
+              rows.add(
+                TextButton(
+                  onPressed: () =>
+                      open(account.backend, networks.first['chainId'], null),
+                  child: const Text('Create or restore standalone EVM wallet'),
+                ),
+              );
+            }
           }
           continue;
         }

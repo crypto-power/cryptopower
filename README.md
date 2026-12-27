@@ -32,7 +32,12 @@ unlock off and on again.
 
 ## Multi-asset wallets
 
-Choose **Add wallet → Create multi-asset wallet**, select a first native
+With existing wallets, open **Wallets → Manage assets**. Choose the networks
+and tokens for your new profile, then back up its 24 words. Selecting a token
+includes its fee network. Existing standalone wallets retain their own backups.
+Use **Restore multi-asset wallet** in the picker to restore selected assets.
+
+On a fresh install, choose **Add wallet → Create multi-asset wallet**, select a first native
 asset and save the 24 English BIP39 words offline. Verify them once, then
 choose the other assets. **Add assets to a profile** uses a verified
 member's spending password. It never asks for another phrase. If setup
@@ -58,7 +63,7 @@ An unreadable EVM account is marked unavailable. Other accounts remain
 accessible. The app reserves the damaged file, but cannot check its address
 for duplicates. Avoid restoring that account twice.
 
-**Restore multi-asset wallet** recreates BTC, LTC, DCR and supported EVM
+The full restore on a fresh install recreates BTC, LTC, DCR and supported EVM
 accounts. Mainnet first-address paths are `m/84'/0'/0'/0/0`,
 `m/84'/2'/0'/0/0`, `m/44'/42'/0'/0/0` and `m/44'/60'/0'/0/0`,
 respectively. Native discovery runs during sync. EVM discovery asks the
@@ -367,13 +372,11 @@ returning to a normal wallet.
 
 ## Solana and TRON profiles
 
-After verification, choose **Add assets to a profile** and enable **Solana**
-or **TRON**. Both mainnet and testnet profile restores enable these networks. In **Wallets**, open
-the network to see its receive QR code, refresh balances or send. Use the
-password of the profile's first listed native member. The app stores only
-the enabled networks and derives these accounts from that member. Keep at
-least one BTC, LTC or DCR member for access, or restore the profile from
-its offline backup.
+Choose **Wallets → Manage assets** to enable Solana or TRON. A new profile
+created through this picker has its own encrypted backup. It can start with
+either network alone. Earlier profiles use a verified native member for
+access, so keep at least one BTC, LTC or DCR member for those profiles.
+Open a network to receive, refresh balances or send.
 
 | Network | First account | Assets |
 | --- | --- | --- |

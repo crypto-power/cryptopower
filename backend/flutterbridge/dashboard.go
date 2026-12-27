@@ -97,13 +97,7 @@ func proposalRow(p libwallet.Proposal) object {
 func (s *Service) networkBalances() map[string][]string {
 	amounts := map[string][]string{}
 	add := func(symbol, amount string) { amounts[symbol] = append(amounts[symbol], amount) }
-	seen := map[string]bool{}
-	for _, w := range s.manager.AllWallets() {
-		id := w.WalletProfile().ID
-		if id == "" || seen[id] || !w.IsWalletBackedUp() {
-			continue
-		}
-		seen[id] = true
+	for id := range s.verifiedProfiles() {
 		for _, coin := range s.profileChains(id) {
 			raw, _ := s.chainBalances.Load("profile/" + id + "/" + coin)
 			b, _ := raw.(chains.Balance)
