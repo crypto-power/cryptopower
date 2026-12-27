@@ -11,6 +11,7 @@ import 'gio_details.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'gio_shell.dart';
 
 export 'diagnostic_log.dart' show DiagnosticLogPage;
@@ -883,6 +884,25 @@ class _AppSettingsState extends State<AppSettings> {
 
 class HelpPage extends StatelessWidget {
   const HelpPage({super.key});
+  static const supportEmail = 'support@dreacotwallet.com';
+
+  Future<void> _emailSupport(BuildContext context) async {
+    try {
+      if (await launchUrl(Uri(scheme: 'mailto', path: supportEmail))) return;
+    } on PlatformException {
+      // The address remains selectable when no mail app is available.
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not open your email app. Copy the address to email support.',
+          ),
+        ),
+      );
+    }
+  }
+
   static const resources = [
     ('Documentation', 'ic_document', 'https://docs.decred.org'),
     ('Matrix', 'ic_matrix', 'https://matrix.to/#/#cryptopower:decred.org'),
@@ -914,7 +934,7 @@ class HelpPage extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          'Find documentation, community channels and the Dreacot Wallet website.',
+                          'Contact support, read the documentation or join the community.',
                           style: TextStyle(
                             fontSize: 14,
                             height: 1.2,
@@ -929,6 +949,20 @@ class HelpPage extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 26),
+              Card(
+                margin: const EdgeInsets.symmetric(horizontal: 40, vertical: 9),
+                child: Column(
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => _emailSupport(context),
+                      icon: const Icon(Icons.email_outlined),
+                      label: const Text('Email support'),
+                    ),
+                    const SelectableText(supportEmail),
+                    const SizedBox(height: 12),
+                  ],
+                ),
+              ),
               for (final (name, icon, url) in resources)
                 Padding(
                   padding: const EdgeInsets.symmetric(
