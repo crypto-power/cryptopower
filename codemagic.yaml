@@ -1,0 +1,113 @@
+definitions:
+  scripts:
+    - &prepare
+      name: Prepare Flutter and Go mobile builds
+      script: |
+        set -euo pipefail
+        flutter pub get
+        command -v go >/dev/null || brew install go
+        export GOTOOLCHAIN="go$(awk '$1 == "go" {print $2; exit}' backend/go.mod)"
+        echo "GOTOOLCHAIN=$GOTOOLCHAIN" >> "$CM_ENV"
+        go -C backend version
+        cd backend/libwallet/instantswap
+        cp instant_example.json instant.json
+    - &test
+      name: Test Flutter and the Go bridge
+      script: |
+        set -euo pipefail
+        flutter test
+        go -C backend test ./flutterbridge ./libwallet/instantswap
+    - &bridge
+      name: Build the Android AAR and iOS XCFramework
+      script: |
+        set -euo pipefail
+        export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+        bash tool/build_bridge.sh android
+        bash tool/build_bridge.sh ios ios
+        cd ios
+        pod install
+
+workflows:
+  verify:
+    name: Verify mobile builds without publishing
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment: &mobile
+      flutter: 3.44.0
+      xcode: latest
+      cocoapods: default
+      java: 17
+    scripts:
+      - *prepare
+      - *test
+      - *bridge
+      - name: Compile Android and iOS without distribution signing
+        script: |
+          set -euo pipefail
+          flutter build apk --debug --dart-define=CRYPTOPOWER_NETWORK=testnet
+          flutter build ios --release --no-codesign --dart-define=CRYPTOPOWER_NETWORK=testnet
+
+  prod:
+    name: Cryptopower production
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: 'release-v*'
+          include: true
+    integrations:
+      app_store_connect: Codemagic
+    environment:
+      <<: *mobile
+      groups:
+        - cryptopower
+      vars:
+        BUNDLE_ID: com.dreacotdigital.cryptopower
+    scripts:
+      - name: Verify release tag and required credentials
+        script: |
+          set -euo pipefail
+          version=$(awk '$1 == "version:" {print $2; exit}' pubspec.yaml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
+          if [[ "${CM_TAG:-}" != "release-v${version%+*}" ]]; then
+            echo "Expected release-v${version%+*} for this pubspec.yaml"
+            exit 1
+          fi
+          : "${SHOREBIRD_TOKEN:?}" "${GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS:?}"
+          : "${CP_KEYSTORE_BASE64:?}" "${CP_STORE_PASSWORD:?}" "${CP_KEY_ALIAS:?}" "${CP_KEY_PASSWORD:?}"
+          : "${CERTIFICATE_PRIVATE_KEY:?}"
+          echo "CP_BUILD_NUMBER=$((${version##*+} + PROJECT_BUILD_NUMBER))" >> "$CM_ENV"
+      - *prepare
+      - *test
+      - *bridge
+      - name: Configure Android upload signing and App Store profiles
+        script: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$CP_KEYSTORE_BASE64" | base64 -D > "$HOME/cryptopower.jks"
+          echo "CP_KEYSTORE=$HOME/cryptopower.jks" >> "$CM_ENV"
+          keytool -list -keystore "$HOME/cryptopower.jks" -storepass:env CP_STORE_PASSWORD -alias "$CP_KEY_ALIAS" >/dev/null
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create
+          keychain add-certificates
+          xcode-project use-profiles
+      - name: Create Shorebird mainnet releases
+        script: |
+          set -euo pipefail
+          curl -fsSL https://shorebird.dev/install.sh | bash
+          export PATH="$HOME/.shorebird/bin:$PATH"
+          shorebird release android --flutter-version=3.44.0 --build-number="$CP_BUILD_NUMBER"
+          shorebird release ios --flutter-version=3.44.0 --build-number="$CP_BUILD_NUMBER" \
+            --export-options-plist="$HOME/export_options.plist"
+    artifacts:
+      - build/app/outputs/bundle/release/*.aab
+      - build/ios/ipa/*.ipa
+    publishing:
+      google_play:
+        credentials: $GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS
+        track: production
+      app_store_connect:
+        auth: integration
+        submit_to_app_store: true

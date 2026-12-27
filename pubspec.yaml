@@ -66,6 +66,7 @@ flutter:
   uses-material-design: true
 
   assets:
+    - shorebird.yaml
     - assets/gio/
     - assets/wordlists/
     - assets/appicon.png
