@@ -1,3 +1,4 @@
+import 'app_updates.dart';
 import 'passcode.dart';
 import 'live_trade.dart';
 import 'bitcoin_mixer.dart';
@@ -805,6 +806,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             if (mounted) _refreshWallets();
           }),
         );
+      } else if (widget.checkLaunch && !onboarding && WalletUpdates.supported) {
+        unawaited(WalletUpdates.instance.check(context, widget.backend));
       }
     } on Object catch (error) {
       if (!mounted) return;
@@ -1909,6 +1912,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     foreground = state == AppLifecycleState.resumed;
+    if (foreground) _checkForUpdates();
     if (foreground && poll != null) {
       retryAfter = null;
       retrySeconds = 3;
@@ -2264,11 +2268,21 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
 
   bool _updatingAutoSync = false;
 
+  void _checkForUpdates() {
+    if (!WalletUpdates.supported) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _section == Section.overview) {
+        unawaited(WalletUpdates.instance.check(context, widget.backend));
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _overview = _loadOverview(resume: true);
+    _checkForUpdates();
   }
 
   Future<Map<String, dynamic>> _loadOverview({bool resume = false}) async {

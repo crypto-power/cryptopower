@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'app_updates.dart';
 import 'diagnostic_log.dart';
 import 'passcode.dart';
 import 'seed_backup.dart';
@@ -244,6 +245,10 @@ class _AppSettingsState extends State<AppSettings> {
   Future<void> _checkRelease() async {
     setState(() => saving = true);
     try {
+      if (WalletUpdates.supported) {
+        await WalletUpdates.instance.check(context, widget.backend!, manual: true);
+        return;
+      }
       final result = await widget.backend!.perform('checkUpdate');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

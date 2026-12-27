@@ -6,6 +6,19 @@ platform channel. Desktop uses a local child process over stdin and stdout.
 Never log bridge payloads. They may include passphrases, seeds or addresses.
 Use the [isolated preview](GIO_PARITY.md) for screenshots.
 
+## Mobile updates
+
+With **Check for Update API** enabled and privacy mode off, the wallet
+checks Google Play or the App Store when opening the wallet and returning
+to the overview from the background. **Update Now** opens the store update
+flow. **Later** postpones reminders for three hours. **Skip** hides that
+release. Use **Check latest release** in Settings to check again manually.
+An unavailable store never blocks wallet access.
+
+Shorebird builds can also show a reminder to reopen the app when a patch
+has already downloaded. The reminder reads local patch information.
+Shorebird's existing automatic downloads are configured separately.
+
 ## Mobile wallet passcode
 
 New and restored spending wallets use one six-digit wallet passcode on

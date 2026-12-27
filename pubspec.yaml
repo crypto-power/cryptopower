@@ -39,6 +39,11 @@ dependencies:
   file_picker: ^10.3.2
   path_provider: ^2.1.5
   flutter_markdown_plus: ^1.1.0
+  in_app_update: ^4.2.5
+  package_info_plus: ^9.0.1
+  pub_semver: ^2.1.4
+  shared_preferences: ^2.5.3
+  shorebird_code_push: ^2.0.7
 
 dev_dependencies:
   flutter_test:
