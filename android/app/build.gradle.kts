@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -14,9 +16,21 @@ dependencies {
     implementation(files("generated/cryptopower.aar"))
 }
 
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+
+fun sdkVersion(name: String, fallback: Int): Int {
+    val value = localProperties.getProperty("flutter.$name")?.trim()
+    if (value.isNullOrEmpty()) return fallback
+    return value.toIntOrNull()?.takeIf { it > 0 }
+        ?: error("flutter.$name in local.properties must be a positive integer")
+}
+
 android {
     namespace = "com.dreacotdigital.cryptopower_flutter"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = sdkVersion("compileSdkVersion", flutter.compileSdkVersion)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -31,10 +45,9 @@ android {
     defaultConfig {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         applicationId = "com.dreacotdigital.cryptopower.mainnet"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = maxOf(23, flutter.minSdkVersion)
-        targetSdk = flutter.targetSdkVersion
+        // The native Go bridge is built for Android API 23 or newer.
+        minSdk = maxOf(23, sdkVersion("minSdkVersion", flutter.minSdkVersion))
+        targetSdk = sdkVersion("targetSdkVersion", flutter.targetSdkVersion)
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
