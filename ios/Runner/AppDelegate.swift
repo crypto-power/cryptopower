@@ -15,7 +15,7 @@ private final class TransactionAlerts: NSObject, FlutterbridgeTransactionNotifie
     DispatchQueue.main.async {
       guard UIApplication.shared.applicationState != .active else { return }
       let content = UNMutableNotificationContent()
-      content.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "CryptoPower"
+      content.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Dreacot Wallet"
       content.body = "New wallet transaction"
       content.sound = .default
       UNUserNotificationCenter.current().add(
@@ -202,7 +202,7 @@ struct SyncBatch {
       cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       cover.backgroundColor = .systemBackground
       cover.isAccessibilityElement = true
-      cover.accessibilityLabel = "CryptoPower"
+      cover.accessibilityLabel = "Dreacot Wallet"
       window.addSubview(cover)
       privacyCover = cover
     }

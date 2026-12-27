@@ -163,7 +163,7 @@ class _BitcoinMixerPageState extends State<BitcoinMixerPage> {
                       if (active) ...[
                         Text(data!['phase'] as String? ?? 'Running'),
                         const Text(
-                          'Keep CryptoPower open. Inputs in a round may be excluded from the available balance.',
+                          'Keep Dreacot Wallet open. Inputs in a round may be excluded from the available balance.',
                         ),
                       ],
                     ] else

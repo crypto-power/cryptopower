@@ -1,4 +1,4 @@
-Cryptopower is a self-custodial multi-coin wallet application designed for both desktop and mobile platforms. It offers support for creating wallets not only for Decred but also for other cryptocurrencies such as Bitcoin and Litecoin. The app is built using Gio, a Golang library for the implementation of cross-platform user interfaces.
+Dreacot Wallet (formerly Cryptopower) is a self-custodial wallet for desktop and mobile. Manage Decred, Bitcoin, Litecoin and other supported assets in one app.
 
 Features
 * Multi-Coin support - Native SPV wallets for Decred, Bitcoin and Litecoin.

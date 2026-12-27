@@ -633,7 +633,7 @@ func (dw *DEXWallet) ListSinceBlock(ctx context.Context, start int32) ([]dexdcr.
 
 // Part of the Wallet interface.
 func (dw *DEXWallet) Reconfigure(_ context.Context, _ *dexasset.WalletConfig, _ dex.Network, _ string) (restart bool, err error) {
-	return false, errors.New("Reconfigure not implemented by Cryptopower DEX wallet")
+	return false, errors.New("Reconfigure not implemented by the Dreacot Wallet DEX adapter")
 }
 
 // These methods are part of Wallet interface but required only by the
@@ -642,30 +642,30 @@ func (dw *DEXWallet) Reconfigure(_ context.Context, _ *dexasset.WalletConfig, _ 
 // PurchaseTickets purchases n tickets. vspHost and vspPubKey only
 // needed for internal wallets.
 func (dw *DEXWallet) PurchaseTickets(_ context.Context, _ int, _, _ string, _ bool) ([]*dexasset.Ticket, error) {
-	return nil, errors.New("PurchaseTickets not implemented by Cryptopower DEX wallet")
+	return nil, errors.New("PurchaseTickets not implemented by the Dreacot Wallet DEX adapter")
 }
 
 // Tickets returns current active ticket hashes up until they are voted
 // or revoked. Includes unconfirmed tickets.
 func (dw *DEXWallet) Tickets(_ context.Context) ([]*dexasset.Ticket, error) {
-	return nil, errors.New("Tickets not implemented by Cryptopower DEX wallet")
+	return nil, errors.New("Tickets not implemented by the Dreacot Wallet DEX adapter")
 }
 
 // VotingPreferences returns current voting preferences.
 func (dw *DEXWallet) VotingPreferences(_ context.Context) ([]*wallettypes.VoteChoice, []*dexasset.TBTreasurySpend, []*wallettypes.TreasuryPolicyResult, error) {
-	return []*wallettypes.VoteChoice{}, []*dexasset.TBTreasurySpend{}, []*wallettypes.TreasuryPolicyResult{}, errors.New("VotingPreferences not implemented by Cryptopower DEX wallet")
+	return []*wallettypes.VoteChoice{}, []*dexasset.TBTreasurySpend{}, []*wallettypes.TreasuryPolicyResult{}, errors.New("VotingPreferences not implemented by the Dreacot Wallet DEX adapter")
 }
 
 // SetVotingPreferences sets preferences used when a ticket is chosen to
 // be voted on.
 func (dw *DEXWallet) SetVotingPreferences(_ context.Context, _, _, _ map[string]string) error {
-	return errors.New("SetVotingPreferences not implemented by Cryptopower DEX wallet")
+	return errors.New("SetVotingPreferences not implemented by the Dreacot Wallet DEX adapter")
 }
 
 func (dw *DEXWallet) SetTxFee(_ context.Context, _ dcrutil.Amount) error {
-	return errors.New("SetTxFee not implemented by Cryptopower DEX wallet")
+	return errors.New("SetTxFee not implemented by the Dreacot Wallet DEX adapter")
 }
 
 func (dw *DEXWallet) StakeInfo(_ context.Context) (*dcrwallet.StakeInfoData, error) {
-	return nil, errors.New("StakeInfo not implemented by Cryptopower DEX wallet")
+	return nil, errors.New("StakeInfo not implemented by the Dreacot Wallet DEX adapter")
 }

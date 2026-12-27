@@ -148,7 +148,7 @@ void main() {
       final backend = _LaunchBackend()..startupLocked = true;
       await tester.pumpWidget(CryptopowerApp(backend: backend));
       await tester.pumpAndSettle();
-      expect(find.text('Unlock CryptoPower'), findsOneWidget);
+      expect(find.text('Unlock Dreacot Wallet'), findsOneWidget);
       expect(find.text('Multi-wallet support'), findsNothing);
       expect(backend.calls, isEmpty);
       await tap(tester, 'Cancel');

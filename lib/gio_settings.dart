@@ -249,7 +249,7 @@ class _AppSettingsState extends State<AppSettings> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Latest published CryptoPower release  ${result["version"]}',
+            'Latest published Dreacot Wallet release  ${result["version"]}',
           ),
         ),
       );
@@ -1088,11 +1088,11 @@ class AppLicense extends StatelessWidget {
     ],
     actions: [
       IconButton(
-        tooltip: 'CryptoPower license',
+        tooltip: 'Dreacot Wallet license',
         icon: const Icon(Icons.description_outlined, size: 18),
         onPressed: () => openPage(
           context,
-          PageList('CryptoPower license', [
+          PageList('Dreacot Wallet license', [
             FutureBuilder<String>(
               future: rootBundle.loadString('assets/gio/LICENSE.txt'),
               builder: (context, s) => Card(

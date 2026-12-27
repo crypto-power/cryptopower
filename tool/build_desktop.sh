@@ -16,7 +16,7 @@ case "$(uname -s)" in
     ;;
   Darwin)
     flutter build macos --debug "$@"
-    app=build/macos/Build/Products/Debug/cryptopower_flutter.app
+    app="build/macos/Build/Products/Debug/Dreacot Wallet.app"
     target="$app/Contents/MacOS/cryptopower-flutter-bridge"
     install -m 755 "$helper" "$target"
     codesign --force --sign - --entitlements macos/Runner/Sidecar.entitlements "$target"

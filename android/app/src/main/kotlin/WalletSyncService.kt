@@ -119,7 +119,7 @@ class WalletSyncService : Service() {
         val launch = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val open = PendingIntent.getActivity(this, ID, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return builder.setSmallIcon(R.drawable.ic_wallet_notification)
-            .setContentTitle("CryptoPower wallet sync")
+            .setContentTitle("Dreacot Wallet sync")
             .setContentText(state.text)
             .setProgress(100_000, state.units, state.units == 0)
             .setContentIntent(open)

@@ -170,7 +170,7 @@ class CryptopowerApp extends StatelessWidget {
     return DisplayPreferences(
       child: Builder(
         builder: (context) => MaterialApp(
-          title: 'Cryptopower',
+          title: 'Dreacot Wallet',
 
           debugShowCheckedModeBanner: false,
           themeMode: DisplayPreferences.of(context)?.theme ?? themeMode,
@@ -206,7 +206,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     (
       asset: 'assets/ic_cross_platform.png',
       title: 'Cross platform',
-      subtitle: 'Cryptopower has cross platform apps for desktop and mobile.',
+      subtitle: 'Dreacot Wallet is available on desktop and mobile.',
     ),
     (
       asset: 'assets/ic_integrated_exchange.png',
@@ -741,7 +741,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         final pass = await showDialog<String>(
           context: context,
           builder: (_) => const BackupPassword(
-            title: 'Unlock CryptoPower',
+            title: 'Unlock Dreacot Wallet',
             label: 'Startup password',
           ),
         );
@@ -897,13 +897,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                 'assets/appicon.png',
                                 width: 150,
                                 height: 150,
-                                semanticLabel: 'Cryptopower logo',
+                                semanticLabel: 'Dreacot Wallet logo',
                               ),
                               const SizedBox(height: 24),
                               FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Text(
-                                  'CRYPTOPOWER',
+                                  'DREACOT WALLET',
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: mobile ? 36 : 60,
@@ -934,7 +934,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                               Text(
                                 translate(
                                   context,
-                                  'Welcome to Cryptopower Wallet.',
+                                  'Welcome to Dreacot Wallet.',
                                 ),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(

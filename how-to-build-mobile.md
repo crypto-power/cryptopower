@@ -1,4 +1,4 @@
-# Building Cryptopower Wallet for mobile
+# Building Dreacot Wallet for mobile
 
 On the `flutter` branch, open the repository root as the Flutter project.
 The wallet uses the Go backend through a platform-specific native bridge.

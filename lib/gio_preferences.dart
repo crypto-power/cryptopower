@@ -217,7 +217,7 @@ const _labels = <String, List<String>>{
     "Create and setup the needed accounts for you.",
     "为您创建并设置所需账户。",
   ],
-  "Cryptopower": ["Cryptopower", "cryptopower", "Cryptopower"],
+  "Dreacot Wallet": ["Dreacot Wallet", "Dreacot Wallet", "Dreacot Wallet"],
   "Currency": ["Currency", "Currency", "货币"],
   "Current Tier": ["Current Tier", "Current Tier", "当前等级"],
   "Danger zone": ["Danger zone", "Zona peligrosa", "Danger zone"],
@@ -556,10 +556,10 @@ const _labels = <String, List<String>>{
   "Wallets": ["Porte-monnaies", "Carteras", "钱包"],
   "Web URL": ["URL Web", "URL Web", "网站URL"],
   "Website": ["Website", "Website", "网站"],
-  "Welcome to Cryptopower Wallet.": [
-    "Bienvenue dans le portefeuille Cryptopower.",
-    "Te damos la bienvenida a la billetera Cryptopower.",
-    "欢迎使用 Cryptopower 钱包。",
+  "Welcome to Dreacot Wallet.": [
+    "Bienvenue dans Dreacot Wallet.",
+    "Te damos la bienvenida a Dreacot Wallet.",
+    "欢迎使用 Dreacot Wallet。",
   ],
   "Welcome to DCR Decentralized Exchange!": [
     "Welcome to DCR Decentralized Exchange!",

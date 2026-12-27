@@ -211,7 +211,7 @@ void main() {
 
     await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
-    expect(find.text('Welcome to Cryptopower Wallet.'), findsOneWidget);
+    expect(find.text('Welcome to Dreacot Wallet.'), findsOneWidget);
   });
 
   testWidgets('welcome screen presents app identity and add-wallet action', (
@@ -220,9 +220,9 @@ void main() {
     await tester.pumpWidget(_welcomeApp(FakeWalletBackend()));
     await tester.pumpAndSettle();
 
-    expect(find.text('CRYPTOPOWER'), findsOneWidget);
+    expect(find.text('DREACOT WALLET'), findsOneWidget);
     expect(find.text('Mainnet'), findsOneWidget);
-    expect(find.text('Welcome to Cryptopower Wallet.'), findsOneWidget);
+    expect(find.text('Welcome to Dreacot Wallet.'), findsOneWidget);
     expect(find.text('Add wallet'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

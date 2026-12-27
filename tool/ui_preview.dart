@@ -144,7 +144,7 @@ class _PreviewState extends State<Preview> {
           };
           return Scaffold(
             appBar: AppBar(
-              title: const Text('CryptoPower UI'),
+              title: const Text('Dreacot Wallet UI'),
               actions: [
                 IconButton(
                   tooltip: 'Switch theme',

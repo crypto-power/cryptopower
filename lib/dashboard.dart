@@ -786,7 +786,7 @@ class _RunningMixer extends StatelessWidget {
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
-                        'Keep CryptoPower open while mixing.',
+                        'Keep Dreacot Wallet open while mixing.',
                         style: TextStyle(
                           fontSize: 14,
                           color: colors.onSurfaceVariant,

@@ -67,7 +67,7 @@ func prepareDexSupportForDCRWallet() {
 
 	def := &asset.WalletDefinition{
 		Type:        dexc.CustomDexWalletType,
-		Description: "Uses an existing cryptopower Wallet.",
+		Description: "Uses an existing wallet in Dreacot Wallet.",
 		ConfigOpts:  append(customWalletConfigOpts, dexdcr.WalletOpts...),
 	}
 
@@ -143,14 +143,14 @@ func prepareDexSupportForBTCCloneWallets() {
 
 	btcDef := &asset.WalletDefinition{
 		Type:        dexc.CustomDexWalletType,
-		Description: "Uses an existing cryptopower Wallet.",
+		Description: "Uses an existing wallet in Dreacot Wallet.",
 		ConfigOpts:  append(customWalletConfigOpts, dexbtc.CommonConfigOpts(utils.BTCWalletAsset.String(), false)...),
 	}
 	dexbtc.RegisterCustomWallet(btcCloneWalletConstructor(false), btcDef)
 
 	ltcDef := &asset.WalletDefinition{
 		Type:        dexc.CustomDexWalletType,
-		Description: "Uses an existing cryptopower Wallet.",
+		Description: "Uses an existing wallet in Dreacot Wallet.",
 		ConfigOpts:  append(customWalletConfigOpts, dexbtc.CommonConfigOpts(utils.LTCWalletAsset.String(), false)...),
 	}
 	dexltc.RegisterCustomWallet(btcCloneWalletConstructor(true), ltcDef)

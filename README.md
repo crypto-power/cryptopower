@@ -1,4 +1,4 @@
-# Cryptopower Flutter
+# Dreacot Wallet (formerly Cryptopower)
 
 The regular entry point uses the Go AssetsManager in this repository. Android
 and iOS call the same versioned JSON service through gomobile and a serial
