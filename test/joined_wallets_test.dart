@@ -271,6 +271,9 @@ void main() {
       app.CryptopowerApp(backend: _Backend(), home: const HelpPage()),
     );
     await t.pumpAndSettle();
+    expect(find.text('Email support'), findsOneWidget);
+    expect(find.text('support@dreacotwallet.com'), findsOneWidget);
+    await t.ensureVisible(find.text('Dreacot Wallet'));
     await t.tap(find.text('Dreacot Wallet'));
     await t.pumpAndSettle();
     expect(find.text('https://www.dreacotwallet.com/'), findsOneWidget);
