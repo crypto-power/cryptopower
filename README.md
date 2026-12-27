@@ -304,10 +304,16 @@ addresses and sync state before and after on a disposable installation.
 
 ## Release configuration
 
-Android release builds require CP_KEYSTORE (absolute path), CP_KEY_ALIAS,
-CP_STORE_PASSWORD and CP_KEY_PASSWORD in the local build environment. Use
-the registered upload key and verify the signing certificate against the
-shipping app. Debug builds retain the separate application ID suffix.
+For Android releases in the Codemagic Flutter workflow editor, enable
+**Distribution → Android code signing** and configure the existing upload
+keystore, alias and both passwords. Gradle reads `CM_KEYSTORE_PATH`,
+`CM_KEYSTORE_PASSWORD`, `CM_KEY_ALIAS` and `CM_KEY_PASSWORD` as one set.
+
+Local Android releases use `CP_KEYSTORE` (absolute path), `CP_STORE_PASSWORD`,
+`CP_KEY_ALIAS` and `CP_KEY_PASSWORD`. If any Codemagic signing value is
+supplied, the complete Codemagic set is required. Verify the signing
+certificate against the registered upload key. Debug builds retain the
+separate application ID suffix.
 
 Run Flutter commands from the repository root and open
 `ios/Runner.xcworkspace` in Xcode. All wallet

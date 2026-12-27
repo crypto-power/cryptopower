@@ -48,20 +48,31 @@ android {
         versionName = flutter.versionName
     }
 
-    val signingInputs = listOf("CP_KEYSTORE", "CP_STORE_PASSWORD", "CP_KEY_ALIAS", "CP_KEY_PASSWORD")
-    val configured = signingInputs.all { !System.getenv(it).isNullOrBlank() }
+    // Use a single credential set so CI never mixes two different signing keys.
+    val codemagicInputs = listOf("CM_KEYSTORE_PATH", "CM_KEYSTORE_PASSWORD", "CM_KEY_ALIAS", "CM_KEY_PASSWORD")
+    val localInputs = listOf("CP_KEYSTORE", "CP_STORE_PASSWORD", "CP_KEY_ALIAS", "CP_KEY_PASSWORD")
+    val signingInputs = when {
+        codemagicInputs.any { !System.getenv(it).isNullOrBlank() } -> codemagicInputs
+        localInputs.any { !System.getenv(it).isNullOrBlank() } -> localInputs
+        System.getenv("CM_BUILD_ID") != null -> codemagicInputs
+        else -> localInputs
+    }
+    val missing = signingInputs.filter { System.getenv(it).isNullOrBlank() }
+    val configured = missing.isEmpty()
     if (configured) {
+        val (path, storePass, alias, keyPass) = signingInputs.map { System.getenv(it) }
         signingConfigs.create("production") {
-            storeFile = file(System.getenv("CP_KEYSTORE"))
-            storePassword = System.getenv("CP_STORE_PASSWORD")
-            keyAlias = System.getenv("CP_KEY_ALIAS")
-            keyPassword = System.getenv("CP_KEY_PASSWORD")
+            storeFile = file(path)
+            storePassword = storePass
+            keyAlias = alias
+            keyPassword = keyPass
         }
     }
     val validateProduction = tasks.register("validateProductionSigning") {
         doLast {
             check(configured) {
-                "Release builds require " + signingInputs.joinToString()
+                "Missing Android release signing variables: " + missing.joinToString() +
+                    ". In Codemagic, configure Distribution > Android code signing."
             }
         }
     }
