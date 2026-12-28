@@ -180,7 +180,30 @@ installations. Never open a desktop wallet directory in two apps at once.
   wallet linking, bonds, optional capped renewals, maximum order sizes,
   limit and market orders, cancellation and settlement history. The active
   market reads a persistent Go feed once per second. Quote volume requires
-  24 hours of completed server candles. Trading is unavailable on iOS.
+  24 hours of completed server candles. The Trade tab remains unavailable on
+  iOS. Quick Convert has its own dashboard entry on iOS.
+
+### Quick Convert
+
+Choose **Convert** on the dashboard. Enable **Exchange API** in Network
+Privacy on mainnet. Preview compares estimates for the entered amount across
+configured instant exchange providers. Estimates exclude the separate funding
+transaction. No Dreacot conversion percentage is added. Standard send processing
+and network fees still apply. Max for BTC, LTC and DCR is an estimate using a
+local address. Check the actual fee when reviewing the deposit.
+
+- BTC, LTC and DCR can use the configured instant exchange providers.
+- Solana, TRON and supported EVM routes require Trocador with an explicit
+  network match. Only enabled, built-in assets qualify. Imported tokens,
+  same-symbol bridges, direct DEX execution and gasless swaps are excluded.
+- The provider receives the pair and amount during preview. Confirming the
+  order shares the destination and refund addresses with the chosen provider.
+  The provider handles the deposit and payout and may require identity checks.
+- Preview expires after at most one minute. Check the provider deadline and
+  review the deposit separately. After a timeout or uncertain submission,
+  verify the order and transaction history before attempting another payment.
+- Before distribution, verify provider access and regional eligibility,
+  including App Store requirements for exchange services on iOS.
 
 ## Isolated payments and public market data
 

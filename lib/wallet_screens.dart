@@ -1,4 +1,6 @@
 import 'asset_badge.dart';
+import 'live_trade.dart' show LiveTrade;
+import 'wallet_services.dart' show confirmAction;
 import 'chain_wallet.dart';
 import 'evm_wallet.dart';
 import 'passcode.dart';
@@ -19,6 +21,7 @@ import 'package:url_launcher/url_launcher.dart';
 part 'wallet_settings.dart';
 part 'transfers.dart';
 part 'receive_picker.dart';
+part 'quick_convert.dart';
 
 // Normal sync needs only an open wallet. A partially restored DCR wallet
 // needs its private keys once to look for additional accounts. Only a user

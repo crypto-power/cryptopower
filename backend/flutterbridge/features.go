@@ -425,7 +425,7 @@ func (s *Service) feature(req request) (any, error) {
 	switch req.Method {
 	case "dexWatch", "dexDiscover", "dexBondOptionsReview", "dexOrders", "dexMax", "dexBookUpdates", "dexBookClose", "dexReset", "dexEstimate", "dexOpen", "dexLogin", "dexInit", "dexWallet", "dexBook", "dexServer", "dexBondReview", "dexReview", "dexConfirm", "dexCancel", "dexSeed":
 		return s.dexCall(req)
-	case "exchangeSync", "exchangeRate", "exchangeHistory", "exchangeCreate", "exchangeQuote", "exchangeRefresh":
+	case "convertMax", "convertPreview", "convertCreate", "exchangeSync", "exchangeRate", "exchangeHistory", "exchangeCreate", "exchangeQuote", "exchangeRefresh":
 		return s.exchange(req)
 	case "operation", "cancelOperation":
 		j := s.operations[p.Operation]

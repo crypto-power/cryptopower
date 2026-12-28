@@ -2497,6 +2497,20 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
               children: [
                 if (canSend) ...[sendAction, const SizedBox(width: 8)],
                 receiveAction,
+                if (canSend) ...[
+                  const SizedBox(width: 8),
+                  _DashboardAction(
+                    asset: 'assets/ic_integrated_exchange.png',
+                    label: 'Convert',
+                    onTap: () async {
+                      await openPage(
+                        context,
+                        QuickConvert(widget.backend, hidden: _hidden),
+                      );
+                      if (mounted) await _refresh();
+                    },
+                  ),
+                ],
               ],
             );
             final history = TransactionHistoryScreen(

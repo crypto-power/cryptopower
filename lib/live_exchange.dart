@@ -591,6 +591,8 @@ class _HistoryState extends State<_History> {
       children: [
         for (final (label, key) in const [
           ('Order ID', 'id'),
+          ('Deposit network', 'fromNetwork'),
+          ('Receive network', 'toNetwork'),
           ('Deposit address', 'address'),
           ('Extra ID', 'extraID'),
           ('Destination address', 'destination'),

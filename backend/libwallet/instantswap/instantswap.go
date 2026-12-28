@@ -195,7 +195,12 @@ func (instantSwap *InstantSwap) GetOrderByIDRaw(orderID int) (*Order, error) {
 }
 
 func (instantSwap *InstantSwap) CreateOrder(exchangeObject instantswap.IDExchange, params Order) (*Order, error) {
+	return instantSwap.CreateCheckedOrder(exchangeObject, params, nil)
+}
 
+// CreateCheckedOrder checks the provider response before publishing a deposit
+// address to history. Never retry a rejected or ambiguous creation request.
+func (instantSwap *InstantSwap) CreateCheckedOrder(exchangeObject instantswap.IDExchange, params Order, check func(*Order) error) (*Order, error) {
 	data := instantswap.CreateOrder{
 		RefundAddress:  params.RefundAddress,      // if the trading fails, the exchange will refund coins here
 		Destination:    params.DestinationAddress, // your exchanged coins will be sent here
@@ -225,6 +230,8 @@ func (instantSwap *InstantSwap) CreateOrder(exchangeObject instantswap.IDExchang
 
 		InvoicedAmount: res.InvoicedAmount,
 		OrderedAmount:  res.OrderedAmount,
+		FromNetwork:    params.FromNetwork,
+		ToNetwork:      params.ToNetwork,
 		FromCurrency:   res.FromCurrency,
 		ToCurrency:     res.ToCurrency,
 
@@ -240,6 +247,11 @@ func (instantSwap *InstantSwap) CreateOrder(exchangeObject instantswap.IDExchang
 		ExtraID: res.ExtraID, // changenow.io requirement //changelly payinExtraId value
 	}
 
+	if check != nil {
+		if err := check(order); err != nil {
+			return nil, err
+		}
+	}
 	if err := instantSwap.saveOrder(order); err != nil {
 		return nil, fmt.Errorf("provider created order %q but local storage failed; check the provider before retrying: %w", order.UUID, err)
 	}
@@ -264,6 +276,10 @@ func (instantSwap *InstantSwap) GetOrderInfo(exchangeObject instantswap.IDExchan
 	order.TxID = res.TxID
 	order.ReceiveAmount = res.ReceiveAmount
 	order.Status = res.InternalStatus
+	// The legacy Trocador adapter maps confirming deposits to waiting.
+	if order.Server == Trocador && strings.EqualFold(res.Status, "confirming") {
+		order.Status = instantswap.OrderStatusDepositReceived
+	}
 	order.ExpiryTime = res.Expires
 	order.Confirmations = res.Confirmations
 	order.LastUpdate = res.LastUpdate

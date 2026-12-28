@@ -52,3 +52,22 @@ func TestOrderPersistenceFailure(t *testing.T) {
 		t.Fatal("missing persistence failure")
 	}
 }
+
+func TestRejectChangedConversionBeforeSave(t *testing.T) {
+	db, err := storm.Open(filepath.Join(t.TempDir(), "orders.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	service, err := NewInstantSwap(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.CreateCheckedOrder(orderProvider{}, Order{}, func(*Order) error { return storm.ErrNotFound })
+	if err == nil {
+		t.Fatal("accepted rejected order")
+	}
+	if _, err = service.GetOrderByUUIDRaw("order"); err != storm.ErrNotFound {
+		t.Fatal("unexpected saved order", err)
+	}
+}

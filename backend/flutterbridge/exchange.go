@@ -37,7 +37,30 @@ func orderServer(o *swap.Order) swap.Server {
 	return o.Server
 }
 func orderView(o *swap.Order) object {
-	return object{"id": o.UUID, "completed": o.Status == api.OrderStatusCompleted, "status": o.Status.String(), "server": orderServer(o), "created": o.CreatedAt, "rate": o.ExchangeRate, "fee": o.ChargedFee, "confirmations": o.Confirmations, "ordered": o.OrderedAmount, "from": o.FromCurrency, "to": o.ToCurrency, "amount": o.InvoicedAmount, "receive": o.ReceiveAmount, "address": o.DepositAddress, "destination": o.DestinationAddress, "refund": o.RefundAddress, "txid": o.TxID, "extraID": o.ExtraID, "expiry": o.ExpiryTime}
+	return object{
+		"awaitingDeposit": o.Status == api.OrderStatusWaitingForDeposit || o.Status == api.OrderStatusNew,
+		"fromNetwork":     o.FromNetwork,
+		"toNetwork":       o.ToNetwork,
+		"id":              o.UUID,
+		"completed":       o.Status == api.OrderStatusCompleted,
+		"status":          o.Status.String(),
+		"server":          orderServer(o),
+		"created":         o.CreatedAt,
+		"rate":            o.ExchangeRate,
+		"fee":             o.ChargedFee,
+		"confirmations":   o.Confirmations,
+		"ordered":         o.OrderedAmount,
+		"from":            o.FromCurrency,
+		"to":              o.ToCurrency,
+		"amount":          o.InvoicedAmount,
+		"receive":         o.ReceiveAmount,
+		"address":         o.DepositAddress,
+		"destination":     o.DestinationAddress,
+		"refund":          o.RefundAddress,
+		"txid":            o.TxID,
+		"extraID":         o.ExtraID,
+		"expiry":          o.ExpiryTime,
+	}
 }
 func networkFor(symbol string, currencies []api.Currency) (string, error) {
 	for _, c := range currencies {
@@ -55,7 +78,9 @@ func networkFor(symbol string, currencies []api.Currency) (string, error) {
 	return "", errors.New("native asset network unavailable")
 }
 func (s *Service) exchange(req request) (any, error) {
-	if runtime.GOOS == "ios" {
+	quick := req.Method == "convertMax" || req.Method == "convertPreview" || req.Method == "convertCreate"
+	history := req.Method == "exchangeHistory" || req.Method == "exchangeRefresh" || req.Method == "exchangeSync"
+	if runtime.GOOS == "ios" && !quick && !history {
 		return nil, errors.New("trading unavailable on iOS")
 	}
 	m := s.manager
@@ -85,6 +110,9 @@ func (s *Service) exchange(req request) (any, error) {
 	}
 	if m.NetType() != utils.Mainnet || !m.IsHTTPAPIPrivacyModeOff(utils.ExchangeHTTPAPI) {
 		return nil, errors.New("exchange requires mainnet and Exchange API permission")
+	}
+	if quick {
+		return s.convert(req, servers)
 	}
 	if req.Method == "exchangeSync" {
 		return s.start(func(ctx context.Context) (any, error) {
