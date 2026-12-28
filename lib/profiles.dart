@@ -48,6 +48,7 @@ class _ProfileAssetsState extends State<ProfileAssets> {
   late bool newProfile = widget.newProfile;
   late bool restoring = widget.restore;
   bool busy = false;
+  bool instant = false;
   String? error;
 
   Future<void> startProfile(
@@ -151,6 +152,8 @@ class _ProfileAssetsState extends State<ProfileAssets> {
       'evmAssets': ?networks,
       if (tokens.isNotEmpty) 'usdt': tokens,
       'sync': true,
+      if (instant && selected.any(const {'BTC', 'LTC', 'DCR'}.contains))
+        'instant': true,
     };
     if (profile['walletId'] == null) {
       return startProfile(choices, mainnet, restoring);
@@ -408,6 +411,14 @@ class _ProfileAssetsState extends State<ProfileAssets> {
                               'USDT',
                             ),
                         ],
+                        if (info['mainnet'] == true &&
+                            selected.any(const {'BTC', 'LTC', 'DCR'}.contains))
+                          _WalletMode(
+                            instant: instant,
+                            onChanged: busy
+                                ? null
+                                : (v) => setState(() => instant = v),
+                          ),
                         if (profile['evmUnavailable'] == true)
                           const Text(
                             'EVM account unavailable. Keep the original files and check your backup.',

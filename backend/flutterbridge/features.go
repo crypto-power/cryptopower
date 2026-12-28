@@ -523,7 +523,7 @@ func (s *Service) feature(req request) (any, error) {
 		case "resumeSync":
 			// Automatic retries must not start an incomplete restore with locked keys.
 			// A delayed lifecycle event must never undo the user's Stop action.
-			if wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false) && !wallet.IsConnectedToNetwork() && !wallet.IsRescanning() && !discoveryPasswordRequired(wallet) {
+			if !isInstant(wallet) && wallet.ReadBoolConfigValueForKey(w.AutoSyncConfigKey, false) && !wallet.IsConnectedToNetwork() && !wallet.IsRescanning() && !discoveryPasswordRequired(wallet) {
 				if err := wallet.SpvSync(); err != nil {
 					return nil, err
 				}

@@ -1,3 +1,5 @@
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'app_updates.dart';
 import 'passcode.dart';
 import 'live_trade.dart';
@@ -27,6 +29,7 @@ import 'gio_features.dart';
 import 'gio_settings.dart';
 
 part 'wallet_list.dart';
+part 'instant_wallet.dart';
 part 'profiles.dart';
 part 'dashboard.dart';
 part 'live_governance.dart';
@@ -1294,6 +1297,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
 
   late String _asset = widget.initialAsset;
   int _seedWordCount = 12;
+  bool _instant = false;
   bool _submitting = false;
   bool _enteredSeed = false;
   Map<String, dynamic>? _createdWallet;
@@ -1399,6 +1403,7 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
           'asset': _asset
         else
           'seedOnly': true,
+        if (_instant) 'instant': true,
         'name': _nameController.text.trim(),
       };
       if (widget.watchOnly) {
@@ -1656,6 +1661,19 @@ class _WalletSetupScreenState extends State<WalletSetupScreen>
                           ),
                           const SizedBox(height: 16),
                         ],
+                        if (!widget.watchOnly &&
+                            widget.profileChoices == null &&
+                            const String.fromEnvironment(
+                                  'CRYPTOPOWER_NETWORK',
+                                  defaultValue: 'mainnet',
+                                ) ==
+                                'mainnet')
+                          _WalletMode(
+                            instant: _instant,
+                            onChanged: _submitting
+                                ? null
+                                : (v) => setState(() => _instant = v),
+                          ),
                         if (widget.profileChoices == null &&
                             (!widget.profile || !widget.restore))
                           DropdownButtonFormField<String>(
@@ -2441,19 +2459,32 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
             ];
             final detailWallets = [current];
             final dcrWallets = wallets
-                .where((w) => w['asset'] == 'DCR' && w['opened'] == true)
+                .where(
+                  (w) =>
+                      w['asset'] == 'DCR' &&
+                      w['opened'] == true &&
+                      w['instant'] != true,
+                )
                 .toList();
-            final canSend = wallets.any(
-              (w) => w['opened'] == true && w['watchOnly'] != true,
-            );
-            final sendWallet = wallets.firstWhere(
+            void instantDetails() => setState(() => _details = true);
+            final spvWallets = wallets
+                .where((w) => w['instant'] != true)
+                .toList();
+            final canSend =
+                current['instant'] == true ||
+                spvWallets.any(
+                  (w) => w['opened'] == true && w['watchOnly'] != true,
+                );
+            final sendWallet = spvWallets.firstWhere(
               (w) => w['opened'] == true && w['watchOnly'] != true,
               orElse: () => current,
             );
             final sendAction = _DashboardAction(
               asset: 'assets/go_ic_send.png',
               label: 'Send',
-              onTap: !canSend
+              onTap: current['instant'] == true
+                  ? instantDetails
+                  : !canSend
                   ? null
                   : () async {
                       await showDialog<void>(
@@ -2465,7 +2496,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                           hidden: _hidden,
                           quotes: widget.quotes.isEmpty ? rates : widget.quotes,
                           asset: sendWallet['asset'],
-                          wallets: wallets,
+                          wallets: spvWallets,
                         ),
                       );
                       if (mounted) await _refresh();
@@ -2474,7 +2505,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
             final receiveAction = _DashboardAction(
               asset: 'assets/go_ic_receive.png',
               label: 'Receive',
-              onTap: !canUseWallet
+              onTap: current['instant'] == true
+                  ? instantDetails
+                  : !canUseWallet
                   ? null
                   : () async {
                       final add = await showDialog<bool>(
@@ -2483,7 +2516,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                           backend: widget.backend,
                           walletId: widget.walletId,
                           asset: widget.asset,
-                          wallets: wallets,
+                          wallets: spvWallets,
                           addAssets: () => Navigator.pop(dialog, true),
                         ),
                       );
@@ -3051,6 +3084,19 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                 }
               }
 
+              if (current['instant'] == true) {
+                return _InstantWallet(
+                  key: ValueKey(widget.walletId),
+                  backend: widget.backend,
+                  wallet: current,
+                  hidden: _hidden,
+                  backup: _backup,
+                  back: () {
+                    back();
+                    if (mounted) unawaited(_refresh());
+                  },
+                );
+              }
               return PopScope(
                 canPop: false,
                 onPopInvokedWithResult: (popped, result) {
@@ -3237,6 +3283,12 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
               },
               body: switch (_section) {
                 Section.overview => dashboard,
+                Section.transactions when current['instant'] == true => Center(
+                  child: FilledButton(
+                    onPressed: instantDetails,
+                    child: const Text('View Instant wallet activity'),
+                  ),
+                ),
                 Section.transactions => opened ? history : wallet,
                 Section.wallets => _WalletList(
                   widget,

@@ -135,6 +135,31 @@ or tool/build_android.ps1 in PowerShell. Release distribution requires signing,
 verification of identifiers and data paths, and migration tests on existing
 installations. Never open a desktop wallet directory in two apps at once.
 
+## Instant wallets (experimental)
+
+When creating or restoring a mainnet BTC, LTC or DCR wallet, choose SPV
+(default) or Instant. Existing wallets keep their current mode. For a
+profile, the choice applies to the native assets added together. Complete
+the recovery phrase backup and open the Instant wallet to check balances,
+view recent transaction IDs, receive or send. Refresh after a payment.
+
+Instant queries Blockstream for BTC, Litecoin Space for LTC and dcrdata for
+DCR. These services see your IP address, can link queried addresses, and
+may omit transactions or misreport confirmations. Privacy mode blocks
+Instant requests. The app derives addresses and signs on the device.
+Before signing, it checks the selected previous transactions against their
+hashes, output values and local payment scripts. This does not establish
+chain inclusion or prove the outputs remain unspent.
+
+Discovery covers the default account only. It stops after 20 consecutive
+unused addresses on each of the receive and change branches. History is
+limited to recent transactions per address. Use SPV for additional accounts,
+staking, mixing or recovery beyond these limits. Instant sends support one
+recipient and up to 32 confirmed standard inputs, using native SegWit for
+BTC and LTC or regular P2PKH for DCR. Review the manually selected fee rate,
+processing fee and change before approving. If broadcast status is unknown,
+check the transaction ID before retrying.
+
 ## Connected operations
 
 - Startup protection, wallet creation, recovery, watch-only imports, accounts,
