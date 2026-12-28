@@ -43,6 +43,7 @@ type Service struct {
 	sequence                      uint64
 	draft                         *sendDraft
 	quote                         *quote
+	conversion                    *convertPlan
 }
 
 type request struct {
