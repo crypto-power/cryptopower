@@ -3,6 +3,7 @@ import 'app_updates.dart';
 import 'diagnostic_log.dart';
 import 'passcode.dart';
 import 'seed_backup.dart';
+import 'branding.dart';
 import 'backend/wallet_backend.dart';
 import 'backend/operations.dart';
 import 'ui_session.dart';
@@ -255,7 +256,7 @@ class _AppSettingsState extends State<AppSettings> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Latest published Dreacot Wallet release  ${result["version"]}',
+            'Latest published $walletAppName release  ${result["version"]}',
           ),
         ),
       );
@@ -903,12 +904,12 @@ class HelpPage extends StatelessWidget {
     }
   }
 
-  static const resources = [
+  static final resources = [
     ('Documentation', 'ic_document', 'https://docs.decred.org'),
     ('Matrix', 'ic_matrix', 'https://matrix.to/#/#cryptopower:decred.org'),
     ('Twitter', 'logo_twitter', 'https://twitter.com/cryptopowerwlt'),
     ('Telegram', 'ic_telegram', 'https://t.me/cryptopowerwallet'),
-    ('Dreacot Wallet', 'ic_www', 'https://www.dreacotwallet.com/'),
+    (walletAppName, 'ic_www', 'https://www.dreacotwallet.com/'),
   ];
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -1127,11 +1128,11 @@ class AppLicense extends StatelessWidget {
     ],
     actions: [
       IconButton(
-        tooltip: 'Dreacot Wallet license',
+        tooltip: '$walletAppName license',
         icon: const Icon(Icons.description_outlined, size: 18),
         onPressed: () => openPage(
           context,
-          PageList('Dreacot Wallet license', [
+          PageList('$walletAppName license', [
             FutureBuilder<String>(
               future: rootBundle.loadString('assets/gio/LICENSE.txt'),
               builder: (context, s) => Card(

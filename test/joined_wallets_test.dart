@@ -1,3 +1,4 @@
+import 'package:cryptopower_flutter/branding.dart';
 import 'package:cryptopower_flutter/gio_settings.dart';
 import 'package:cryptopower_flutter/main.dart' as app;
 import 'package:cryptopower_flutter/asset_badge.dart';
@@ -260,7 +261,7 @@ void main() {
     });
   }
 
-  testWidgets('Help opens the Dreacot Wallet link in a phone-width dialog', (
+  testWidgets('Help opens the $walletAppName link in a phone-width dialog', (
     t,
   ) async {
     t.view.physicalSize = const Size(430, 932);
@@ -273,8 +274,8 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Email support'), findsOneWidget);
     expect(find.text('support@dreacotwallet.com'), findsOneWidget);
-    await t.ensureVisible(find.text('Dreacot Wallet'));
-    await t.tap(find.text('Dreacot Wallet'));
+    await t.ensureVisible(find.text(walletAppName));
+    await t.tap(find.text(walletAppName));
     await t.pumpAndSettle();
     expect(find.text('https://www.dreacotwallet.com/'), findsOneWidget);
     final card = find

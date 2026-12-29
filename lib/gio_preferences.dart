@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'branding.dart';
 import 'backend/wallet_backend.dart';
 
 class DisplayPreferences extends StatefulWidget {
@@ -112,7 +113,7 @@ String translate(BuildContext context, String label) {
 }
 
 // French, Spanish and Simplified Chinese, in the order used by LanguageMenu.
-const _labels = <String, List<String>>{
+final _labels = <String, List<String>>{
   "24h Change": ["24h Change", "24h Change", "24小时变化"],
   "Abandoned": ["Abandonné", "Abandonado", "已放弃"],
   "About": ["Sur", "Acerca de", "关于"],
@@ -217,7 +218,7 @@ const _labels = <String, List<String>>{
     "Create and setup the needed accounts for you.",
     "为您创建并设置所需账户。",
   ],
-  "Dreacot Wallet": ["Dreacot Wallet", "Dreacot Wallet", "Dreacot Wallet"],
+  walletAppName: [walletAppName, walletAppName, walletAppName],
   "Currency": ["Currency", "Currency", "货币"],
   "Current Tier": ["Current Tier", "Current Tier", "当前等级"],
   "Danger zone": ["Danger zone", "Zona peligrosa", "Danger zone"],
@@ -556,10 +557,10 @@ const _labels = <String, List<String>>{
   "Wallets": ["Porte-monnaies", "Carteras", "钱包"],
   "Web URL": ["URL Web", "URL Web", "网站URL"],
   "Website": ["Website", "Website", "网站"],
-  "Welcome to Dreacot Wallet.": [
-    "Bienvenue dans Dreacot Wallet.",
-    "Te damos la bienvenida a Dreacot Wallet.",
-    "欢迎使用 Dreacot Wallet。",
+  "Welcome to $walletAppName.": [
+    "Bienvenue dans $walletAppName.",
+    "Te damos la bienvenida a $walletAppName.",
+    "欢迎使用 $walletAppName。",
   ],
   "Welcome to DCR Decentralized Exchange!": [
     "Welcome to DCR Decentralized Exchange!",

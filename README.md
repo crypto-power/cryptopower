@@ -130,8 +130,12 @@ bash tool/build_desktop.sh --dart-define=CRYPTOPOWER_NETWORK=testnet
 
 For shorter local builds pass android/arm64 or ios/arm64 as the second argument
 to build_bridge.sh and use a matching device. The desktop script creates a
-local debug package for Linux or macOS. On Windows run tool/build_windows.ps1
-or tool/build_android.ps1 in PowerShell. Release distribution requires signing,
+local debug package for Linux or macOS. On Windows use PowerShell to run
+`./tool/build_windows.ps1` for debug or `./tool/build_windows.ps1 -Release`
+for an optimized build. Launch `Cryptopower.exe` in
+`build/windows/x64/runner/Release` (or `Debug`). Keep the DLLs and the
+`data` and `backend` folders beside it. The app starts the Go bridge automatically.
+Use `./tool/build_android.ps1` for Android. Release distribution requires signing,
 verification of identifiers and data paths, and migration tests on existing
 installations. Never open a desktop wallet directory in two apps at once.
 

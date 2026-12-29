@@ -148,7 +148,7 @@ class DesktopWalletBackend implements WalletBackend {
 
     final executableDirectory = File(Platform.resolvedExecutable).parent.path;
     final executableName = Platform.isWindows
-        ? 'cryptopower-flutter-bridge.exe'
+        ? 'backend\\cryptopower-flutter-bridge.exe'
         : 'cryptopower-flutter-bridge';
     final bridgePath =
         executablePath ??

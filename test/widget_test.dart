@@ -1,3 +1,4 @@
+import 'package:cryptopower_flutter/branding.dart';
 import 'fake_wallet_backend.dart';
 import 'package:cryptopower_flutter/backend/wallet_backend.dart';
 import 'package:flutter/material.dart';
@@ -211,7 +212,7 @@ void main() {
 
     await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
-    expect(find.text('Welcome to Dreacot Wallet.'), findsOneWidget);
+    expect(find.text('Welcome to $walletAppName.'), findsOneWidget);
   });
 
   testWidgets('welcome screen presents app identity and add-wallet action', (
@@ -220,9 +221,9 @@ void main() {
     await tester.pumpWidget(_welcomeApp(FakeWalletBackend()));
     await tester.pumpAndSettle();
 
-    expect(find.text('DREACOT WALLET'), findsOneWidget);
+    expect(find.text(walletAppName.toUpperCase()), findsOneWidget);
     expect(find.text('Mainnet'), findsOneWidget);
-    expect(find.text('Welcome to Dreacot Wallet.'), findsOneWidget);
+    expect(find.text('Welcome to $walletAppName.'), findsOneWidget);
     expect(find.text('Add wallet'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

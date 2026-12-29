@@ -16,6 +16,7 @@ import 'ui_session.dart';
 import 'gio_preferences.dart';
 import 'package:flutter/material.dart';
 
+import 'branding.dart';
 import 'backend/wallet_backend.dart';
 import 'wallet_screens.dart';
 import 'transaction_export.dart';
@@ -171,7 +172,7 @@ class CryptopowerApp extends StatelessWidget {
     return DisplayPreferences(
       child: Builder(
         builder: (context) => MaterialApp(
-          title: 'Dreacot Wallet',
+          title: walletAppName,
 
           debugShowCheckedModeBanner: false,
           themeMode: DisplayPreferences.of(context)?.theme ?? themeMode,
@@ -198,7 +199,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   final _controller = PageController();
   int _page = 0;
 
-  static const _pages = [
+  static final _pages = [
     (
       asset: 'assets/ic_multi_wallet.png',
       title: 'Multi-wallet support',
@@ -207,7 +208,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     (
       asset: 'assets/ic_cross_platform.png',
       title: 'Cross platform',
-      subtitle: 'Dreacot Wallet is available on desktop and mobile.',
+      subtitle: '$walletAppName is available on desktop and mobile.',
     ),
     (
       asset: 'assets/ic_integrated_exchange.png',
@@ -741,8 +742,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         setState(() => startupLocked = true);
         final pass = await showDialog<String>(
           context: context,
-          builder: (_) => const BackupPassword(
-            title: 'Unlock Dreacot Wallet',
+          builder: (_) => BackupPassword(
+            title: 'Unlock $walletAppName',
             label: 'Startup password',
           ),
         );
@@ -900,13 +901,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                 'assets/appicon.png',
                                 width: 150,
                                 height: 150,
-                                semanticLabel: 'Dreacot Wallet logo',
+                                semanticLabel: '$walletAppName logo',
                               ),
                               const SizedBox(height: 24),
                               FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Text(
-                                  'DREACOT WALLET',
+                                  walletAppName.toUpperCase(),
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: mobile ? 36 : 60,
@@ -937,7 +938,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                               Text(
                                 translate(
                                   context,
-                                  'Welcome to Dreacot Wallet.',
+                                  'Welcome to $walletAppName.',
                                 ),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(

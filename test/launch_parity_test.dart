@@ -1,3 +1,4 @@
+import 'package:cryptopower_flutter/branding.dart';
 import 'package:cryptopower_flutter/main.dart';
 import 'package:cryptopower_flutter/gio_settings.dart';
 import 'package:flutter/material.dart';
@@ -148,7 +149,7 @@ void main() {
       final backend = _LaunchBackend()..startupLocked = true;
       await tester.pumpWidget(CryptopowerApp(backend: backend));
       await tester.pumpAndSettle();
-      expect(find.text('Unlock Dreacot Wallet'), findsOneWidget);
+      expect(find.text('Unlock $walletAppName'), findsOneWidget);
       expect(find.text('Multi-wallet support'), findsNothing);
       expect(backend.calls, isEmpty);
       await tap(tester, 'Cancel');

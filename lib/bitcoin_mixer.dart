@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'branding.dart';
 import 'backend/wallet_backend.dart';
 import 'wallet_services.dart' show confirmAction, passwordFor;
 
@@ -162,8 +163,8 @@ class _BitcoinMixerPageState extends State<BitcoinMixerPage> {
                       ),
                       if (active) ...[
                         Text(data!['phase'] as String? ?? 'Running'),
-                        const Text(
-                          'Keep Dreacot Wallet open. Inputs in a round may be excluded from the available balance.',
+                        Text(
+                          'Keep $walletAppName open. Inputs in a round may be excluded from the available balance.',
                         ),
                       ],
                     ] else
