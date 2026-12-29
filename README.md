@@ -139,6 +139,40 @@ Use `./tool/build_android.ps1` for Android. Release distribution requires signin
 verification of identifiers and data paths, and migration tests on existing
 installations. Never open a desktop wallet directory in two apps at once.
 
+### Build locally for Apple Silicon and Intel Macs
+
+One command on a Mac builds **both** testnet apps. You need Xcode with the
+macOS SDK, Flutter with macOS desktop support, CocoaPods and the Go version
+listed in `backend/go.mod`. Open Xcode once to finish setup. Run
+`flutter doctor -v` to check the macOS toolchain.
+
+From the repository root, run
+
+```sh
+bash tool/build_macos.sh
+```
+
+The script installs Flutter dependencies, builds the Flutter app and bundles
+a matching Go wallet backend for each processor. It uses the example exchange
+configuration only if `backend/libwallet/instantswap/instant.json` is missing.
+The example contains placeholder API keys.
+
+Open `build/macos/local/` in Finder and extract the ZIP for your Mac.
+
+| Mac | Testnet package |
+| --- | --- |
+| Apple Silicon (ARM64) | `dreacot-wallet-macos-arm64-testnet.zip` |
+| Intel (AMD64 / x86_64) | `dreacot-wallet-macos-amd64-testnet.zip` |
+
+Launch **Dreacot Wallet.app** from the extracted ZIP. The intermediate Flutter
+app in `Products/Release` lacks the Go backend. Both ZIPs contain an app with
+the same name, so extract them into separate folders if testing both. Quit
+one copy before opening the other. Running the Intel copy on Apple Silicon
+requires Rosetta.
+
+These builds use local ad-hoc signatures and require no Apple developer
+account. They are for local testing only and are not notarized.
+
 ## Connected operations
 
 - Startup protection, wallet creation, recovery, watch-only imports, accounts,
